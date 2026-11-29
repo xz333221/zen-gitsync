@@ -35,6 +35,11 @@ const upgradeDialogVisible = ref(false)
 const upgradeLogs = ref('')
 const upgradeStatus = ref<'running' | 'success' | 'failed'>('running')
 
+// 后端探测后实际使用的源与目标版本：升级失败时手动命令要跟它保持一致，
+// 否则用户复制的命令可能指向一个本来就不通/没有该版本的源
+const upgradeMirror = ref('')
+const upgradeVersion = ref('')
+
 // 升级成功 → 自动重启的倒计时（秒）。0 表示不启动自动重启
 const AUTO_REFRESH_SECONDS = 5
 const countdown = ref(0)
@@ -116,10 +121,16 @@ async function handleUpgrade() {
 
   upgradeLogs.value = ''
   upgradeStatus.value = 'running'
+  upgradeMirror.value = ''
+  upgradeVersion.value = ''
   upgradeDialogVisible.value = true
 
   await startAppUpgrade((evt) => {
     if (evt.type === 'done') {
+      // 记下实际用过的源与版本：升级失败时弹出的手动命令要指向同一个源，
+      // 而不是无脑回落到 registry.npmjs.org（国内很可能正是它慢/不通）
+      if (evt.mirror) upgradeMirror.value = evt.mirror
+      if (evt.version) upgradeVersion.value = evt.version
       upgradeStatus.value = evt.code === 0 ? 'success' : 'failed'
       if (evt.code === 0) {
         // 升级成功后清掉缓存，等下次进页面自动重查
@@ -135,6 +146,9 @@ async function handleUpgrade() {
     } else if (evt.message) {
       upgradeLogs.value += evt.message
     }
+  }, {
+    // 把用户刚才在弹窗里确认的那个版本带过去，省掉后端再问一遍「最新版是多少」
+    version: latestInfo.value?.latest ?? null
   })
 }
 
@@ -270,6 +284,8 @@ onMounted(() => {
       :logs="upgradeLogs"
       :status="upgradeStatus"
       :countdown="countdown"
+      :mirror="upgradeMirror"
+      :version="upgradeVersion"
       @retry="handleUpgrade"
       @restart="handleRestart"
       @cancel="handleCancelAutoRefresh"

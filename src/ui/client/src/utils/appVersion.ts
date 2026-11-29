@@ -28,6 +28,10 @@ export interface UpgradeLogEvent {
   type: 'stdout' | 'stderr' | 'error' | 'done'
   message?: string
   code?: number
+  /** done 事件附带：本次实际使用的 registry（失败时用于拼手动命令） */
+  mirror?: string
+  /** done 事件附带：本次安装的目标版本 */
+  version?: string | null
 }
 
 export interface RestartEvent {
@@ -74,9 +78,16 @@ export async function fetchAppVersion(): Promise<AppVersionInfo> {
 /**
  * 触发升级，onLog 在每条 NDJSON 事件到达时被调用。
  * 解析失败的事件会被吞掉，不中断流。
+ *
+ * opts.version：界面上已经展示给用户的目标版本。带上它后端就不用再向各源问一遍
+ * 「最新版是多少」（npmjs 那次请求实测 5-6s，是整条升级链上最慢的一环）。
  */
-export async function startAppUpgrade(onLog: (evt: UpgradeLogEvent) => void): Promise<void> {
-  const res = await fetch('/api/app-upgrade', { method: 'POST' })
+export async function startAppUpgrade(
+  onLog: (evt: UpgradeLogEvent) => void,
+  opts: { version?: string | null } = {}
+): Promise<void> {
+  const qs = opts.version ? `?version=${encodeURIComponent(opts.version)}` : ''
+  const res = await fetch(`/api/app-upgrade${qs}`, { method: 'POST' })
   if (!res.ok) {
     let msg = `HTTP ${res.status}`
     try {

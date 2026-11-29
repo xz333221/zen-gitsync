@@ -19,14 +19,23 @@ import fsSync from 'fs';
 import path from 'path';
 import os from 'os';
 import { exec, spawn } from 'child_process';
-import https from 'https';
 import { fileURLToPath } from 'url';
 import { getRegistryPath } from '../utils/instanceRegistry.js';
 // 目录剪枝清单与 AI 侧共用一份；这里保留原名 IGNORED_DIRS，两处使用点不必改
 import { SCAN_IGNORED_DIRS as IGNORED_DIRS } from '../../../utils/skipPatterns.js';
+// 自升级选源：并行探测多个 npm 镜像，选「有目标版本且最快」的那个
+import {
+  MIRROR_CANDIDATES,
+  probeAllMirrors,
+  resolveLatestVersion,
+  formatSpeed,
+} from './registryMirrors.js'
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// 自升级操作的包名（探测、安装、手动命令三处共用）
+export const PKG_NAME = 'zen-gitsync'
 
 // ── 环境探测（模块级纯函数，便于单测）───────────────────────────────────
 //
@@ -192,32 +201,17 @@ export function registerNpmRoutes({
   let latestVersionCache = { value: null, at: 0 }
   const LATEST_TTL_MS = 10 * 60 * 1000
 
-  function fetchLatestFromRegistry() {
-    return new Promise((resolve, reject) => {
-      const req = https.get(
-        'https://registry.npmjs.org/zen-gitsync/latest',
-        { timeout: 5000, headers: { 'User-Agent': 'zen-gitsync-app' } },
-        (res) => {
-          let data = ''
-          res.on('data', chunk => { data += chunk })
-          res.on('end', () => {
-            if (res.statusCode !== 200) {
-              return reject(new Error(`registry 返回状态 ${res.statusCode}`))
-            }
-            try {
-              const pkg = JSON.parse(data)
-              resolve(pkg.version || null)
-            } catch (e) {
-              reject(new Error('解析 registry 响应失败'))
-            }
-          })
-        }
-      )
-      req.on('timeout', () => {
-        req.destroy(new Error('registry 请求超时'))
-      })
-      req.on('error', err => reject(err))
+  // 多源并发取最新版本号：单查 registry.npmjs.org 在国内常要 5s 以上甚至超时，
+  // 而 npmmirror 140ms 就能给答案。版本号仍以 npmjs 为准（发布源），镜像只在
+  // 官方源不可达时兜底——代价是可能滞后一版，所以 /api/app-version 的 hasUpdate
+  // 判断要能接受这种情况（宁可晚一点提示，也不要把旧版当最新）。
+  async function fetchLatestFromRegistry() {
+    const { version } = await resolveLatestVersion(MIRROR_CANDIDATES, {
+      pkg: PKG_NAME,
+      timeoutMs: 5000,
     })
+    if (!version) throw new Error('所有 registry 源均不可用')
+    return version
   }
 
   async function getLatestVersion() {
@@ -250,6 +244,10 @@ export function registerNpmRoutes({
   })
 
   // POST /api/app-upgrade  - 流式 NDJSON: { type: 'stdout'|'stderr'|'done'|'error', ... }
+  //
+  // 不再写死 registry.npmjs.org：先并行探测多个镜像「有没有目标版本 + 实测多快」，
+  // 选最快可用的源安装；装失败再按速度排名依次降级到下一个源。
+  // 国内实测（2026-11-29，包 9.8MB）：官方源 0.09MB/s 需 144s，npmmirror 1MB/s 只需 5s。
   app.post('/api/app-upgrade', (req, res) => {
     // 防并发：同一时刻只允许一个升级任务
     if (activeUpgrade) {
@@ -276,59 +274,217 @@ export function registerNpmRoutes({
     }
     const finish = () => { try { res.end() } catch { /* ignore */ } }
 
-    // 升级命令按"运行环境"而非"操作系统名"决定要不要 sudo，并且真 Unix 上还要看
-    // 全局 prefix 是否本就归当前用户（nvm / ~/.npm-global 等）——可写就裸装。
-    // 详见 needsSudo / resolveUpgradeCommand 的注释。
-    const upgradeArgs = ['install', '-g', 'zen-gitsync', '--registry', 'https://registry.npmjs.org/']
-    const { cmd, args: finalArgs, useShell, sudo } = resolveUpgradeCommand(upgradeArgs)
-
     activeUpgrade = send
     const cleanup = () => { activeUpgrade = null }
 
-    let child
-    try {
-      child = spawn(cmd, finalArgs, {
-        env: { ...process.env, FORCE_COLOR: '0' },
-        windowsHide: true,
-        // Windows 下调用 .cmd 必须 shell:true
-        shell: useShell
+    // 当前正在跑的 npm 子进程，断连时要用它 kill
+    let currentChild = null
+
+    // 单次安装的硬上限。实测 npm 遇到 ECONNRESET 会自己重试很久（一次观测到 5 分钟），
+    // 不设上限的话用户就干等着，明明换个源 5 秒就能装完。
+    // 180s 留足余量：官方源 0.07MB/s 装 9.8MB 实测 144s，属正常范围。
+    const INSTALL_TIMEOUT_MS = 180000
+
+    /**
+     * 单次安装尝试：spawn npm 并把输出透传给前端，resolve 退出码。
+     * 超时被 kill 时 resolve -2（区别于 npm 自己的非零退出码）。
+     * 升级命令按"运行环境"而非"操作系统名"决定要不要 sudo，并且真 Unix 上还要看
+     * 全局 prefix 是否本就归当前用户（nvm / ~/.npm-global 等）——可写就裸装。
+     * 详见 needsSudo / resolveUpgradeCommand 的注释。
+     */
+    const runInstall = (args) => new Promise((resolve) => {
+      const { cmd, args: finalArgs, useShell } = resolveUpgradeCommand(args)
+      let child
+      try {
+        child = spawn(cmd, finalArgs, {
+          env: { ...process.env, FORCE_COLOR: '0' },
+          windowsHide: true,
+          // Windows 下调用 .cmd 必须 shell:true
+          shell: useShell
+        })
+      } catch (err) {
+        send({ type: 'error', message: `启动升级进程失败: ${err.message}` })
+        resolve(-1)
+        return
+      }
+      currentChild = child
+
+      let timedOut = false
+      const killer = setTimeout(() => {
+        timedOut = true
+        send({
+          type: 'stderr',
+          message: `\n⏱ 安装超过 ${INSTALL_TIMEOUT_MS / 1000}s 未完成，放弃这个源\n`
+        })
+        try { child.kill('SIGTERM') } catch { /* ignore */ }
+        setTimeout(() => {
+          try { child.kill('SIGKILL') } catch { /* ignore */ }
+        }, 3000)
+      }, INSTALL_TIMEOUT_MS)
+
+      send({ type: 'stdout', message: `$ ${cmd} ${finalArgs.join(' ')}\n` })
+      child.stdout.on('data', (buf) => send({ type: 'stdout', message: buf.toString() }))
+      child.stderr.on('data', (buf) => send({ type: 'stderr', message: buf.toString() }))
+      child.on('error', (err) => {
+        send({ type: 'error', message: `升级进程错误: ${err.message}` })
       })
-    } catch (err) {
-      send({ type: 'error', message: `启动升级进程失败: ${err.message}` })
-      send({ type: 'done', code: -1 })
-      finish()
-      cleanup()
-      return
-    }
-
-    send({ type: 'stdout', message: `$ ${cmd} ${finalArgs.join(' ')}\n` })
-
-    child.stdout.on('data', (buf) => send({ type: 'stdout', message: buf.toString() }))
-    child.stderr.on('data', (buf) => send({ type: 'stderr', message: buf.toString() }))
-
-    child.on('error', (err) => {
-      send({ type: 'error', message: `升级进程错误: ${err.message}` })
+      child.on('close', (code) => {
+        clearTimeout(killer)
+        currentChild = null
+        resolve(timedOut ? -2 : code)
+      })
     })
 
-    child.on('close', (code) => {
+    // 探测结果打印成一行：✓ 源名 · 速度 · 延迟 / ✗ 源名 · 原因
+    const probeLine = (r) => {
+      const detail = r.ok
+        ? `${formatSpeed(r.speedBps)} · ${r.metaMs}ms${r.slow ? '（过慢）' : ''}`
+        : (r.detail || r.reason)
+      return `  ${r.ok ? '✓' : '✗'} ${r.label}  ${detail}\n`
+    }
+
+    // 安装开始后就不再打印迟到的探测结果，否则会插进 npm 输出里，日志顺序会很乱
+    let probePhaseDone = false
+
+    ;(async () => {
+      // ── 1. 确定目标版本 ────────────────────────────────────────────
+      // 前端点「升级到 2.19.29」时会把界面上显示的版本带过来，直接用它可以省掉
+      // 一轮「问各源最新版是多少」的往返——npmjs 那次请求实测要 5-6s，是整条链上
+      // 最慢的一环，而答案其实早就显示在用户眼前了。
+      // 没有传（curl 直调、旧版前端）才回退到多源解析。
+      const qVersion = typeof req.query?.version === 'string' ? req.query.version.trim() : ''
+      const knownVersion = /^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(qVersion) ? qVersion : null
+
+      let targetVersion = knownVersion
+      if (targetVersion) {
+        send({ type: 'stdout', message: `目标版本 ${targetVersion}，正在检测 ${MIRROR_CANDIDATES.length} 个 npm 源…\n` })
+      } else {
+        send({ type: 'stdout', message: `正在解析最新版本并检测 ${MIRROR_CANDIDATES.length} 个 npm 源…\n` })
+        try {
+          const latest = await resolveLatestVersion(MIRROR_CANDIDATES, {
+            pkg: PKG_NAME,
+            timeoutMs: 6000,
+          })
+          targetVersion = latest.version
+          if (targetVersion && !latest.authoritative) {
+            send({
+              type: 'stdout',
+              message: `  （npmjs 不可达，改用 ${latest.source} 报告的 ${targetVersion}，可能滞后一版）\n`
+            })
+          }
+        } catch (err) {
+          logger.warn('[app-upgrade] 解析最新版本失败:', err?.message || err)
+        }
+      }
+
+      // ── 2. 并行探测各源：有没有这个版本 + 实测多快 ─────────────────────
+      const { fast, all } = probeAllMirrors(MIRROR_CANDIDATES, {
+        pkg: PKG_NAME,
+        version: targetVersion,
+        onProbe: (r) => {
+          if (!probePhaseDone) send({ type: 'stdout', message: probeLine(r) })
+        },
+      })
+
+      const winner = await fast
+      probePhaseDone = true
+
+      if (!winner) {
+        // fast 为 null 时 all 必然已完成（没有一个源达标）
+        const results = await all
+        const hints = results.map((r) => `  ${r.label}: ${r.detail || r.reason}`).join('\n')
+        send({
+          type: 'stderr',
+          message: `\n所有源都拿不到这个版本（刚发布时镜像可能还没同步）\n${hints}\n`
+            + `\n请稍后重试，或手动执行：npm install -g ${PKG_NAME}${targetVersion ? '@' + targetVersion : ''}\n`
+        })
+        send({ type: 'done', code: -1 })
+        finish()
+        cleanup()
+        return
+      }
+
+      send({
+        type: 'stdout',
+        message: `\n选用 ${winner.label}（${formatSpeed(winner.speedBps)}）`
+          + (winner.slow ? ' —— 所有源都偏慢，先拿最快的这个试试' : '')
+          + '\n'
+      })
+
+      const buildArgs = (m) => [
+        'install', '-g',
+        targetVersion ? `${PKG_NAME}@${targetVersion}` : PKG_NAME,
+        '--registry', m.registry,
+        // audit 会额外打一次 registry，国内慢网下能省几秒，升级场景没有意义
+        '--no-audit', '--no-fund',
+        // 网络抖动时 npm 默认会自己重试好几轮（观测到卡 5 分钟），
+        // 与其死磕一个源，不如快速失败交给下一个源
+        '--fetch-retries=1',
+      ]
+
+      // ── 3. 先试最快的源 ────────────────────────────────────────────
+      let code = await runInstall(buildArgs(winner))
       if (code === 0) {
         send({ type: 'stdout', message: '\n✅ 升级完成，新版本已全局安装。\n' })
         // 清理缓存，强制下次重新拉 latest
         latestVersionCache = { value: null, at: 0 }
-      } else {
-        let hint = ''
-        if (sudo) {
-          // 只有真的走了 sudo 分支才提示提权；Windows / MSYS / root 都不该看到这句
-          hint = '（提示：全局安装需要管理员权限，请用管理员权限重启 GUI 后再试，'
-            + '或手动执行 npm install -g zen-gitsync）'
-        } else {
-          // 无 sudo 仍失败：大概率是 npm prefix 目录无写权限，给出可自救的手动命令
-          hint = '（提示：可手动执行 npm install -g zen-gitsync 后重启 GUI；'
-            + '若报 EACCES，请检查 npm prefix -g 目录的写权限）'
-        }
-        send({ type: 'error', message: `\n升级失败，退出码 ${code}${hint ? ' ' + hint : ''}\n` })
+        send({ type: 'done', code: 0, mirror: winner.registry, version: targetVersion })
+        finish()
+        cleanup()
+        return
       }
-      send({ type: 'done', code })
+
+      // ── 4. 失败才等探测收尾，按速度降级到下一个源 ────────────────────
+      const results = await all
+      const rest = results.filter((r) => r.ok && r.id !== winner.id)
+      // -2 是我们自己的超时 kill，别让用户看到"退出码 -2"这种费解的东西
+      const failText = (m, c) => (c === -2
+        ? `\n${m.label} 安装超时（${INSTALL_TIMEOUT_MS / 1000}s 未完成）\n`
+        : `\n${m.label} 安装失败（退出码 ${c}）\n`)
+      send({ type: 'stderr', message: failText(winner, code) })
+      // 记住最后尝试的源，失败时前端据此给"带对源"的手动命令
+      let lastMirror = winner.registry
+
+      for (let i = 0; i < rest.length; i++) {
+        if (clientClosed) return
+        const m = rest[i]
+        lastMirror = m.registry
+        send({
+          type: 'stdout',
+          message: `\n── 换源重试（${i + 2}/${results.filter((r) => r.ok).length}）：${m.label} ──\n`
+        })
+        code = await runInstall(buildArgs(m))
+        if (code === 0) {
+          send({ type: 'stdout', message: '\n✅ 升级完成，新版本已全局安装。\n' })
+          latestVersionCache = { value: null, at: 0 }
+          send({ type: 'done', code: 0, mirror: m.registry, version: targetVersion })
+          finish()
+          cleanup()
+          return
+        }
+        send({ type: 'stderr', message: failText(m, code) })
+      }
+
+      // ── 5. 所有源都失败：给可自救的手动命令 ──────────────────────────
+      const { sudo } = resolveUpgradeCommand([])
+      let hint = ''
+      if (sudo) {
+        // 只有真的走了 sudo 分支才提示提权；Windows / MSYS / root 都不该看到这句
+        hint = '（提示：全局安装需要管理员权限，请用管理员权限重启 GUI 后再试，'
+          + `或手动执行 npm install -g ${PKG_NAME}）`
+      } else {
+        // 无 sudo 仍失败：大概率是 npm prefix 目录无写权限，给出可自救的手动命令
+        hint = `（提示：可手动执行 npm install -g ${PKG_NAME} 后重启 GUI；`
+          + '若报 EACCES，请检查 npm prefix -g 目录的写权限）'
+      }
+      const why = code === -2 ? '安装超时' : `退出码 ${code}`
+      send({ type: 'error', message: `\n升级失败（${why}）${hint ? ' ' + hint : ''}\n` })
+      send({ type: 'done', code, mirror: lastMirror, version: targetVersion })
+      finish()
+      cleanup()
+    })().catch((err) => {
+      send({ type: 'error', message: `\n升级流程异常：${err?.message || err}\n` })
+      send({ type: 'done', code: -1 })
       finish()
       cleanup()
     })
@@ -338,6 +494,7 @@ export function registerNpmRoutes({
     req.on('close', () => {
       if (clientClosed) return
       clientClosed = true
+      const child = currentChild
       if (child && !child.killed) {
         try {
           child.kill('SIGTERM')

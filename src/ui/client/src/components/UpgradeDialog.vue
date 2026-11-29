@@ -14,20 +14,13 @@
   ~ limitations under the License.
   -->
 <script setup lang="ts">
-import { ref, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick } from 'vue'
 import { Loading, CircleCheck, CircleClose } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { $t } from '@/lang/static'
 import CommonDialog from '@/components/CommonDialog.vue'
 
 type Status = 'running' | 'success' | 'failed'
-
-/**
- * 升级失败时给用户的手动自救命令。
- * 自动升级在少数环境（无写权限的 npm prefix、被劫持的 sudo 等）注定失败，
- * 与其让用户卡在"重试"循环里，不如直接把命令递到他手上。
- */
-const MANUAL_COMMAND = 'npm install -g zen-gitsync --registry https://registry.npmjs.org/'
 
 const props = withDefaults(
   defineProps<{
@@ -36,11 +29,31 @@ const props = withDefaults(
     status: Status
     /** 升级成功后离自动刷新的剩余秒数；0 表示未启动倒计时 */
     countdown?: number
+    /** 后端探测后实际使用的 registry；空表示一个源都没探测成功 */
+    mirror?: string
+    /** 后端实际安装的目标版本 */
+    version?: string
   }>(),
   {
-    countdown: 0
+    countdown: 0,
+    mirror: '',
+    version: ''
   }
 )
+
+/**
+ * 升级失败时给用户的手动自救命令。
+ * 自动升级在少数环境（无写权限的 npm prefix、被劫持的 sudo 等）注定失败，
+ * 与其让用户卡在"重试"循环里，不如直接把命令递到他手上。
+ *
+ * 源和版本取后端实际用过的那个：它刚才至少是连得上的；直接回落
+ * registry.npmjs.org 在国内往往正好是慢的那个（实测 0.09MB/s vs 镜像 1MB/s）。
+ */
+const manualCommand = computed(() => {
+  const spec = props.version ? `zen-gitsync@${props.version}` : 'zen-gitsync'
+  const registry = props.mirror ? ` --registry ${props.mirror}` : ''
+  return `npm install -g ${spec}${registry}`
+})
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
@@ -93,7 +106,7 @@ function onLater() {
 /** 复制手动安装命令，让用户在自动升级失败后仍能自助完成升级 */
 async function onCopyCommand() {
   try {
-    await navigator.clipboard.writeText(MANUAL_COMMAND)
+    await navigator.clipboard.writeText(manualCommand.value)
     ElMessage.success($t('@F13B4:已复制升级命令'))
   } catch {
     // clipboard API 在非安全上下文/无权限时会失败，提示用户手动复制
@@ -133,7 +146,7 @@ async function onCopyCommand() {
 
     <p v-if="status === 'failed'" class="upgrade-manual">
       <span class="upgrade-manual__label">{{ $t('@F13B4:手动升级命令') }}</span>
-      <code class="upgrade-manual__cmd">{{ MANUAL_COMMAND }}</code>
+      <code class="upgrade-manual__cmd">{{ manualCommand }}</code>
     </p>
 
     <pre ref="logEl" class="upgrade-log">{{ logs || $t('@F13B4:等待日志输出') }}</pre>
