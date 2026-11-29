@@ -1078,80 +1078,86 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
         <span v-else>{{ draftChars }} / {{ charLimit }}</span>
       </p>
       <div class="oc__compose-foot">
-        <button
-          type="button"
-          class="oc__attach"
-          :disabled="attachBusy"
-          :title="$t('@WORKBENCH:添加附件（也可直接粘贴或拖入文件）')"
-          :aria-label="$t('@WORKBENCH:添加附件')"
-          @click="onPickAttachment"
-        >
-          <!-- paperclip.svg（Tabler icons，MIT） -->
-          <el-icon>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-              <path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5-6.5a3 3 0 0 0-6-6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5-6.5" />
-            </svg>
-          </el-icon>
-        </button>
-        <!-- 预设提示词设置入口：图标按钮按项目惯例不加底色，
-             有没有设过看右侧"附加预设提示词"那个勾选（它是真实生效状态，这个只是入口） -->
-        <button
-          type="button"
-          class="oc__attach"
-          :class="{ 'is-on': anyPromptConfigured }"
-          :title="$t('@WORKBENCH:设置派发时自动附加的预设提示词（全局 / 各项目）')"
-          :aria-label="$t('@WORKBENCH:预设提示词设置')"
-          @click="emit('open-prompt-settings')"
-        >
-          <!-- settings.svg（Tabler icons，MIT） -->
-          <el-icon>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-              <path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37c1 .608 2.296.07 2.572-1.065" />
-              <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0-6 0" />
-            </svg>
-          </el-icon>
-        </button>
-        <label class="oc__autorn" :title="$t('@WORKBENCH:取消勾选则只建任务草稿，不自动执行')">
-          <input type="checkbox" v-model="autoRun" />
-          <span>{{ $t('@WORKBENCH:立即执行') }}</span>
-        </label>
-        <!-- 一条都没设过时不出现：一个永远勾着、点了也没区别的开关只会占地方 -->
-        <label
-          v-if="anyPromptConfigured"
-          class="oc__autorn"
-          :title="$t('@WORKBENCH:取消勾选则本次派发的任务不带预设提示词（设置本身不受影响）')"
-        >
-          <input type="checkbox" v-model="useDefaultPrompt" />
-          <!-- 2026-10-14 评审轮改名：旧文案「预设提示词（全局）」没说清这个勾选
-               干什么（用户原话：语义不清）。它勾的是"这次派发带上预设提示词" -->
-          <span>{{ $t('@WORKBENCH:附带预设提示词（{state}）', { state: promptStateLabel }) }}</span>
-        </label>
-        <!-- 图片 → 文字：只有挂了图片才出现（没图时这个勾选没有意义）。
-             放在「立即执行 / 预设提示词」之后、「任务执行器」之前 ——
-             顺序别动：verify-workbench-dispatch-attach 用 `.oc__autorn input` 的
-             第一个当「立即执行」，插到它前面会让那条探针勾错框。
-             默认勾选态跟执行器走，见 imageTextOn 注释 -->
-        <label
-          v-if="hasImageAttachment"
-          class="oc__autorn"
-          :title="$t('@WORKBENCH:先用 AI 把图片描述成文字再派发（codearts 读不了图时必开）')"
-        >
-          <input type="checkbox" :checked="imageTextOn" @change="onImageTextChange" />
-          <span>{{ $t('@WORKBENCH:图片转文字') }}</span>
-        </label>
-        <!-- 执行器标签：picker 本体只显示品牌名（「Claude Code」），
-             不标明身份会被当成模型选择（2026-10-14 评审） -->
-        <span class="oc__foot-label">{{ $t('@WORKBENCH:任务执行器') }}</span>
-        <!-- 执行器：与工作台执行按钮、看板「执行」共用同一份选择。
-             下拉本体收口在 TaskExecutorPicker（对话模式底下那个也是它），
-             它自己读 composable 的共享状态，这里不用再传 v-model -->
-        <TaskExecutorPicker
-          :title="$t('@WORKBENCH:本次派发使用的执行器（与执行按钮的临时切换共用）')"
-        />
-        <button type="button" class="oc__send" :disabled="!canSend" @click="send">
-          <el-icon class="oc__send-icon"><Promotion /></el-icon>
-          <span>{{ dispatching ? $t('@WORKBENCH:派发中…') : $t('@WORKBENCH:派发') }}</span>
-        </button>
+        <div class="oc__tools">
+          <button
+            type="button"
+            class="oc__attach"
+            :disabled="attachBusy"
+            :title="$t('@WORKBENCH:添加附件（也可直接粘贴或拖入文件）')"
+            :aria-label="$t('@WORKBENCH:添加附件')"
+            @click="onPickAttachment"
+          >
+            <!-- paperclip.svg（Tabler icons，MIT） -->
+            <el-icon>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+                <path d="M15 7l-6.5 6.5a1.5 1.5 0 0 0 3 3l6.5-6.5a3 3 0 0 0-6-6l-6.5 6.5a4.5 4.5 0 0 0 9 9l6.5-6.5" />
+              </svg>
+            </el-icon>
+          </button>
+          <!-- 预设提示词设置入口：图标按钮保持轻量，hover 才出淡底；
+               有没有设过看右侧"附加预设提示词"那个勾选（它是真实生效状态，这个只是入口） -->
+          <button
+            type="button"
+            class="oc__attach"
+            :class="{ 'is-on': anyPromptConfigured }"
+            :title="$t('@WORKBENCH:设置派发时自动附加的预设提示词（全局 / 各项目）')"
+            :aria-label="$t('@WORKBENCH:预设提示词设置')"
+            @click="emit('open-prompt-settings')"
+          >
+            <!-- settings.svg（Tabler icons，MIT） -->
+            <el-icon>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+                <path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37c1 .608 2.296.07 2.572-1.065" />
+                <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0-6 0" />
+              </svg>
+            </el-icon>
+          </button>
+        </div>
+        <div class="oc__options">
+          <label class="oc__autorn" :title="$t('@WORKBENCH:取消勾选则只建任务草稿，不自动执行')">
+            <input type="checkbox" v-model="autoRun" />
+            <span>{{ $t('@WORKBENCH:立即执行') }}</span>
+          </label>
+          <!-- 一条都没设过时不出现：一个永远勾着、点了也没区别的开关只会占地方 -->
+          <label
+            v-if="anyPromptConfigured"
+            class="oc__autorn"
+            :title="$t('@WORKBENCH:取消勾选则本次派发的任务不带预设提示词（设置本身不受影响）')"
+          >
+            <input type="checkbox" v-model="useDefaultPrompt" />
+            <!-- 2026-10-14 评审轮改名：旧文案「预设提示词（全局）」没说清这个勾选
+                 干什么（用户原话：语义不清）。它勾的是"这次派发带上预设提示词" -->
+            <span>{{ $t('@WORKBENCH:附带预设提示词（{state}）', { state: promptStateLabel }) }}</span>
+          </label>
+          <!-- 图片 → 文字：只有挂了图片才出现（没图时这个勾选没有意义）。
+               放在「立即执行 / 预设提示词」之后、「任务执行器」之前 ——
+               顺序别动：verify-workbench-dispatch-attach 用 `.oc__autorn input` 的
+               第一个当「立即执行」，插到它前面会让那条探针勾错框。
+               默认勾选态跟执行器走，见 imageTextOn 注释 -->
+          <label
+            v-if="hasImageAttachment"
+            class="oc__autorn"
+            :title="$t('@WORKBENCH:先用 AI 把图片描述成文字再派发（codearts 读不了图时必开）')"
+          >
+            <input type="checkbox" :checked="imageTextOn" @change="onImageTextChange" />
+            <span>{{ $t('@WORKBENCH:图片转文字') }}</span>
+          </label>
+        </div>
+        <div class="oc__dispatch">
+          <!-- 执行器标签：picker 本体只显示品牌名（「Claude Code」），
+               不标明身份会被当成模型选择（2026-10-14 评审） -->
+          <span class="oc__foot-label">{{ $t('@WORKBENCH:任务执行器') }}</span>
+          <!-- 执行器：与工作台执行按钮、看板「执行」共用同一份选择。
+               下拉本体收口在 TaskExecutorPicker（对话模式底下那个也是它），
+               它自己读 composable 的共享状态，这里不用再传 v-model -->
+          <TaskExecutorPicker
+            :title="$t('@WORKBENCH:本次派发使用的执行器（与执行按钮的临时切换共用）')"
+          />
+          <button type="button" class="oc__send" :disabled="!canSend" @click="send">
+            <el-icon class="oc__send-icon"><Promotion /></el-icon>
+            <span>{{ dispatching ? $t('@WORKBENCH:派发中…') : $t('@WORKBENCH:派发') }}</span>
+          </button>
+        </div>
       </div>
       <p class="oc__hint">
         <template v-if="selectedProject">
@@ -1257,7 +1263,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom);
 }
-.oc__collapse:hover { color: var(--color-primary); }
+.oc__collapse:hover { color: var(--color-primary); background: var(--bg-subtle); }
 .oc__collapse:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 
 /* 状态读数条（「{n} 个执行中」那一行）2026-10-16 整条删除 ——
@@ -1316,50 +1322,54 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 }
 .oc__report-head .oc__panel-title { margin: 0; flex: 1; min-width: 0; }
 
-/* 间隔下拉。原生 <select>：弹出层在深色主题下的可读性由 common.scss 的
-   `select option` 规则兜着（见 scripts/verify-native-select-popup.cjs）。
-   2026-10-25：跟着整块去掉「1px 描边 + 全圆角」，改成栏内的小号文字控件 ——
-   头部两个控件都挂描边时，那一行看着像一条胶囊工具栏，与下面刚平铺的报告块
-   不是一套语言。静息透明，hover / focus 才出淡底。 */
+/* 间隔下拉与「立即报告」共用一套小号表单控件：静息有轻描边和圆角，
+   hover / focus 再加强，避免头部两个控件像裸文字一样缺少可点反馈。 */
 .oc__interval {
   flex-shrink: 0;
-  height: 22px;
+  height: 24px;
   max-width: 116px;
-  padding: 0 2px 0 4px;
+  padding: 0 6px;
   font-size: var(--font-size-xs);
   font-family: inherit;
   color: var(--text-secondary);
-  background: transparent;
-  border: none;
-  border-radius: var(--radius-base);
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-md);
   cursor: pointer;
   outline: none;
   transition: color var(--transition-fast) var(--ease-custom),
-              background var(--transition-fast) var(--ease-custom);
+              border-color var(--transition-fast) var(--ease-custom),
+              box-shadow var(--transition-fast) var(--ease-custom);
 }
-.oc__interval:hover { color: var(--text-primary); background: var(--bg-subtle); }
-.oc__interval:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
+.oc__interval:hover { color: var(--text-primary); border-color: var(--input-border-hover); }
+.oc__interval:focus-visible { border-color: var(--input-border-focus); box-shadow: var(--focus-ring-soft); }
 
 .oc__report-run {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex-shrink: 0;
-  height: 22px;
-  padding: 0 6px;
-  border: none;
-  border-radius: var(--radius-base);
-  background: transparent;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
   font-family: inherit;
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom),
-              background var(--transition-fast) var(--ease-custom);
+              border-color var(--transition-fast) var(--ease-custom),
+              background var(--transition-fast) var(--ease-custom),
+              box-shadow var(--transition-fast) var(--ease-custom);
 }
-.oc__report-run:hover:not(:disabled) { color: var(--color-primary); background: var(--bg-subtle); }
+.oc__report-run:hover:not(:disabled) {
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 36%, var(--input-border));
+  background: var(--tint-primary-08);
+}
 .oc__report-run:disabled { opacity: var(--disabled-opacity); cursor: default; }
-.oc__report-run:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
+.oc__report-run:focus-visible { border-color: var(--input-border-focus); box-shadow: var(--focus-ring-soft); }
 .oc__report-run-icon { font-size: var(--font-size-xs); }
 /* 生成中：转起来。它可能等上十几秒（一次模型往返），没动静会让人以为按钮没生效 */
 .oc__report-run-icon.is-spin { animation: oc-spin 1s linear infinite; }
@@ -1433,18 +1443,20 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
   padding: 0;
   border: none;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-meta);
   font-size: var(--font-size-xs);
   cursor: pointer;
-  transition: color var(--transition-fast) var(--ease-custom);
+  transition: color var(--transition-fast) var(--ease-custom),
+              background var(--transition-fast) var(--ease-custom);
 }
-.rp__locate:hover { color: var(--color-primary); }
+.rp__locate:hover { color: var(--color-primary); background: var(--bg-subtle); }
 .rp__locate:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 /* 进度条：4px 圆角胶囊（几何原与左栏项目列表那条一致 —— 左栏那条 2026-10-13
    已随"数字有用，彩条占地方"移除，这里的两条是全应用仅剩的进度条）。
@@ -1759,41 +1771,38 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
      甚至把输入区自己顶出容器。45vh 保证"上下都能看见"，380px 是宽屏下的实际手拖上限。
      （拖动后的高度由组件记进 localStorage，见 script 里的 INPUT_H_KEY） */
   resize: vertical;
-  /* 3 行起步（2026-10-20 从 4 行调小，理由见下面 background 那条注释）。 */
+  /* 3 行起步：空报告、有附件、有报告都保持同一基准高度。 */
   min-height: 76px;
   max-height: min(380px, 45vh);
-  /* 2026-10-05：内边距 7/8 → 9/10，字号 12 → 13。这是这一栏里用户唯一
-     亲手写字的地方，之前它的正文比上面那段模型写的汇报还小一档。 */
-  padding: 9px 10px;
+  /* 与全局表单共用同一套圆角、底色和描边；这是右栏唯一的手写输入区，
+     不应该再沿用终端命令行的方角语言。 */
+  padding: 10px 11px;
   font-size: var(--font-size-mid);
   line-height: 1.5;
   font-family: inherit;
   color: var(--text-primary);
-  /* 2026-10-20：用户两条反馈一起办 ——「我不喜欢圆角加单 border 的样式」、
-     「没有附件的情况下显得有点大，有没有附件保持大小一致」：
-     · 长相换成**控制台输入**的语言：淡底（--bg-console-input）+ 同系极淡
-       描边 + 方角，与终端那条命令行（CommandConsole 的 .console-input-row）
-       同一套令牌。不再用"白底 + radius-lg + 一道 1px 边"的通用表单长相；
-       方角 + 轻一档的重量，同一个高度也显小。
-     · 尺寸不再随状态胀大（原 empty 态 min-height 168 已删，见下面
-       .oc.is-report-empty 处的说明）：有没有附件、有没有报告，都是这 3 行。 */
-  background: var(--bg-console-input);
-  border: 1px solid var(--border-console-input);
-  border-radius: 0;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--input-radius);
+  box-shadow: var(--shadow-sm);
   outline: none;
   transition: border-color var(--transition-fast) var(--ease-custom),
               box-shadow var(--transition-fast) var(--ease-custom);
 }
+.oc__input:hover:not(:focus) { border-color: var(--input-border-hover); }
 .oc__input:focus {
   border-color: var(--input-border-focus);
   box-shadow: var(--input-shadow-focus);
 }
 .oc__input::placeholder { color: var(--text-meta); }
 /* 超上限：边框转红，和下面那行字一起说"这条现在发不出去"。
-   只改边框色，不动 focus 的 box-shadow —— 聚焦时仍然要看得见焦点环。 */
+   聚焦时保留更明显的红色焦点环，不能被普通主色焦点盖掉。 */
 .oc__input.is-over {
   border-color: var(--color-danger);
-  box-shadow: 0 0 0 1px var(--color-danger);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-danger) 55%, transparent);
+}
+.oc__input.is-over:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 18%, transparent);
 }
 /* 字数行：右对齐贴在输入框下沿，tabular-nums 让数字跳动时不左右晃 */
 .oc__count {
@@ -1808,17 +1817,34 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 .oc__compose-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
-  /* 窄栏（最小 260px）下这一行放不下"附件 + 设置 + 两个勾选 + 派发"，
-     换行比把某一项压扁成省略号好读 —— 派发按钮靠 margin-left:auto 仍钉在行尾 */
   flex-wrap: wrap;
-  row-gap: 6px;
-  margin-top: 6px;
-  /* 右下角给 g ai 悬浮 mascot 让位（48px + 左右留白 ≈ 56px）：
-     控制台是最右一栏，派发按钮原来有一角被 mascot 盖住，点右半边会点到 mascot
-     把对话面板弹出来（2026-10-25 实测：mascot 1536-1584 × 908-956，
-     派发按钮 1520-1588 × 891-919，右下角重叠）。 */
-  padding-right: 56px;
+  gap: 8px;
+  margin-top: 10px;
+}
+/* 第一行：左侧附件 / 设置，右侧执行器 + 派发。
+   派发按钮单独给 mascot 让位，不再把整行右侧 56px 都废掉。 */
+.oc__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  order: 1;
+}
+.oc__dispatch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding-right: 48px;
+  order: 2;
+}
+/* 第二行：每次派发的开关。整行独占，窄栏下自然换行，不挤第一行的主操作。 */
+.oc__options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  flex-basis: 100%;
+  order: 3;
 }
 /* 派发栏里的字段小标签（2026-10-14：「任务执行器」）。
    执行器 picker 本体只显示品牌名，旁边不标明身份会被当成模型选择 */
@@ -1828,49 +1854,108 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   color: var(--text-meta);
   white-space: nowrap;
 }
-/* 回形针：按项目惯例 —— 图标按钮不加底色/边框，只变图标色 */
+/* 图标按钮：28px 点击面 + 圆角 hover 底，和旁边的复选框、执行器同一档。 */
 .oc__attach {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
   padding: 0;
   border: none;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-meta);
   font-size: var(--font-size-base);
   cursor: pointer;
-  transition: color var(--transition-fast) var(--ease-custom);
+  transition: color var(--transition-fast) var(--ease-custom),
+              background var(--transition-fast) var(--ease-custom);
 }
-.oc__attach:hover:not(:disabled) { color: var(--color-primary); }
+.oc__attach:hover:not(:disabled) { color: var(--color-primary); background: var(--bg-subtle); }
 /* 已设过预设提示词：入口点亮，一次远程状态在图标上就能看出来 */
-.oc__attach.is-on { color: var(--color-primary); }
+.oc__attach.is-on { color: var(--color-primary); background: var(--tint-primary-08); }
 .oc__attach:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .oc__attach:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 .oc__autorn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  min-height: 24px;
+  padding: 2px 6px;
+  border-radius: var(--radius-md);
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
   cursor: pointer;
   user-select: none;
+  transition: background var(--transition-fast) var(--ease-custom),
+              color var(--transition-fast) var(--ease-custom);
 }
-/* 原生 checkbox 的勾选色由浏览器给（Chrome 是 #0075ff 那一支），和本仓的
-   --color-primary 并排时是两个蓝。accent-color 一行就能把它收回主色。 */
-.oc__autorn input { cursor: pointer; accent-color: var(--color-primary); }
-/* 执行器下拉的样式随组件走（TaskExecutorPicker 自带），这里不再留一份 —— 
-   同一个下拉在对话模式底下还有一个，样式留在这儿对它无效，只会变成"改了没反应"的死规则 */
-/* 派发是这一栏的主动作，原来只有 24px 高 —— 和它并排的胶囊控件是 22px，
-   一个"主按钮"只比旁边的次要控件高 2px，行尾的落点读不出来。
-   抬到 28px（仍在 --control-height-sm/md 之间，不引入新刻度）。 */
+.oc__autorn:hover { background: var(--bg-subtle); color: var(--text-primary); }
+/* 自定义复选框：去掉浏览器默认外观，用项目主色和清晰的勾形表达选中态。 */
+.oc__autorn input {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  background: var(--input-bg);
+  cursor: pointer;
+  transition: border-color var(--transition-fast) var(--ease-custom),
+              background var(--transition-fast) var(--ease-custom),
+              box-shadow var(--transition-fast) var(--ease-custom);
+}
+.oc__autorn input::before {
+  content: '';
+  width: 7px;
+  height: 4px;
+  margin-top: -2px;
+  border-left: 1.5px solid #fff;
+  border-bottom: 1.5px solid #fff;
+  transform: rotate(-45deg) scale(0);
+  transition: transform var(--transition-fast) var(--ease-custom);
+}
+.oc__autorn input:hover { border-color: var(--input-border-hover); }
+.oc__autorn input:checked {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+.oc__autorn input:checked::before { transform: rotate(-45deg) scale(1); }
+.oc__autorn input:focus-visible {
+  outline: none;
+  border-color: var(--input-border-focus);
+  box-shadow: var(--focus-ring);
+}
+/* 执行器下拉保留共享组件的交互，只在控制台里把触发按钮对齐到本栏控件刻度。 */
+.oc__dispatch :deep(.tep__btn) {
+  height: 26px;
+  padding: 0 9px;
+  border-color: var(--input-border);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  box-shadow: var(--shadow-sm);
+}
+.oc__dispatch :deep(.tep__btn:hover),
+.oc__dispatch :deep(.tep__btn:focus-visible) {
+  color: var(--color-primary);
+  border-color: var(--input-border-hover);
+}
+.oc__dispatch :deep(.tep__btn:focus-visible) { box-shadow: var(--focus-ring-soft); }
+/* 派发是这一栏的主动作：28px 高，和附件 / 执行器控件同一视觉档，
+   但用主色渐变与阴影把「提交」和「配置」区分开。 */
 .oc__send {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
+  flex-shrink: 0;
+  min-width: 64px;
+  height: 28px;
+  padding: 0 12px;
   border: none;
   border-radius: var(--radius-md);
   background: var(--gradient-accent);
@@ -1878,16 +1963,18 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   color: #fff;
   font-size: var(--font-size-sm);
   font-weight: 500;
-  line-height: 28px;
-  padding: 0 14px;
+  font-family: inherit;
   cursor: pointer;
   transition: box-shadow var(--transition-fast) var(--ease-custom),
-              opacity var(--transition-fast) var(--ease-custom);
+              opacity var(--transition-fast) var(--ease-custom),
+              transform var(--transition-fast) var(--ease-custom);
 }
 .oc__send:hover:not(:disabled) {
   background: var(--gradient-accent-hover);
   box-shadow: var(--btn-shadow-hover);
+  transform: translateY(-1px);
 }
+.oc__send:active:not(:disabled) { transform: translateY(0); }
 .oc__send:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .oc__send:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 .oc__send-icon { font-size: var(--font-size-sm); }
@@ -1899,6 +1986,17 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 }
 
 /* ── 窄屏 ──────────────────────────────────────────── */
+/* 右栏收到 280px 时把「执行器 + 派发」拆成两行：第一行附件与派发，
+   第二行执行器身份，第三行每次派发的开关。窄栏下不硬挤，也不会让派发按钮换行后
+   孤零零地贴在右边。 */
+@media (max-width: 1180px) and (min-width: 861px) {
+  .oc__dispatch { display: contents; }
+  .oc__send { order: 2; margin-left: auto; margin-right: 48px; }
+  .oc__foot-label,
+  .oc__dispatch :deep(.tep) { order: 3; }
+  .oc__options { order: 4; }
+}
+
 /* 手机宽度下工作台改成上下排列（见 WorkbenchBoard 的 .board__cols），
    这条栏从"右侧一条"变成"占满宽度的一整块"：
    · 左边框换成上边框（分隔线要跟着方向走）
