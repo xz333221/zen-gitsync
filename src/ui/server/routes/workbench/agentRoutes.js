@@ -322,6 +322,11 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       }),
       getContextBlock,
       taskStatus,
+      // 跨机器工具与普通对话同一份实现。缺了它们，tools.js 会回"ask_peer 只在 GUI
+      // 可用"，模型退化成 shell `g peer ask` —— 那是一条阻塞数分钟、还没有任何进度
+      // 事件的命令，界面上就只剩半截工具卡（2026-11-26 实测）。
+      askPeer,
+      listPeers,
       // 无人值守版派活策略 —— 唤醒轮可能发生在没人看着的时候，别开"主动找活派"
       dispatchPolicySection: buildDispatchPolicySection({ scheduled: true, locale: 'zh' }),
     }),
