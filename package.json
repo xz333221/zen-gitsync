@@ -260,7 +260,7 @@
   },
   "homepage": "https://github.com/xz333221/zen-gitsync#readme",
   "dependencies": {
-    "ai-model-form": "^0.3.5",
+    "ai-model-form": "^0.3.6",
     "boxen": "^8.0.1",
     "chalk": "^5.4.1",
     "date-fns": "^4.1.0",
