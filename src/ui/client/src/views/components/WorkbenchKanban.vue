@@ -185,29 +185,11 @@ const doneLimit = ref(DONE_PAGE)
    跟着它重置会让用户点开的「显示更早的」在 5 秒内自己缩回去。 */
 watch(() => props.search, () => { doneLimit.value = DONE_PAGE })
 
-/**
- * 已完成列「等你回话」聚合过滤。
- *
- * 这一列混着真做完的和模型收尾在反问的（卡上那枚琥珀标说的就是后者）。列头一枚
- * 计数 chip 把"有几条在等你"直接报出来，点一下只留那些卡、再点还原 —— 两三百张
- * 已完成里把该回话的那几条挑出来，不用逐张读收尾。默认**关**：不改变既有渲染，
- * 探针（verify-wb-awaiting-reply 的 A–E）照旧看到整列。
- */
-const awaitingOnly = ref(false)
-/** chip 上的数：已完成列里（搜索过滤后）等你回话的总数，与开关状态无关 */
-const awaitingCount = computed(
-  () => filtered.value.filter(t => t.column === 'done' && t.awaitingReply).length,
-)
-/* 等你回话的卡都被回完 / 删掉时把开关复位：否则列会一直空着，像坏了 */
-watch(awaitingCount, (n) => { if (n === 0) awaitingOnly.value = false })
-
 const columns = computed(() => {
   const raw = COLUMNS.map(c => {
     let all = c.key === 'done'
       ? filtered.value.filter(t => t.column === c.key).sort(byDoneAtDesc)
       : filtered.value.filter(t => t.column === c.key)
-    /* 「等你回话」过滤在 slice 之前：先挑出该回话的，再按最近 30 条铺 */
-    if (c.key === 'done' && awaitingOnly.value) all = all.filter(t => t.awaitingReply)
     return { ...c, all }
   })
   /* 空列**宽度归零、整个不展示**，有内容了再展开。
@@ -613,20 +595,6 @@ function coverTitle(img: BoardImage): string {
           <!-- 计数报**总数**而不是当前渲染条数：已完成列默认只铺最近 30 条，
                写 30 会让"一共完成了多少"这件事从界面上消失 -->
           <span class="kb-col__count">{{ col.total }}</span>
-          <!--
-            「等你回话」聚合 chip（只挂在已完成列、且有等回话的卡时）。
-            琥珀色与卡上那枚标同一族（--color-warning）：列头报总数、卡上标个体，
-            两处说的是同一件事。点一下只留等回话的卡（aria-pressed 同步开关态）。
-          -->
-          <button
-            v-if="col.key === 'done' && awaitingCount > 0"
-            type="button"
-            class="kb-col__awaiting-chip"
-            :class="{ 'is-on': awaitingOnly }"
-            :aria-pressed="awaitingOnly"
-            :title="awaitingOnly ? $t('@WORKBENCH:显示全部已完成') : $t('@WORKBENCH:只看等你回话的任务')"
-            @click="awaitingOnly = !awaitingOnly"
-          >{{ $t('@WORKBENCH:{n} 等你回话', { n: awaitingCount }) }}</button>
         </header>
 
         <!-- 列表**始终渲染**（空列也渲染）：塌缩是靠轨道宽度 + overflow 裁的，
@@ -1331,33 +1299,6 @@ function coverTitle(img: BoardImage): string {
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--col-ink) 10%, transparent);
 }
-/* 「等你回话」聚合 chip：形状沿用卡上那枚琥珀标（圆角矩形 + 极淡底 + 同色描边），
-   只是放大成列头的一枚可点按钮。色相走 --color-warning（与卡标同一族），不吃列的
-   --col-ink —— 已完成列的角色色是成功绿，而这枚 chip 说的是"还得你一句话"，是另一件事。
-   is-on（过滤生效）时底色加深一档，让"现在只看着这些"有个明确的按下态。 */
-.kb-col__awaiting-chip {
-  flex: none;
-  padding: 1px 8px;
-  border: 1px solid color-mix(in srgb, var(--color-warning) 30%, var(--surface-elevated));
-  border-radius: var(--radius-base);
-  background: color-mix(in srgb, var(--color-warning) 10%, var(--surface-elevated));
-  color: color-mix(in srgb, var(--color-warning) 72%, var(--text-primary));
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-  font-family: inherit;
-  line-height: 1.6;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background var(--transition-fast) var(--ease-custom),
-              border-color var(--transition-fast) var(--ease-custom);
-}
-.kb-col__awaiting-chip:hover {
-  background: color-mix(in srgb, var(--color-warning) 18%, var(--surface-elevated));
-}
-.kb-col__awaiting-chip.is-on {
-  background: color-mix(in srgb, var(--color-warning) 26%, var(--surface-elevated));
-  border-color: color-mix(in srgb, var(--color-warning) 52%, var(--surface-elevated));
-}
 .kb-col__list {
   list-style: none;
   margin: 0;
@@ -1366,9 +1307,13 @@ function coverTitle(img: BoardImage): string {
      看起来像色带把卡片压住了。12px 与左右两侧同档，四边才是齐的。 */
   padding: 12px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   flex: 1 1 auto;
   min-height: 0;
 }
+.kb-col__list::-webkit-scrollbar { display: none; }
 
 /* 空列：宽度归零（轨道在 columnsStyle 里给 0fr），内容靠上面那条常驻的 overflow 裁掉并淡出。
    · 列头仍然是列头、底色仍然是那条 26% 的色带：verify-wb-colors 的 C3b 按

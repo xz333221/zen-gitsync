@@ -838,9 +838,13 @@ async function confirmRemove(p: ProjectSummary) {
   margin: 0;
   padding: 0 8px 8px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
   flex: 1 1 auto;
   min-height: 0;
 }
+.proj__list::-webkit-scrollbar { display: none; }
 
 /* 扁平行：无圆角、无边框，靠 hover 底色与行间留白区分 */
 .proj-item {
