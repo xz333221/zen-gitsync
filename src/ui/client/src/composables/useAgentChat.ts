@@ -547,6 +547,16 @@ export function useAgentChat() {
   )
   const messages = computed<ChatMessage[]>(() => activeRun.value?.messages ?? [])
   /**
+   * 每条消息的图片路径改写结果缓存。
+   *
+   * displayMessages 在流式期间每来一个 token 都会重算一次；没有缓存时要把**整段会话**
+   * 的正文重新 `includes('![')` 一遍（长会话 = 每次吐字扫几 MB）。这里按消息对象缓存
+   * 「输入正文 → 改写结果」，未变的消息只做一次字符串引用比较，成本与总字数无关。
+   * （流式只改最后一条，其余消息永远命中缓存。）
+   */
+  const displayCache = new WeakMap<ChatMessage, { sessionId: string; source: string; out: ChatMessage }>()
+
+  /**
    * 喂给 ChatContainer 的**展示用**消息列表：正文里嵌的本机图片路径改写成
    * `/api/agent/sessions/:id/image?path=…`（服务端按会话 cwd 读盘，见 agentRoutes.js）。
    *
@@ -567,12 +577,18 @@ export function useAgentChat() {
     if (!sessionId) return list
     let changed = false
     const out = list.map((m) => {
+      const cached = displayCache.get(m)
+      if (cached && cached.sessionId === sessionId && cached.source === m.content) {
+        if (cached.out !== m) changed = true
+        return cached.out
+      }
       // 快路径：绝大多数消息没有图片语法，原对象复用（不触发下游重渲染）
-      if (!m.content || !m.content.includes('![')) return m
-      const content = resolveAgentImages(m.content, sessionId)
-      if (content === m.content) return m
-      changed = true
-      return { ...m, content }
+      const content =
+        m.content && m.content.includes('![') ? resolveAgentImages(m.content, sessionId) : m.content
+      const rendered = content === m.content ? m : { ...m, content }
+      displayCache.set(m, { sessionId, source: m.content, out: rendered })
+      if (rendered !== m) changed = true
+      return rendered
     })
     return changed ? out : list
   })
