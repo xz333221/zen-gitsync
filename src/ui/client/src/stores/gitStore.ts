@@ -20,6 +20,7 @@ import { io, Socket } from 'socket.io-client'
 import { useConfigStore } from './configStore'
 import { getBackendPort } from '@/utils/backendUrl'
 import { describePushFailure } from '@/utils/pushFailure'
+import { unquoteGitStatusPath } from '@/utils/gitPathUnquote'
 
 // 定义Git操作间隔时间（毫秒）
 const GIT_OPERATION_DELAY = 800
@@ -1013,7 +1014,10 @@ export const useGitStore = defineStore('git', () => {
           type = 'other'
         }
         
-        files.push({ path: match[2], type })
+        // porcelain 会对含空格的路径加双引号（core.quotepath=false 也包），
+        // 必须还原，否则后续 stageFile/diff 拿到的路径多一对引号，
+        // git 会报 `pathspec ... did not match any files`
+        files.push({ path: unquoteGitStatusPath(match[2]), type })
       }
     }
     fileList.value = files
