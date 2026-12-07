@@ -210,6 +210,87 @@ describe('useAgentChat parallel sessions', () => {
     expect(last?.status).toBe('done')
   })
 
+  // 关掉「时间线合并」后，实时流也要按发生顺序记录分段：
+  // 思考 → 正文 → 工具 → 再思考 → 正文，供 MessageBubble 交错渲染。
+  test('关闭时间线合并后，实时消息产出按顺序分段的 timeline', async () => {
+    const store = useConfigStore()
+    store.aiMergeTurnTimeline = false
+
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const sendPromise = chat.sendMessage('跑一下')
+    await flush()
+    chatStreams[0].send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    chatStreams[0].send({ type: 'attempt', attempt: 1 })
+    chatStreams[0].send({ type: 'thinking', delta: '想一想' })
+    chatStreams[0].send({ type: 'content', delta: '先说一句' })
+    chatStreams[0].send({
+      type: 'tool_call_start',
+      toolCallId: 'c1',
+      name: 'read_file',
+      argsPreview: 'a.vue',
+      arguments: '{"path":"a.vue"}'
+    })
+    chatStreams[0].send({ type: 'tool_result', toolCallId: 'c1', result: '文件内容' })
+    chatStreams[0].send({ type: 'attempt', attempt: 2 })
+    chatStreams[0].send({ type: 'thinking', delta: '再想一下' })
+    chatStreams[0].send({ type: 'content', delta: '结论' })
+    await flush()
+
+    const last = chat.messages.value[chat.messages.value.length - 1]
+    expect(last?.timeline?.map(seg => seg.kind)).toEqual([
+      'reasoning', 'content', 'tools', 'reasoning', 'content'
+    ])
+    expect(last?.timeline?.[0]).toMatchObject({ kind: 'reasoning', text: '想一想' })
+    expect(last?.timeline?.[1]).toMatchObject({ kind: 'content', text: '先说一句' })
+    const tools = last?.timeline?.[2]
+    if (tools?.kind === 'tools') {
+      expect(tools.toolCalls[0].result).toBe('文件内容')
+    } else {
+      throw new Error('第三段应该是工具段')
+    }
+    expect(last?.timeline?.[3]).toMatchObject({ kind: 'reasoning', text: '再想一下' })
+    expect(last?.timeline?.[4]).toMatchObject({ kind: 'content', text: '结论' })
+
+    chatStreams[0].send({ type: 'done', content: '先说一句结论' })
+    chatStreams[0].close()
+    await sendPromise
+    await flush()
+  })
+
+  // 自动重试：时间线必须跟着 attempt 断点回退，失败那次吐的半截思考/正文不能留下。
+  test('分段模式下自动重试会回退时间线到 attempt 断点', async () => {
+    const store = useConfigStore()
+    store.aiMergeTurnTimeline = false
+
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const sendPromise = chat.sendMessage('重试一下')
+    await flush()
+    chatStreams[0].send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    chatStreams[0].send({ type: 'attempt', attempt: 1 })
+    chatStreams[0].send({ type: 'thinking', delta: '失败前的思考' })
+    chatStreams[0].send({ type: 'content', delta: '半截答案' })
+    chatStreams[0].send({ type: 'retry', attempt: 1, maxRetries: 1, reason: '流中断' })
+    chatStreams[0].send({ type: 'thinking', delta: '重来的思考' })
+    chatStreams[0].send({ type: 'content', delta: '完整答案' })
+    await flush()
+
+    const last = chat.messages.value[chat.messages.value.length - 1]
+    expect(last?.timeline?.map(seg => seg.kind)).toEqual(['reasoning', 'content'])
+    expect(last?.timeline?.[0]).toMatchObject({ kind: 'reasoning', text: '重来的思考' })
+    expect(last?.timeline?.[1]).toMatchObject({ kind: 'content', text: '完整答案' })
+
+    chatStreams[0].send({ type: 'done', content: '完整答案' })
+    chatStreams[0].close()
+    await sendPromise
+    await flush()
+  })
+
   // 本轮用时：服务端在 done 之后补一条 turn_done 才收尾，前端拿它给这条回答定格。
   // 用服务端那个数、而不是前端自己再减一遍 —— 刷新后从会话文件读出来的是同一个值，
   // 两份各算一遍必然差出几秒，同一轮就成了两个用时。
@@ -1026,6 +1107,57 @@ describe('convertSessionToMessages 合并一次 AI 回合', () => {
     // 下一个 user 之后的 assistant 单独成条
     expect(msgs[3].content).toBe('好的')
     expect(msgs[3].toolCalls).toBeUndefined()
+  })
+
+  // 历史里每条 assistant 记录都带 reasoning_content（服务端 withReasoning 落盘）。
+  // 以前转换只合并 content / toolCalls，磁盘上明明存着思考，重开旧会话却看不到。
+  test('历史回放恢复 reasoning_content（默认合并模式也保留思考）', () => {
+    const msgs = convertSessionToMessages(toSession([
+      { role: 'user', content: 'hi' },
+      { role: 'assistant', content: '先想一下', reasoning_content: '思考 A' },
+      { role: 'assistant', content: '结论', reasoning_content: '思考 B' }
+    ]))
+
+    expect(msgs[1].reasoning).toBe('思考 A\n\n思考 B')
+    expect(msgs[1].reasoningStatus).toBe('done')
+    // 默认合并模式不产出 timeline —— 布局与历史行为一致
+    expect(msgs[1].timeline).toBeUndefined()
+  })
+
+  // 关掉「时间线合并」后，历史同样要给出按发生顺序排布的分段：
+  // 思考 → 正文 → 工具 → 再思考 → 正文，而不是全部汇总到各自字段。
+  test('关闭合并时历史回放产出按发生顺序的 timeline', () => {
+    const msgs = convertSessionToMessages(toSession([
+      { role: 'user', content: '帮我改一下卡片样式' },
+      {
+        role: 'assistant',
+        content: '先找相关代码',
+        reasoning_content: '想第一步',
+        tool_calls: [
+          { id: 'c1', type: 'function', function: { name: 'search_text', arguments: '{"pattern":"repo-card"}' } }
+        ]
+      },
+      { role: 'tool', tool_call_id: 'c1', name: 'search_text', content: '命中 2 处' },
+      { role: 'assistant', content: '再想想', reasoning_content: '想第二步' },
+      { role: 'assistant', content: '改好了' }
+    ]), { mergeTimeline: false })
+
+    const timeline = msgs[1].timeline
+    expect(timeline?.map(seg => seg.kind)).toEqual([
+      'reasoning', 'content', 'tools', 'reasoning', 'content'
+    ])
+    expect(timeline?.[0]).toMatchObject({ kind: 'reasoning', text: '想第一步' })
+    expect(timeline?.[1]).toMatchObject({ kind: 'content', text: '先找相关代码' })
+    const tools = timeline?.[2]
+    expect(tools?.kind).toBe('tools')
+    if (tools?.kind === 'tools') {
+      expect(tools.toolCalls.map(t => t.name)).toEqual(['search_text'])
+      // 工具结果挂回时间线里那个 ToolCall 对象（不是另起一份）
+      expect(tools.toolCalls[0].result).toBe('命中 2 处')
+    }
+    expect(timeline?.[3]).toMatchObject({ kind: 'reasoning', text: '想第二步' })
+    // 相邻的两段正文拼在一起（第三、四条 assistant 记录之间没有别的段）
+    expect(timeline?.[4]).toMatchObject({ kind: 'content', text: '再想想改好了' })
   })
 
   // read_image 的 tool 消息是多模态数组(text + image_url)。历史里要只还原文本部分:

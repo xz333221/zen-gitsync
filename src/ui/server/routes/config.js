@@ -1150,6 +1150,19 @@ export function registerConfigRoutes({
         }
         updates.agentDefaultPrompt = normalized
       }
+      // 思考 / 工具 / 正文是否合并展示（全局配置，只有 Web 端消费）。
+      // 非布尔整体拒绝（400），与 normalizeNotifySwitch 语义一致；
+      // 回执把最终值带回，前端以回执为准。
+      if (body.aiMergeTurnTimeline !== undefined) {
+        const normalized = configManager.normalizeNotifySwitch(body.aiMergeTurnTimeline)
+        if (normalized === null) {
+          return res.status(400).json({
+            success: false,
+            error: `aiMergeTurnTimeline 非法: ${body.aiMergeTurnTimeline}`
+          })
+        }
+        updates.aiMergeTurnTimeline = normalized
+      }
       // 联网搜索配置（全局）：{ enabled, provider, apiKeys: {provider: key},
       // baseUrls: {provider: url}, proxy }。
       // 结构坏（非普通对象）整体拒绝（400），与 normalizeWebSearch 语义一致；

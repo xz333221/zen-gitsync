@@ -430,6 +430,11 @@ const defaultConfig = {
   // 见 workbench/chatPrompts.js）。空串 = 不注入。
   // 归一化见 normalizeAgentDefaultPrompt。
   agentDefaultPrompt: '',
+  // 思考 / 工具调用 / 正文是否合并展示（全局配置，只有 Web 端消费）。
+  // 开启（默认）= 一轮里的思考、工具调用、正文各自汇总到一个气泡（历史行为）；
+  // 关闭 = 按发生顺序分段交错展示（思考 → 工具 → 回答 → 再思考…）。
+  // 只影响**读取/渲染**，不影响落盘 —— 会话文件里两种口径所需的数据都保留。
+  aiMergeTurnTimeline: true,
   // 联网搜索（web_search / web_fetch 工具）。全局配置，CLI `g ai` 与 Web 智能体共用。
   // 默认开启：模型能联网查资料，默认走 firecrawl 的**无 key**接口（按 IP 限流）；
   // 各 provider 的 key 留空即用各自的"免 key / 降级"形态（tavily / exa 没 key 会直接失败）。
@@ -848,6 +853,8 @@ async function loadConfig() {
         ?? defaultConfig.agentPresetPromptsByView,
       agentDefaultPrompt: normalizeAgentDefaultPrompt(raw.agentDefaultPrompt)
         ?? defaultConfig.agentDefaultPrompt,
+      aiMergeTurnTimeline: normalizeNotifySwitch(raw.aiMergeTurnTimeline)
+        ?? defaultConfig.aiMergeTurnTimeline,
       webSearch: normalizeWebSearch(raw.webSearch) ?? defaultConfig.webSearch,
       worktreeIsolation: normalizeNotifySwitch(raw.worktreeIsolation) ?? defaultConfig.worktreeIsolation,
       ...resolveNotifySwitches(raw)
@@ -879,6 +886,9 @@ async function loadConfig() {
     // 同 agentPresetPrompts：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     agentDefaultPrompt: normalizeAgentDefaultPrompt(raw?.agentDefaultPrompt)
       ?? defaultConfig.agentDefaultPrompt,
+    // 同 agentDefaultPrompt：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
+    aiMergeTurnTimeline: normalizeNotifySwitch(raw?.aiMergeTurnTimeline)
+      ?? defaultConfig.aiMergeTurnTimeline,
     // 同 agentDefaultPrompt：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     webSearch: normalizeWebSearch(raw?.webSearch) ?? defaultConfig.webSearch,
     // 同 webSearch：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
@@ -936,7 +946,7 @@ async function saveConfig(config) {
   // 项目级是这一族键最容易踩的坑。解构出来本身不写回顶层（它已不再被任何地方读取）。
   const {
     theme, locale, models, modelsSeeded, ui, aiMaxToolIterations, aiMaxRequestTokens, taskExecutor,
-    agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, webSearch, worktreeIsolation,
+    agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, aiMergeTurnTimeline, webSearch, worktreeIsolation,
     notifyOnTaskDone: legacyNotifyOnTaskDone,
     notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone,
     ...projectConfig
@@ -1012,6 +1022,11 @@ async function saveConfig(config) {
   const normalizedAgentPrompt = normalizeAgentDefaultPrompt(agentDefaultPrompt);
   if (normalizedAgentPrompt !== null) {
     raw.agentDefaultPrompt = normalizedAgentPrompt;
+  }
+  // 时间线合并开关同属全局设置：非布尔值不落盘(保留磁盘旧值)，与提示通道开关同一套语义
+  const normalizedMergeTimeline = normalizeNotifySwitch(aiMergeTurnTimeline);
+  if (normalizedMergeTimeline !== null) {
+    raw.aiMergeTurnTimeline = normalizedMergeTimeline;
   }
   // 联网搜索同属全局设置：结构坏(非普通对象)不落盘,保留磁盘旧值;
   // 全默认 / 空 key 是**合法值**,照写 —— 与上面各键同一套语义。

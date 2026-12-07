@@ -581,6 +581,22 @@
                 </span>
               </div>
             </div>
+            <!-- 时间线合并：决定一轮回复的思考 / 工具 / 正文是汇总成一个气泡，
+                 还是按发生顺序分段交错（思考 → 工具 → 回答 → 再思考）。 -->
+            <div class="setting-row">
+              <label class="setting-label">{{ $t('@42BB9:时间线合并') }}</label>
+              <div class="project-toggle">
+                <el-switch
+                  v-model="aiMergeTurnTimelineInput"
+                  size="small"
+                  :disabled="savingAiSettings"
+                  @change="handleAiMergeTurnTimelineChange"
+                />
+                <span class="setting-hint-block ai-iterations-hint">
+                  {{ $t('@42BB9:开启时思考、工具调用与正文合并展示在同一气泡；关闭时按发生顺序分段交错展示（思考→工具→回答→再思考）。切换后重新打开会话生效') }}
+                </span>
+              </div>
+            </div>
           </div>
 
           <!-- 联网搜索（web_search / web_fetch 工具，全局配置、跨项目共享、默认开启） -->
@@ -1257,6 +1273,8 @@ const aiMaxToolIterationsInput = ref(1000)
 // 首屏兜底值，必须与 src/cli/ai/context.js 的 REQUEST_DEFAULT_MAX_TOKENS 一致（800,000）——
 // 配置到达前先把输入框填上这个数，避免闪现 0 再跳变。
 const aiMaxRequestTokensInput = ref(800000)
+// 思考 / 工具 / 正文是否合并展示（全局设置，与上面两项同一套"即时保存"交互）
+const aiMergeTurnTimelineInput = ref(true)
 const savingAiSettings = ref(false)
 
 async function handleAiMaxToolIterationsChange(value: number | undefined) {
@@ -1293,6 +1311,21 @@ async function handleAiMaxRequestCharsChange(value: number | undefined) {
   try {
     const ok = await configStore.saveAiSettings({ aiMaxRequestTokens: next })
     aiMaxRequestTokensInput.value = configStore.aiMaxRequestTokens
+    if (ok) ElMessage.success($t('@42BB9:已保存'))
+  } finally {
+    savingAiSettings.value = false
+  }
+}
+
+// 时间线合并开关：切换即保存，以 store 回写后的值为准（后端只收布尔值）
+async function handleAiMergeTurnTimelineChange(value: boolean | string | number) {
+  const next = value === true
+  if (next === configStore.aiMergeTurnTimeline) return
+
+  savingAiSettings.value = true
+  try {
+    const ok = await configStore.saveAiSettings({ aiMergeTurnTimeline: next })
+    aiMergeTurnTimelineInput.value = configStore.aiMergeTurnTimeline
     if (ok) ElMessage.success($t('@42BB9:已保存'))
   } finally {
     savingAiSettings.value = false
@@ -1635,6 +1668,7 @@ watch(() => props.modelValue, async (val) => {
     aiModels.value = [...configStore.models]
     aiMaxToolIterationsInput.value = configStore.aiMaxToolIterations
     aiMaxRequestTokensInput.value = configStore.aiMaxRequestTokens
+    aiMergeTurnTimelineInput.value = configStore.aiMergeTurnTimeline
     // 预设提示词草稿：每次打开都用当前生效值重置 —— 上次「取消」丢弃的编辑
     // 不该残留到下一次打开（这里的 configStore 刚被强制刷新过，拿的是最新盘上值）
     initPresetDraft()

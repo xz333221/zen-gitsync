@@ -244,6 +244,10 @@ export const useConfigStore = defineStore('config', () => {
   // 和 g ai 对话时每一轮都会拼进系统提示词（服务端 chatPrompts.js 现读现拼，
   // 不落进会话历史 —— 所以改完这里下一次发消息就生效，不用新开会话）。
   const agentDefaultPrompt = ref('')
+  // 思考 / 工具调用 / 正文是否合并展示（全局配置，只有 Web 端消费）。
+  // 默认值必须与 src/config.js 的 defaultConfig 一致（true = 合并，历史行为）；
+  // 关闭后历史回放与实时流都会产出 timeline，按发生顺序分段渲染。
+  const aiMergeTurnTimeline = ref(true)
   // 后端解析后的请求预算（GET /api/config/getConfig 的派生字段 + 保存回执，见
   // routes/config.js）。超长输入预警读它 —— 解析公式只在后端一处（resolveRequestBudget），
   // 前端绝不重算，避免"界面按旧线报警、服务端按新线截断"的口径分叉。
@@ -579,6 +583,10 @@ export const useConfigStore = defineStore('config', () => {
       // 请求上下文预算：原始值 + 后端解析后的三参数（getConfig 的派生字段）
       if (Number.isFinite(Number(configData.aiMaxRequestTokens)) && Number(configData.aiMaxRequestTokens) > 0) {
         aiMaxRequestTokens.value = Math.floor(Number(configData.aiMaxRequestTokens))
+      }
+      // 时间线合并开关：后端 loadConfig 已规范化，非布尔值不接收（保住首屏默认）
+      if (typeof configData.aiMergeTurnTimeline === 'boolean') {
+        aiMergeTurnTimeline.value = configData.aiMergeTurnTimeline
       }
       if (Number.isFinite(Number(configData?.aiRequestBudget?.maxUserChars)) && Number(configData.aiRequestBudget.maxUserChars) > 0) {
         aiRequestBudget.value = {
@@ -1710,8 +1718,8 @@ export const useConfigStore = defineStore('config', () => {
   }
 
   // 保存 AI 智能体运行时设置（单轮最大工具调用次数 / 单轮请求上下文预算 / 预设提示词 /
-  // g ai 默认提示词）。各键可选：只传要改的那个，其它不动（后端同样"没传的不动"）。
-  async function saveAiSettings(settings: { aiMaxToolIterations?: number; aiMaxRequestTokens?: number; agentPresetPrompts?: AgentPresetPrompt[]; agentPresetPromptsByView?: AgentPresetsByView; agentDefaultPrompt?: string }): Promise<boolean> {
+  // g ai 默认提示词 / 时间线合并）。各键可选：只传要改的那个，其它不动（后端同样"没传的不动"）。
+  async function saveAiSettings(settings: { aiMaxToolIterations?: number; aiMaxRequestTokens?: number; aiMergeTurnTimeline?: boolean; agentPresetPrompts?: AgentPresetPrompt[]; agentPresetPromptsByView?: AgentPresetsByView; agentDefaultPrompt?: string }): Promise<boolean> {
     try {
       const response = await fetch('/api/config/save-ai-settings', {
         method: 'POST',
@@ -1719,6 +1727,8 @@ export const useConfigStore = defineStore('config', () => {
         body: JSON.stringify({
           ...(settings.aiMaxToolIterations !== undefined ? { aiMaxToolIterations: settings.aiMaxToolIterations } : {}),
           ...(settings.aiMaxRequestTokens !== undefined ? { aiMaxRequestTokens: settings.aiMaxRequestTokens } : {}),
+          // 布尔值两个方向都发（false 也是有效值），所以判断 undefined 而不是真假
+          ...(settings.aiMergeTurnTimeline !== undefined ? { aiMergeTurnTimeline: settings.aiMergeTurnTimeline } : {}),
           // 空数组也发（= 恢复内置默认），所以判断 undefined 而不是 length —— 与后端同一语义
           ...(settings.agentPresetPrompts !== undefined ? { agentPresetPrompts: settings.agentPresetPrompts } : {}),
           // 空对象也发（= 所有板块都不单独配置），同一套判断
@@ -1735,6 +1745,10 @@ export const useConfigStore = defineStore('config', () => {
         }
         if (result.aiMaxRequestTokens !== undefined) {
           aiMaxRequestTokens.value = Number(result.aiMaxRequestTokens) || settings.aiMaxRequestTokens || aiMaxRequestTokens.value
+        }
+        // 时间线合并：以回执为准（后端只存布尔值，false 也照收）
+        if (typeof result.aiMergeTurnTimeline === 'boolean') {
+          aiMergeTurnTimeline.value = result.aiMergeTurnTimeline
         }
         // 后端按**最终落盘值**解析的预算：照单收下并立刻生效（超长输入预警用）
         if (result.aiRequestBudget && Number(result.aiRequestBudget.maxUserChars) > 0) {
@@ -1892,6 +1906,7 @@ export const useConfigStore = defineStore('config', () => {
     models,
     aiMaxToolIterations,
     aiMaxRequestTokens,
+    aiMergeTurnTimeline,
     agentPresetPrompts,
     agentPresetPromptsByView,
     agentDefaultPrompt,

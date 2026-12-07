@@ -9,7 +9,7 @@
 //      （队列按会话各持一份，UI 在库的输入框条带里，见 queuedMessages / flushQueued）
 
 import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue'
-import type { ChatMessage, ToolCall, ChatAttachment, SelectedFile, QueuedMessage } from 'zen-ai-chat-ui'
+import type { ChatMessage, ToolCall, ChatAttachment, SelectedFile, QueuedMessage, MessageTimelineSegment } from 'zen-ai-chat-ui'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { uid } from 'zen-ai-chat-ui'
 import { extractThinkSegments } from 'zen-ai-chat-ui'
@@ -171,6 +171,8 @@ interface AgentTurnTiming {
 interface AgentMsg {
   role: 'system' | 'user' | 'assistant' | 'tool'
   content: string | null | Array<{ type: string; text?: string; image_url?: { url: string } }>
+  // 思考过程。服务端 withReasoning 落盘（cli/ai/agentChat.js）；历史回放要读回来
+  reasoning_content?: string | null
   tool_calls?: Array<{
     id: string
     type: string
@@ -196,7 +198,45 @@ let instanceSeed = 0
 // 一次 AI 回合（工具循环会产生多条 assistant + tool 记录）→ 合并为一条
 // assistant 消息：各轮正文拼接，tool_calls 汇总为 ToolCall[]，tool 结果
 // 附加到对应 toolCall 的 result
-export function convertSessionToMessages(session: AgentSession | null): ChatMessage[] {
+export interface ConvertSessionOptions {
+  /**
+   * 是否把一轮里的思考 / 工具 / 正文合并展示（默认 true，与历史行为一致）。
+   * 传 false 时额外产出 `timeline`，由 MessageBubble 按发生顺序分段渲染。
+   */
+  mergeTimeline?: boolean
+}
+
+/** 往 timeline 里追加一段文本：同类型相邻就拼接，避免切得稀碎 */
+function pushTimelineText(
+  timeline: MessageTimelineSegment[],
+  kind: 'reasoning' | 'content',
+  text: string
+) {
+  if (!text) return
+  const last = timeline[timeline.length - 1]
+  if (last && last.kind !== 'tools' && last.kind === kind) {
+    last.text += text
+    return
+  }
+  timeline.push({ kind, text })
+}
+
+/** 工具调用段：相邻的工具调用归为一段（与实时流式的事件顺序一致） */
+function pushTimelineTools(timeline: MessageTimelineSegment[], toolCalls: ToolCall[]) {
+  if (toolCalls.length === 0) return
+  const last = timeline[timeline.length - 1]
+  if (last && last.kind === 'tools') {
+    last.toolCalls.push(...toolCalls)
+    return
+  }
+  timeline.push({ kind: 'tools', toolCalls: [...toolCalls] })
+}
+
+export function convertSessionToMessages(
+  session: AgentSession | null,
+  options: ConvertSessionOptions = {}
+): ChatMessage[] {
+  const mergeTimeline = options.mergeTimeline !== false
   if (!session || !Array.isArray(session.messages)) return []
   const result: ChatMessage[] = []
   const msgCount = session.messages.length
@@ -256,6 +296,10 @@ export function convertSessionToMessages(session: AgentSession | null): ChatMess
       // 合并范围：从当前 assistant 直到下一个 user/system 消息之前的连续记录。
       const id = `msg-${i}`
       let content = ''
+      // 历史里每条 assistant 记录都带 reasoning_content（服务端 withReasoning 落盘）。
+      // 以前这里只合并 content / toolCalls，重开旧会话时思考块会整个消失。
+      let reasoning = ''
+      const timeline: MessageTimelineSegment[] = []
       const toolCalls: ToolCall[] = []
 
       let j = i
@@ -265,17 +309,29 @@ export function convertSessionToMessages(session: AgentSession | null): ChatMess
 
         if (cur.role === 'assistant') {
           if (typeof cur.content === 'string') content += cur.content
+          const recReasoning = typeof cur.reasoning_content === 'string' ? cur.reasoning_content : ''
+          if (recReasoning) {
+            reasoning = reasoning ? `${reasoning}\n\n${recReasoning}` : recReasoning
+            if (!mergeTimeline) pushTimelineText(timeline, 'reasoning', recReasoning)
+          }
+          if (!mergeTimeline && typeof cur.content === 'string') {
+            pushTimelineText(timeline, 'content', cur.content)
+          }
           if (cur.tool_calls && cur.tool_calls.length > 0) {
+            const recTools: ToolCall[] = []
             for (const tc of cur.tool_calls) {
-              toolCalls.push({
+              const call: ToolCall = {
                 id: tc.id || tc.function?.name || uid(),
                 name: tc.function?.name || '',
                 arguments: tc.function?.arguments || '',
                 argsPreview: summarizeToolArgs(tc.function?.name || '', tc.function?.arguments || ''),
                 status: 'done',
                 result: ''
-              })
+              }
+              toolCalls.push(call)
+              recTools.push(call)
             }
+            if (!mergeTimeline) pushTimelineTools(timeline, recTools)
           }
         } else {
           // 工具结果挂到对应 toolCall 的 result 上
@@ -310,8 +366,9 @@ export function convertSessionToMessages(session: AgentSession | null): ChatMess
       }
 
       const hasContent = !!content
+      const hasReasoning = !!reasoning
       const hasToolCalls = toolCalls.length > 0
-      if (hasContent || hasToolCalls) {
+      if (hasContent || hasToolCalls || hasReasoning) {
         // 这一轮的用时（工具循环的多条记录合并成一条气泡，仍然是**同一轮**，
         // 与实时流式期间那个占位消息的口径一致）。
         // 时间戳一并补上：历史消息原先写的是 Date.now()（"翻译时刻"而不是"发送时刻"），
@@ -322,7 +379,10 @@ export function convertSessionToMessages(session: AgentSession | null): ChatMess
           id,
           role: 'assistant',
           content,
+          reasoning: hasReasoning ? reasoning : undefined,
+          reasoningStatus: hasReasoning ? 'done' : undefined,
           toolCalls: hasToolCalls ? toolCalls : undefined,
+          timeline: !mergeTimeline && timeline.length > 0 ? timeline : undefined,
           status: 'done',
           createdAt: Number.isFinite(finishedAt) && timing
             ? finishedAt - timing.durationMs
@@ -938,7 +998,7 @@ export function useAgentChat() {
       const serverUpdatedAt = res.session?.updatedAt || ''
       if (fresh?.loadedUpdatedAt && serverUpdatedAt && serverUpdatedAt <= fresh.loadedUpdatedAt) return
       const target = ensureRun(sessionId)
-      target.messages = convertSessionToMessages(res.session)
+      target.messages = convertSessionToMessages(res.session, { mergeTimeline: configStore.aiMergeTurnTimeline })
       if (res.session?.title) target.title = res.session.title
       target.loadedUpdatedAt = serverUpdatedAt
     } catch {
@@ -1033,7 +1093,7 @@ export function useAgentChat() {
       }
       const run = ensureRun(sessionId)
       run.sessionId = sessionId
-      run.messages = convertSessionToMessages(res.session)
+      run.messages = convertSessionToMessages(res.session, { mergeTimeline: configStore.aiMergeTurnTimeline })
       if (res.session?.title) run.title = res.session.title
       // 对齐版本号：外部变更检测的基准（见 SessionRun.loadedUpdatedAt）
       run.loadedUpdatedAt = res.session?.updatedAt || ''
@@ -1214,7 +1274,10 @@ export function useAgentChat() {
       role: 'assistant',
       content: '',
       status: 'pending',
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      // 关掉「时间线合并」时按发生顺序记录分段（思考 / 工具 / 正文交错），
+      // 渲染由 MessageBubble 的 timeline 分支负责；开（默认）时不产出，走合并布局。
+      ...(configStore.aiMergeTurnTimeline ? {} : { timeline: [] as MessageTimelineSegment[] })
     })
     run.messages.push(assistantMsg)
 
@@ -1292,6 +1355,11 @@ export function useAgentChat() {
     // 本次尝试的断点：服务端 attempt 事件给的"这一刻气泡里已经有多少内容"。
     // 自动重试时按它回退，只丢掉失败那次尝试吐的字（见 'retry' 分支）。
     let attemptMark: { content: number; reasoning: number; tools: number } | null = null
+    // 分段模式（设置里关掉「时间线合并」时，assistantMsg.timeline 已在创建时初始化）。
+    // attempt 同样要给 timeline 记断点：自动重试时要连思考 / 正文段一起回退，
+    // 否则界面上会留下失败那次吐的半截内容。
+    const timelineEnabled = Array.isArray(assistantMsg.timeline)
+    let timelineMark: MessageTimelineSegment[] | null = null
 
     try {
       const resp = await fetch('/api/agent/chat', {
@@ -1375,6 +1443,11 @@ export function useAgentChat() {
                 reasoning: (assistantMsg.reasoning || '').length,
                 tools: assistantMsg.toolCalls?.length ?? 0
               }
+              if (timelineEnabled && assistantMsg.timeline) {
+                timelineMark = assistantMsg.timeline.map(seg =>
+                  seg.kind === 'tools' ? { ...seg, toolCalls: [...seg.toolCalls] } : { ...seg }
+                )
+              }
               break
 
             // 传输层正在自动重试（最多 10 次，见 cli/ai/transport.js）：
@@ -1390,6 +1463,13 @@ export function useAgentChat() {
                   assistantMsg.toolCalls.length = attemptMark.tools
                   currentToolCalls = [...assistantMsg.toolCalls]
                 }
+              }
+              // 时间线同样回退到断点（快照里的工具段引用的是同一批 ToolCall 对象，
+              // 失败那次新起的调用不在快照里，自然一起丢掉）
+              if (timelineMark && assistantMsg.timeline) {
+                assistantMsg.timeline = timelineMark.map(seg =>
+                  seg.kind === 'tools' ? { ...seg, toolCalls: [...seg.toolCalls] } : { ...seg }
+                )
               }
               assistantMsg.status = 'pending'
               assistantMsg.error = ''
@@ -1419,6 +1499,10 @@ export function useAgentChat() {
               }
               assistantMsg.reasoningEndedAt = Date.now()
               assistantMsg.reasoning += String(evt.delta || '')
+              // 分段模式：思考增量按发生顺序落到 timeline（与正文 / 工具交错）
+              if (timelineEnabled && assistantMsg.timeline) {
+                pushTimelineText(assistantMsg.timeline, 'reasoning', String(evt.delta || ''))
+              }
               // 错误态不要被迟到的思考分片顶掉：红色错误块的渲染条件是
               // status === 'error'，这里无条件改 streaming 会让它凭空消失。
               // 真要重试时，retry / attempt 事件会先显式清掉 error。
@@ -1434,6 +1518,12 @@ export function useAgentChat() {
               {
                 const delta = String(evt.delta || '')
                 assistantMsg.content += delta
+                // 分段模式：正文增量按发生顺序落到 timeline。这里存**原始增量**
+                //（可能含 <think> 标签）—— 时间线要的是模型实际吐出的顺序，
+                // 标签交给 MarkdownRenderer 的 think 块规则渲染，别再二次抽取。
+                if (timelineEnabled && assistantMsg.timeline) {
+                  pushTimelineText(assistantMsg.timeline, 'content', delta)
+                }
                 // 模型常把 <think>…</think> 直接写在 content 流里
                 // (典型如 MiniMax-M3、DeepSeek)。已闭合段立即抽到
                 // reasoning，剩余未闭合段继续留在 content，下一次
@@ -1470,6 +1560,10 @@ export function useAgentChat() {
                 assistantMsg.toolCalls = []
               }
               assistantMsg.toolCalls.push(tc)
+              // 分段模式：工具块落在当前时间线位置（下次思考 / 正文会另起一段）
+              if (timelineEnabled && assistantMsg.timeline) {
+                pushTimelineTools(assistantMsg.timeline, [tc])
+              }
               if (assistantMsg.status === 'pending') {
                 assistantMsg.status = 'streaming'
               }
@@ -1571,6 +1665,10 @@ export function useAgentChat() {
       if (err?.name === 'AbortError' || myController.signal.aborted) {
         stoppedByUser = true
         assistantMsg.content = (assistantMsg.content || '') + '\n\n[' + $t('@AGENT:已停止') + ']'
+        // 分段模式：停止标记也要落在时间线末尾，否则界面上看不到"已停止"
+        if (timelineEnabled && assistantMsg.timeline) {
+          pushTimelineText(assistantMsg.timeline, 'content', `\n\n[${$t('@AGENT:已停止')}]`)
+        }
         assistantMsg.status = 'done'
         if (assistantMsg.reasoningStatus === 'streaming') {
           assistantMsg.reasoningStatus = 'done'
@@ -1713,6 +1811,13 @@ export function useAgentChat() {
     target.reasoningStartedAt = undefined
     target.reasoningEndedAt = undefined
     target.error = ''
+    // 分段时间线按同一口径回退：丢掉失败那次吐的思考 / 正文，只保留工具段
+    //（按当前开关重建 —— 用户可能是在失败之后才把「时间线合并」关掉的）。
+    target.timeline = configStore.aiMergeTurnTimeline
+      ? undefined
+      : (target.toolCalls?.length
+        ? [{ kind: 'tools', toolCalls: [...target.toolCalls] }]
+        : [])
     target.status = 'pending'
     target.finishedAt = undefined
     // 用时也必须清掉：turn_done 那条有"已经有了就不覆盖"的保护，

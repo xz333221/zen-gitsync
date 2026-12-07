@@ -1065,6 +1065,8 @@ export default {
   '@42BB9:单轮请求上下文上限': 'Per-request context limit',
   '@CTX:单次请求最多带进模型的 token 数。模型窗口是 1M，这里留 20% 给模型输出与推理，所以默认 800,000。调大后能一次贴入更长的材料，代价是每轮请求更大更慢；单条超长消息超出部分会被首尾保留地省略': 'Max tokens sent to the model per request. The model window is 1M;20% is reserved for its output and reasoning, hence the 800,000 default. Larger values let you paste longer material at the cost of bigger, slower requests; a single oversized message is shortened head-and-tail, not dropped',
   '@CTX:单次请求 token 上限': 'Max tokens per request',
+  '@42BB9:时间线合并': 'Timeline merge',
+  '@42BB9:开启时思考、工具调用与正文合并展示在同一气泡；关闭时按发生顺序分段交错展示（思考→工具→回答→再思考）。切换后重新打开会话生效': 'On: thinking, tool calls and reply text are merged into one bubble. Off: they are shown as separate segments in the order they happened (thinking → tools → answer → thinking again). Reopen the session for the change to take effect.',
   '@42BB9:已保存': 'Saved',
   '@42BB9:保存失败': 'Save failed',
   '@42BB9:进度报告': 'Progress Reports',
