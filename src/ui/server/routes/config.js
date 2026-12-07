@@ -30,6 +30,9 @@ import { buildModelFallbackChain, modelLabel, runWithModelFallback } from '../..
 import { resolveRequestBudget } from '../../../cli/ai/context.js';
 // 产物/资源/lock 的跳过硬口径与 CLI 侧 aiCommit.js 共用一份（原来这里有一份逐字相同的副本）
 import { isSkippedFile } from '../../../utils/skipPatterns.js';
+// porcelain 会给含空格的路径包双引号（core.quotepath=false 也包），
+// 不还原的话 selectedSet 匹配不上、git add -N 也会拿到一个不存在的路径
+import { unquoteGitPorcelainPath } from '../../../utils/gitPath.js';
 
 // 文件优先级:数字越大越重要
 function filePriority(p) {
@@ -95,7 +98,7 @@ async function collectDiffForAi({ execGitCommand, getCurrentProjectPath, selecte
       // porcelain=1 格式: "XY path"  X=index状态, Y=worktree状态
       const x = line[0]
       const y = line[1]
-      const path = line.slice(3)
+      const path = unquoteGitPorcelainPath(line.slice(3))
       // 选择模式: 只保留所选路径
       if (selectedSet && !selectedSet.has(path.replace(/\\/g, '/'))) continue
       if (x === '?' && y === '?') {
