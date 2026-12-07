@@ -905,6 +905,14 @@ export function useAgentChat() {
     if (!sessionId) return
     const run = runs.get(sessionId)
     if (run?.isStreaming || run?.pendingQuestion) return
+    // 失败轮的红色错误块只存在于前端：会话文件里没有 status/error 字段。
+    // 若最后一条 assistant 仍是错误态，静默重拉会用磁盘版本把它覆盖掉 ——
+    // 用户刚看到的报错会「自己消失」（2026-12-07 用户反馈）。
+    // 等重试 / 下一条消息把这条错误顶掉后，再恢复正常的外部重拉。
+    const lastAssistant = run
+      ? [...run.messages].reverse().find(m => m.role === 'assistant')
+      : null
+    if (lastAssistant?.status === 'error') return
     const meta = sessions.value.find(s => s.sessionId === sessionId)
     if (!meta?.updatedAt) return
     if (run?.loadedUpdatedAt && meta.updatedAt <= run.loadedUpdatedAt) return
@@ -1411,7 +1419,12 @@ export function useAgentChat() {
               }
               assistantMsg.reasoningEndedAt = Date.now()
               assistantMsg.reasoning += String(evt.delta || '')
-              assistantMsg.status = 'streaming'
+              // 错误态不要被迟到的思考分片顶掉：红色错误块的渲染条件是
+              // status === 'error'，这里无条件改 streaming 会让它凭空消失。
+              // 真要重试时，retry / attempt 事件会先显式清掉 error。
+              if (assistantMsg.status !== 'error') {
+                assistantMsg.status = 'streaming'
+              }
               break
 
             case 'content':

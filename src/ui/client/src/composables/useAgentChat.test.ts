@@ -1498,4 +1498,72 @@ describe('useAgentChat displayMessages：正文图片改写', () => {
     chatStreams[0].close()
     await sendPromise
   })
+
+  test('失败轮的错误块：外部静默重拉不得把它覆盖掉', async () => {
+    // 会话 A 先有一轮成功历史；随后本轮失败，磁盘只留下 user/assistant 正文
+    let sessionA = {
+      ...sessionMeta('A', '会话 A'),
+      version: 1,
+      updatedAt: '2026-09-01T00:00:00.000Z',
+      messages: [
+        { role: 'user', content: '第一次提问' },
+        { role: 'assistant', content: '第一次回答' },
+      ],
+    }
+    let detailFetches = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.startsWith('/api/agent/sessions?')) {
+        return json({ success: true, sessions: [{ ...sessionMeta('A', '会话 A'), updatedAt: sessionA.updatedAt }] })
+      }
+      if (url === '/api/agent/sessions/A') {
+        detailFetches += 1
+        return json({ success: true, session: sessionA })
+      }
+      if (url === '/api/agent/chat') {
+        const s = makeSseStream()
+        chatStreams.push(s)
+        return new Response(s.stream as unknown as BodyInit, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        })
+      }
+      return json({ success: true })
+    }))
+
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const sendPromise = chat.sendMessage('这次会报 token 超限')
+    await flush()
+    chatStreams[0].send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    chatStreams[0].send({ type: 'error', error: 'API token 超出限制' })
+    chatStreams[0].close()
+    await sendPromise
+    await flush()
+
+    const failed = chat.messages.value[chat.messages.value.length - 1]
+    expect(failed?.role).toBe('assistant')
+    expect(failed?.status).toBe('error')
+    expect(failed?.error).toContain('API token 超出限制')
+
+    // 失败轮落盘（磁盘上没有 error 字段），目录事件触发静默重拉
+    sessionA = {
+      ...sessionA,
+      updatedAt: '2026-09-01T00:10:00.000Z',
+      messages: [
+        { role: 'user', content: '第一次提问' },
+        { role: 'assistant', content: '第一次回答' },
+        { role: 'user', content: '这次会报 token 超限' },
+      ],
+    }
+    await chat.loadSessions({ silent: true })
+    const before = detailFetches
+    await chat.refreshOpenSessionIfStale()
+    // 守卫命中：不拉磁盘版本，红色错误块原样保留
+    expect(detailFetches).toBe(before)
+    const still = chat.messages.value[chat.messages.value.length - 1]
+    expect(still?.status).toBe('error')
+    expect(still?.error).toContain('API token 超出限制')
+  })
 })
