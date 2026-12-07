@@ -1123,7 +1123,7 @@ const {
   // 重命名：本文件里已有一个按 Task 判定的 isTaskRunning（见下方 640 行附近），
   // 那边改成委托给这一份，全仓只留一个"这条任务在不在跑"的口径
   isTaskRunning: isTaskRunningById,
-  queuedChatsOf, removeQueuedChat, flushNextQueued,
+  queuedChatsOf, removeQueuedChat, takeQueuedChat, flushNextQueued,
   // worktree 隔离收尾 + checkpoint 回滚(交互逻辑在 composable,这里只管按钮接线)
   mergeWorktreeForTask, discardWorktreeForTask, rollbackLatestRound
 } = useWorkbenchExecution(
@@ -1243,6 +1243,14 @@ const selectedTaskQueuedMessages = computed(() =>
   }))
 )
 const queueLabels = agentQueueLabels()
+
+// 续聊输入框：排队消息「编辑」时把正文 / 附件填回来
+const continueInputRef = ref<InstanceType<typeof ChatInput> | null>(null)
+function onEditQueuedChat(taskId: string, queuedId: string) {
+  const item = takeQueuedChat(taskId, queuedId)
+  if (!item) return
+  continueInputRef.value?.fillDraft(item.text, item.files)
+}
 </script>
 
 <template>
@@ -1764,6 +1772,7 @@ const queueLabels = agentQueueLabels()
                   <div class="wb-simple-chat__footer">
                     <ChatInput
                       :key="'input-' + selectedTask.id"
+                      ref="continueInputRef"
                       :placeholder="selectedTaskRunning
                         ? $t('@WORKBENCH:执行中，发送后会排队，等这一轮跑完自动接上…')
                         : $t('@WORKBENCH:输入后续问题继续对话…(Ctrl+Enter 发送)')"
@@ -1782,6 +1791,7 @@ const queueLabels = agentQueueLabels()
                       class="wb-simple-chat__input"
                       @send="onContinueSendFromChat(selectedTask, $event)"
                       @unqueue="removeQueuedChat(selectedTask.id, $event)"
+                      @edit-queued="onEditQueuedChat(selectedTask.id, $event)"
                       @flush-queued="flushNextQueued(selectedTask.id)"
                     />
                   </div>

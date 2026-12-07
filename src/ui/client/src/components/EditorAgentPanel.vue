@@ -173,6 +173,7 @@
           @send="onSend"
           @stop="stop"
           @unqueue="removeQueuedMessage"
+          @edit-queued="onEditQueuedMessage"
           @flush-queued="flushQueued"
         />
 
@@ -304,6 +305,7 @@ const {
   queuedMessages,
   queuePaused,
   removeQueuedMessage,
+  takeQueuedMessage,
   flushQueued,
   // 本轮静默时长（毫秒）；头部那枚「静默 x 秒」读它，口径见 ChatSilenceBadge
   silentMs,
@@ -350,6 +352,13 @@ const chatRef = ref<InstanceType<typeof ChatContainer> | null>(null)
 const inputRef = ref<InstanceType<typeof ChatInput> | null>(null)
 const chatHostRef = ref<HTMLElement | null>(null)
 const composerRef = ref<HTMLElement | null>(null)
+
+/** 排队条带上的「编辑」：取回队列项，正文 + 附件一起填回输入框（取回即撤回排队） */
+function onEditQueuedMessage(id: string) {
+  const item = takeQueuedMessage(id)
+  if (!item) return
+  inputRef.value?.fillDraft(item.text, item.files)
+}
 
 // ── 版面：够宽就左列表右对话，不够宽折成两页 ──────────────────
 // 量的是这块面板自己的宽度（跟 Monaco 分空间、用户拖动分隔条都会变；视口宽度反映不了）。

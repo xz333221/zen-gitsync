@@ -213,6 +213,20 @@ export function useWorkbenchExecution(
     if (!list.length) delete chatQueue[taskId]
   }
 
+  /**
+   * 取出并移除一条排队续聊（条带上的「编辑」）。
+   * 与 removeQueuedChat 的区别只有返回值：编辑要把正文 / 附件原样填回输入框。
+   */
+  function takeQueuedChat(taskId: string, queuedId: string): QueuedChat | null {
+    const list = chatQueue[taskId]
+    if (!list) return null
+    const i = list.findIndex(x => x.id === queuedId)
+    if (i < 0) return null
+    const [item] = list.splice(i, 1)
+    if (!list.length) delete chatQueue[taskId]
+    return item
+  }
+
   /** 附件上传 + 续接，串成一步；排队出队和直接发送都走它。
    *  只把**本轮上传成功**的附件交给 /continue —— 气泡上"本轮携带的图片"
    *  就是这几条（历史附件已在该轮 resume 的会话上下文里，不再整包重发）。 */
@@ -496,7 +510,7 @@ export function useWorkbenchExecution(
     onReExecuteJob, retryRound, cancelJob,
     clearExecutionForSelectedTask,
     // 排队续聊
-    isTaskRunning, queuedChatsOf, removeQueuedChat, flushNextQueued,
+    isTaskRunning, queuedChatsOf, removeQueuedChat, takeQueuedChat, flushNextQueued,
     // worktree 隔离收尾 + checkpoint 回滚
     mergeWorktreeForTask, discardWorktreeForTask, rollbackLatestRound
   }

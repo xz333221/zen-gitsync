@@ -195,6 +195,7 @@ const {
   queuedMessages,
   queuePaused,
   removeQueuedMessage,
+  takeQueuedMessage,
   flushQueued,
   // 本轮静默时长（毫秒）；头部那枚「静默 x 秒」读它，口径见 ChatSilenceBadge
   silentMs,
@@ -399,6 +400,16 @@ const queueLabels = agentQueueLabels()
 
 function scrollToBottom(smooth = true) {
   chatContainerRef.value?.scrollToBottom(smooth)
+}
+
+/**
+ * 排队条带上的「编辑」：把该条从队列取回来，正文与附件一起填进输入框。
+ * 取回 = 撤回排队（否则编辑完再发会变成两条），复用输入框的 fillDraft。
+ */
+function onEditQueuedMessage(id: string) {
+  const item = takeQueuedMessage(id)
+  if (!item) return
+  chatContainerRef.value?.fillDraft(item.text, item.files)
 }
 
 // 监听消息变化自动滚动到底部
@@ -743,6 +754,7 @@ defineExpose({
                 @select="onSelectPreset"
                 @stop="stop"
                 @unqueue="removeQueuedMessage"
+                @edit-queued="onEditQueuedMessage"
                 @flush-queued="flushQueued"
                 @answer="answerQuestion"
                 @retry="retryTurn"

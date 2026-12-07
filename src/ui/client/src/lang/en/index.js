@@ -2994,6 +2994,7 @@ export default {
   '@AGENT:已暂停，点「立即发送」继续': 'Paused — click "Send now" to continue',
   '@AGENT:加入队列': 'Add to queue (sent after this turn)',
   '@AGENT:立即发送': 'Send now',
+  '@AGENT:编辑': 'Edit',
   '@AGENT:移出队列': 'Remove from queue',
   '@AGENT:生成中，发送后会排队，等本轮跑完自动接上…': 'Generating — messages you send will be queued and sent after this turn…',
   // Turns with no SSE event for a while (ChatSilenceBadge)

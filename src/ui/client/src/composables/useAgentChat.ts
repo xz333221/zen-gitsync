@@ -791,6 +791,22 @@ export function useAgentChat() {
   }
 
   /**
+   * 取出并移除一条排队消息（条带上的「编辑」）。
+   *
+   * 与 removeQueuedMessage 的区别只有返回值：编辑要把正文 / 附件 / 发送选项原样
+   * 交回宿主填进输入框，所以必须给完整快照（含 File 本体）。队列清空时同样复位暂停标记。
+   */
+  function takeQueuedMessage(id: string): QueuedAgentMessage | null {
+    const run = activeRun.value
+    if (!run) return null
+    const i = run.queue.findIndex(q => q.id === id)
+    if (i < 0) return null
+    const [item] = run.queue.splice(i, 1)
+    if (run.queue.length === 0) run.queuePaused = false
+    return item
+  }
+
+  /**
    * 队列接棒：把队首发出去（只在「没在跑」时动手）。
    *
    * 出队即发送 —— 发失败的那一条已经进了对话（能看见错误气泡与重试），不该再压回
@@ -1941,10 +1957,11 @@ export function useAgentChat() {
     contextUsage,
     // 组件库 ChatInput 的 `contextUsage` prop 形状（库不替你算，这里做翻译）
     inputContextUsage,
-    // 排队：当前会话的队列（库 ChatInput 的 `queued` 形状）+ 暂停态 + 出队/移除/手动接续
+    // 排队：当前会话的队列（库 ChatInput 的 `queued` 形状）+ 暂停态 + 出队/移除/编辑取回
     queuedMessages,
     queuePaused,
     removeQueuedMessage,
+    takeQueuedMessage,
     flushQueued,
     // 引擎选择：currentEngine 是"这次会用的"，isEngineLocked 决定选择器是否置灰
     currentEngine,

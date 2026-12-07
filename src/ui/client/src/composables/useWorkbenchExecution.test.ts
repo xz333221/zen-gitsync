@@ -311,6 +311,21 @@ describe('排队续聊', () => {
     expect(api.queuedChatsOf('t1')).toHaveLength(0)
   })
 
+  // 编辑排队续聊：取出时要把正文与附件一起还给宿主（填回输入框），不只是删除
+  test('takeQueuedChat 取出排队项并返回附件', async () => {
+    const { api } = setup([makeJob({ status: 'running' })])
+    const file: SelectedFile = { id: 'f1', file: new File(['x'], 'note.txt', { type: 'text/plain' }) }
+    await api.onContinueSendFromChat(makeTask(), { text: '要编辑', files: [file] })
+    await api.onContinueSendFromChat(makeTask(), { text: '留下的', files: [] })
+
+    const item = api.takeQueuedChat('t1', api.queuedChatsOf('t1')[0].id)
+    expect(item?.text).toBe('要编辑')
+    expect(item?.files[0].file.name).toBe('note.txt')
+    expect(api.queuedChatsOf('t1').map(q => q.text)).toEqual(['留下的'])
+
+    expect(api.takeQueuedChat('t1', 'missing')).toBeNull()
+  })
+
   test('发送失败时留在队里，不静默丢掉', async () => {
     const { jobs, api } = setup([makeJob({ status: 'running' })])
     await api.onContinueSendFromChat(makeTask(), { text: '会失败', files: [] })

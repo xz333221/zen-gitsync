@@ -1417,6 +1417,29 @@ describe('useAgentChat 生成中排队', () => {
     expect(chatStreams).toHaveLength(1)
   })
 
+  // 编辑排队消息：要把完整快照（正文 + File 本体）交回宿主填进输入框，
+  // 只删不返回的话附件就回不去了（条带里只有文件名）。
+  test('takeQueuedMessage 取出指定排队项并返回正文/附件快照', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    await startTurn(chat, '第一轮')
+    const file = new File(['x'], 'note.txt', { type: 'text/plain' })
+    await chat.sendMessage('要改的排队消息', [{ file, id: 'f-edit' }])
+    await chat.sendMessage('留下的')
+
+    const item = chat.takeQueuedMessage(chat.queuedMessages.value[0].id)
+    expect(item?.text).toBe('要改的排队消息')
+    expect(item?.files.map((f) => f.file.name)).toEqual(['note.txt'])
+    // 只取走点的那一条，其余留在队里
+    expect(chat.queuedMessages.value.map((q) => q.text)).toEqual(['留下的'])
+
+    // 不存在 / 已取走的 id 返回 null，不误删别的
+    expect(chat.takeQueuedMessage('missing')).toBeNull()
+    expect(chat.queuedMessages.value).toHaveLength(1)
+  })
+
   test('后台接棒不抢当前视图：切到别的会话，队列仍在原会话里发出去', async () => {
     const chat = useAgentChat()
     await chat.loadSessions()

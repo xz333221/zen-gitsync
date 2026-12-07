@@ -183,6 +183,7 @@ export function agentQueueLabels() {
     pausedHint: $t('@AGENT:已暂停，点「立即发送」继续'),
     send: $t('@AGENT:加入队列'),
     flush: $t('@AGENT:立即发送'),
+    edit: $t('@AGENT:编辑'),
     remove: $t('@AGENT:移出队列'),
   }
 }
