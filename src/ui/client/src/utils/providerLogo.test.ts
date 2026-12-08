@@ -27,6 +27,9 @@ describe('providerIconName', () => {
     expect(providerIconName('https://amr-link.open-design.ai/v1')).toBe('opendesign')
     // 百度千帆 Token Plan：同域下专属路径，按域名认出来即可
     expect(providerIconName('https://qianfan.baidubce.com/v2/tokenplan/personal')).toBe('baidu-color')
+    // Agnes 两套：国际版 apihub 子域 / 国内版 .cn 域名
+    expect(providerIconName('https://apihub.agnes-ai.com/v1')).toBe('agnes')
+    expect(providerIconName('https://api.agnes-ai.cn/v1')).toBe('agnes-cn')
   })
 
   test('同一域名下的不同路径都认（火山两套套餐）', () => {
@@ -70,6 +73,18 @@ describe('providerLogoUrl', () => {
     // 深色主题用浅色字形、浅色主题用深色字形，否则图标会融进背景
     expect(decodeURIComponent(dark)).toContain('#E8E6E1')
     expect(decodeURIComponent(light)).toContain('#26251E')
+  })
+
+  test('Agnes：国际版用官方蓝色标，国内版按主题出黑色 / 反色', () => {
+    expect(providerLogoUrl('agnes', 'dark')).toBe('https://www.agnes-ai.com/images/logo-icon.png')
+    expect(providerLogoUrl('agnes', 'light')).toBe('https://www.agnes-ai.com/images/logo-icon.png')
+
+    // 国内版黑标：浅色主题原图、深色主题反色版，两张都是内联 PNG 且内容不同
+    const dark = providerLogoUrl('agnes-cn', 'dark')
+    const light = providerLogoUrl('agnes-cn', 'light')
+    expect(dark.startsWith('data:image/png;base64,')).toBe(true)
+    expect(light.startsWith('data:image/png;base64,')).toBe(true)
+    expect(dark).not.toBe(light)
   })
 })
 

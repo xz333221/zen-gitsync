@@ -170,6 +170,7 @@
           :context-usage="inputContextUsage"
           :git-branch="gitStore.currentBranch || undefined"
           :model="inputModelName || undefined"
+          :model-icon="inputModelIcon || undefined"
           @send="onSend"
           @stop="stop"
           @unqueue="removeQueuedMessage"
@@ -227,6 +228,7 @@ import { useNarrowPane } from '@/composables/useNarrowPane'
 import { useConvListCollapse } from '@/composables/useConvListCollapse'
 import { subscribeAgentSessionEvents } from '@/utils/agentSessionEvents'
 import { agentEngineName, type AgentEngineId } from '@/utils/agentEngine'
+import { providerLogoUrlForBaseURL } from '@/utils/providerLogo'
 import {
   buildConversationItems,
   agentConversationLabels,
@@ -324,6 +326,10 @@ const inputModelName = computed(() => {
   if (!m) return ''
   return m.name || m.model || ''
 })
+// 模型片左侧的服务商品牌标：按默认模型的接口地址认（与智能体页 / 底栏同一份映射）
+const inputModelIcon = computed(() =>
+  providerLogoUrlForBaseURL(configStore.models.find((x: any) => x.isDefault)?.baseURL, chatTheme.value)
+)
 
 // ── 引擎：与「智能体」视图同一口径 ────────────────────────────
 // 已有会话显示它自己的引擎（且锁定），没有会话显示"下次新建会用哪个"。

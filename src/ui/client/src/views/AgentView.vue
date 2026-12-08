@@ -38,6 +38,7 @@ import { resolveAgentPresets } from '@/utils/agentPresets'
 import { subscribeScheduleEvents } from '@/utils/scheduleApi'
 import { subscribeAgentSessionEvents } from '@/utils/agentSessionEvents'
 import { agentEngineName, type AgentEngineId } from '@/utils/agentEngine'
+import { providerLogoUrlForBaseURL } from '@/utils/providerLogo'
 import { useNarrowPane } from '@/composables/useNarrowPane'
 import { useConvListCollapse } from '@/composables/useConvListCollapse'
 import MarketplacePanel from '@/components/MarketplacePanel.vue'
@@ -237,6 +238,11 @@ const inputModelName = computed(() => {
   if (!m) return ''
   return m.name || m.model || ''
 })
+// 模型片左侧的服务商品牌标：按默认模型的接口地址认（与底栏「默认模型」同一份映射）。
+// 认不出返回空串 → 组件回落成通用星标，不会留个破图。
+const inputModelIcon = computed(() =>
+  providerLogoUrlForBaseURL(configStore.models.find((x: any) => x.isDefault)?.baseURL, chatTheme.value)
+)
 
 // ── 会话列表数据（喂给组件库的 ConversationList，映射逻辑与文件空间面板共用） ──
 const conversationItems = computed(() => buildConversationItems(sessions.value, isSessionGenerating))
@@ -742,6 +748,7 @@ defineExpose({
                 :context-usage="inputContextUsage"
                 :git-branch="gitStore.currentBranch || undefined"
                 :model="inputModelName || undefined"
+                :model-icon="inputModelIcon || undefined"
                 :placeholder="isStreaming ? $t('@AGENT:生成中，发送后会排队，等本轮跑完自动接上…') : $t('@AGENT:输入消息，Enter 发送')"
                 :question="questionPanel"
                 :question-submitting="answeringQuestion"
