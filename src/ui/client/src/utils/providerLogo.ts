@@ -22,6 +22,10 @@
 // 底栏拿到的是用户配置里存的地址，可能带/不带结尾斜杠、可能换条路径
 // （火山同一个域名下有 /api/plan/v3 与 /api/coding/v3 两套），按域名认更稳。
 
+// Kimi 用组件库内置的头像标（黑底圆角方块 + 白 K）：lobehub 的 -color 标近乎纯白、
+// 单色标又缺底色，浅色背景下都不如这颗清楚，且与聊天气泡头像保持同一视觉。
+import { AI_AVATARS } from 'zen-ai-chat-ui'
+
 /** 图片 CDN。与 ai-model-form 保持一致，换 CDN 时两处一起改。 */
 const LOGO_CDN = 'https://cdn.jsdelivr.net/npm/@lobehub/icons-static-png'
 
@@ -74,6 +78,8 @@ const HOST_TO_ICON: Record<string, string> = {
  * 跟 `-color` 那批「任何背景都能用」的彩色图标不是一回事。
  */
 const INLINE_LOGOS: Record<string, (theme: ProviderTheme) => string> = {
+  // Kimi：组件库内置头像标，自带底色，深浅主题都清楚
+  kimi: () => AI_AVATARS.kimi,
   // Agnes：国际版是蓝色官方标；国内版黑标由主题决定用黑色还是反色
   agnes: () => 'https://www.agnes-ai.com/images/logo-icon.png',
   'agnes-cn': (theme) => (theme === 'light' ? AGNES_CN_LOGO_LIGHT : AGNES_CN_LOGO_DARK),

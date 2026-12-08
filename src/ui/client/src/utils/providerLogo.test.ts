@@ -59,9 +59,9 @@ describe('providerLogoUrl', () => {
   test('单色图标按主题切换目录', () => {
     expect(providerLogoUrl('openai', 'light')).toContain('/light/openai.png')
     expect(providerLogoUrl('openai', 'dark')).toContain('/dark/openai.png')
-    // Kimi 同理：浅色主题用 light/ 的黑标，深色主题用 dark/ 的白标
-    expect(providerLogoUrl('kimi', 'light')).toContain('/light/kimi.png')
-    expect(providerLogoUrl('kimi', 'dark')).toContain('/dark/kimi.png')
+    // Kimi 用组件库内置头像标（data URI），深浅主题同一张，且自带底色
+    expect(providerLogoUrl('kimi', 'light')).toBe(providerLogoUrl('kimi', 'dark'))
+    expect(providerLogoUrl('kimi', 'light').startsWith('data:image/svg+xml')).toBe(true)
   })
 
   test('图标名为空返回空串', () => {
