@@ -94,6 +94,17 @@ const mascotLabel = computed(() =>
   agentStatus.hasRunning ? `${agentName.value} · ${runningText.value}` : agentName.value,
 )
 
+/**
+ * 最大化铺满窗口时把 mascot 一起收掉。
+ * 2026-12-08 用户反馈「全屏之后这个数字还是会显示」：面板 is-maximized 是
+ * fixed inset:0，本该盖住整个 dock，但徽标自带 z-index:1（面板只是 auto），
+ * 于是 mascot 本体被盖住、徽标却从面板里透出来，右下角挂着一个孤零零的数字。
+ * 面板层级已在样式里抬到 mascot 之上；这里再把不可见的 mascot 从视觉/焦点序列里摘掉
+ * （面板头部本来就有还原与关闭）。
+ * 条件必须带 opened：最大化状态下关掉面板时 mascot 要立刻回来，否则入口没了。
+ */
+const mascotHidden = computed(() => opened.value && maximized.value)
+
 function open() {
   if (opened.value) return
   opened.value = true
@@ -222,6 +233,7 @@ onBeforeUnmount(() => {
     <ElTooltip placement="left" :content="mascotLabel" :show-after="300">
       <button
         ref="mascotRef"
+        v-show="!mascotHidden"
         type="button"
         class="agent-dock__mascot"
         :class="{ 'is-open': opened, 'has-photo': hasCustomAvatar }"
@@ -446,6 +458,10 @@ onBeforeUnmount(() => {
      暗色由 --shadow-float 覆盖成更厚的黑 + 极淡高光边，不靠 border 分界 */
   box-shadow: var(--shadow-float);
   overflow: hidden;
+  /* 必须压在 mascot 之上。徽标（.agent-dock__badge）带 z-index:1，而面板原先留在
+     auto 层 —— 同一 stacking context 里 z-index>0 的定位元素绘制在 auto 之后，
+     最大化（fixed inset:0）时徽标就穿透面板挂到右下角了（2026-12-08 反馈）。 */
+  z-index: 1;
 
   /* 最大化：铺满整个窗口（含活动栏与顶栏），四边不留缝、不留圆角。
      2026-10-29 用户要求「全屏就做成整个的全屏」—— 原先是 calc(100vw - 72px)

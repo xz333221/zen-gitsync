@@ -62,6 +62,11 @@ function panelShown(w: any) {
   return w.find('.agent-dock__panel').element.style.display !== 'none'
 }
 
+/** mascot 的显示状态同样读内联 display（v-show 的契约，理由同上） */
+function mascotShown(w: any) {
+  return mascot(w).element.style.display !== 'none'
+}
+
 // bus 是模块级 reactive，测试间必须手动复位
 beforeEach(() => {
   agentDockBus.open = false
@@ -180,6 +185,41 @@ describe('AgentDock 开合', () => {
     await w.find('button[aria-label="@ACTBAR:关闭对话"]').trigger('click')
     await nextTick()
     expect(panelShown(w)).toBe(false)
+  })
+
+  // 2026-12-08 用户反馈「全屏之后这个数字还是会显示」：面板 fixed inset:0 铺满窗口，
+  // 徽标却因 z-index:1 从面板里透出来，右下角只剩一个孤零零的数字。
+  it('最大化期间 mascot 连同徽标一起收掉；还原或关面板后恢复（入口不能丢）', async () => {
+    const w = mountDock()
+    const store = useAgentActivityStore()
+    store.begin('1:A:1')
+    await mascot(w).trigger('click')
+    await nextTick()
+
+    // 未最大化：mascot 常驻，徽标正常显示
+    expect(mascotShown(w)).toBe(true)
+    expect(w.find('.agent-dock__badge').exists()).toBe(true)
+
+    await w.find('button[aria-label="@ACTBAR:最大化对话"]').trigger('click')
+    await nextTick()
+    expect(mascotShown(w)).toBe(false)
+
+    // 还原：mascot 回来
+    await w.find('button[aria-label="@ACTBAR:还原对话"]').trigger('click')
+    await nextTick()
+    expect(mascotShown(w)).toBe(true)
+
+    // 最大化态下直接关面板（maximized 是 ref，不随开合重置）—— mascot 必须立刻回来，
+    // 否则用户把面板关掉后再也点不开
+    await w.find('button[aria-label="@ACTBAR:最大化对话"]').trigger('click')
+    await nextTick()
+    expect(mascotShown(w)).toBe(false)
+    await w.find('button[aria-label="@ACTBAR:关闭对话"]').trigger('click')
+    await nextTick()
+    expect(mascotShown(w)).toBe(true)
+    expect(panelShown(w)).toBe(false)
+
+    store.end('1:A:1')
   })
 })
 
