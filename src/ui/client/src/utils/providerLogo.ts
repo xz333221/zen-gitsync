@@ -48,7 +48,8 @@ const HOST_TO_ICON: Record<string, string> = {
   'api.mistral.ai': 'mistral-color',
   'api.minimaxi.com': 'minimax-color',
   'api.minimax.chat': 'minimax-color',
-  'api.moonshot.cn': 'kimi-color',
+  // Kimi 的 -color 标几乎是纯白，浅色背景下看不见；用单色标按主题换黑 / 白版本
+  'api.moonshot.cn': 'kimi',
   'open.bigmodel.cn': 'zhipu-color',
   'dashscope.aliyuncs.com': 'qwen-color',
   'api.cohere.com': 'cohere-color',

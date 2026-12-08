@@ -30,6 +30,8 @@ describe('providerIconName', () => {
     // Agnes 两套：国际版 apihub 子域 / 国内版 .cn 域名
     expect(providerIconName('https://apihub.agnes-ai.com/v1')).toBe('agnes')
     expect(providerIconName('https://api.agnes-ai.cn/v1')).toBe('agnes-cn')
+    // Kimi 的彩色标在白底上几乎不可见 → 用单色标，按主题取黑 / 白版
+    expect(providerIconName('https://api.moonshot.cn/v1')).toBe('kimi')
   })
 
   test('同一域名下的不同路径都认（火山两套套餐）', () => {
@@ -57,6 +59,9 @@ describe('providerLogoUrl', () => {
   test('单色图标按主题切换目录', () => {
     expect(providerLogoUrl('openai', 'light')).toContain('/light/openai.png')
     expect(providerLogoUrl('openai', 'dark')).toContain('/dark/openai.png')
+    // Kimi 同理：浅色主题用 light/ 的黑标，深色主题用 dark/ 的白标
+    expect(providerLogoUrl('kimi', 'light')).toContain('/light/kimi.png')
+    expect(providerLogoUrl('kimi', 'dark')).toContain('/dark/kimi.png')
   })
 
   test('图标名为空返回空串', () => {
