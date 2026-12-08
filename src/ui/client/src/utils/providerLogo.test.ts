@@ -59,9 +59,13 @@ describe('providerLogoUrl', () => {
   test('单色图标按主题切换目录', () => {
     expect(providerLogoUrl('openai', 'light')).toContain('/light/openai.png')
     expect(providerLogoUrl('openai', 'dark')).toContain('/dark/openai.png')
-    // Kimi 用组件库内置头像标（data URI），深浅主题同一张，且自带底色
+    // Kimi 用组件库内置头像标（data URI），深浅主题同一张，且自带底色；
+    // viewBox 裁到方块本身（去掉头像画布的白边），否则模型片里只有 ~9px
     expect(providerLogoUrl('kimi', 'light')).toBe(providerLogoUrl('kimi', 'dark'))
     expect(providerLogoUrl('kimi', 'light').startsWith('data:image/svg+xml')).toBe(true)
+    expect(providerLogoUrl('kimi', 'light')).toContain("viewBox='11 11 42 42'")
+    // 白底矩形已去掉，圆角外应透明（深色工具条上不会多一块白方块）
+    expect(providerLogoUrl('kimi', 'light')).not.toContain('fill=%23ffffff')
   })
 
   test('图标名为空返回空串', () => {

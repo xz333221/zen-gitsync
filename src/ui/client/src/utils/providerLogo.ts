@@ -78,8 +78,13 @@ const HOST_TO_ICON: Record<string, string> = {
  * 跟 `-color` 那批「任何背景都能用」的彩色图标不是一回事。
  */
 const INLINE_LOGOS: Record<string, (theme: ProviderTheme) => string> = {
-  // Kimi：组件库内置头像标，自带底色，深浅主题都清楚
-  kimi: () => AI_AVATARS.kimi,
+  // Kimi：组件库内置头像标，自带底色，深浅主题都清楚。
+  // 头像的 64×64 画布自带 11px 白边（圆角方块只占 42），放进 14px 的模型片后
+  // 实际只剩 ~9px，显小 —— 这里裁到方块本身并去掉白底矩形（否则深色工具条上
+  // 会多一块白方块）；聊天头像仍用未裁剪的原图。
+  kimi: () => AI_AVATARS.kimi
+    .replace("viewBox='0 0 64 64'", "viewBox='11 11 42 42'")
+    .replace("%3Crect width='64' height='64' fill='%23ffffff'/%3E", ''),
   // Agnes：国际版是蓝色官方标；国内版黑标由主题决定用黑色还是反色
   agnes: () => 'https://www.agnes-ai.com/images/logo-icon.png',
   'agnes-cn': (theme) => (theme === 'light' ? AGNES_CN_LOGO_LIGHT : AGNES_CN_LOGO_DARK),
