@@ -27,9 +27,14 @@
 
 import { describe, expect, test } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { ChatContainer } from 'zen-ai-chat-ui'
+import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
 import type { ChatMessage } from 'zen-ai-chat-ui'
-import { MESSAGE_META_CONFIG, MESSAGE_RAIL_CONFIG } from './agentConversations'
+import {
+  buildConversationItems,
+  isConversationSearchInput,
+  MESSAGE_META_CONFIG,
+  MESSAGE_RAIL_CONFIG,
+} from './agentConversations'
 
 describe('MESSAGE_RAIL_CONFIG', () => {
   test('开关字段是 enable（库的 MessageRailConfig 只认这一个）', () => {
@@ -241,6 +246,121 @@ describe('源码守卫：渲染 ChatContainer 的地方都得接上侧边条', (
       const bubbleRule = /:deep\(\.acu-bubble-row\.is-assistant \.acu-bubble\)\s*\{[^}]*\}/.exec(src)
       expect(bubbleRule, `${file} 少了「气泡本体仍按内容收窄」那条（短回答的气泡会被拉满）`).toBeTruthy()
       expect(bubbleRule![0]).toContain('align-self: flex-start')
+    }
+  })
+})
+
+// ── 侧栏全文检索（2026-12-09） ─────────────────────────────────────────────
+//
+// 检索本身在服务端（正文 100+ MB，不可能下发）。前端这一半只有两件事，都必须钉住：
+//   1. 命中项的 meta 换成「命中 N 处 · 摘要」—— 用户要能在列表里看出**为什么**命中
+//   2. searchText 塞进输入框原串 —— 组件库还会拿它自己对 title+searchText 再筛一遍，
+//      正文命中的会话标题里往往没有这个词，不塞就会被库二次筛掉（表现为"服务端说命中了
+//      但列表是空的"）
+describe('buildConversationItems · 全文检索态', () => {
+  const session = (id: string, title: string) => ({
+    sessionId: id,
+    title,
+    updatedAt: '2026-12-09T03:00:00.000Z',
+    messageCount: 12,
+    model: 'deepseek-v3',
+  })
+  const sessions = [session('ag-1', '统计口径'), session('ag-2', '另一个会话')]
+  const none = () => false
+
+  test('没有检索态：照旧（searchText 仍是模型名，供库本地过滤）', () => {
+    const items = buildConversationItems(sessions, none)
+    expect(items.map(i => i.id)).toEqual(['ag-1', 'ag-2'])
+    expect(items[0].searchText).toBe('deepseek-v3')
+    expect(items[0].meta).toContain('12')
+  })
+
+  test('检索中（hits 为 null）：返回空列表，交由 loading 态显示「加载会话中...」', () => {
+    const items = buildConversationItems(sessions, none, { query: '统计', hits: null })
+    expect(items).toEqual([])
+  })
+
+  test('有命中：只留命中的会话，meta 换成命中次数 + 摘要', () => {
+    const hits = new Map([['ag-1', { count: 3, snippet: '…我来查一下统计口径的代码实现。' }]])
+    const items = buildConversationItems(sessions, none, { query: '统计口径', hits })
+    expect(items).toHaveLength(1)
+    expect(items[0].id).toBe('ag-1')
+    expect(items[0].meta).toContain('…我来查一下统计口径的代码实现。')
+    // 命中次数走 i18n（测试里 $t 是 identity，含 {n} 占位符）
+    expect(items[0].meta).toContain('{n}')
+    // 关键：原串进 searchText，库的本地过滤不会再把它筛掉
+    expect(items[0].searchText).toBe('统计口径')
+    expect(items[0].searchText).toContain('统计口径')
+  })
+
+  test('命中项不在当前列表里：忽略，不产生幽灵行', () => {
+    const hits = new Map([['ag-999', { count: 5, snippet: '别的项目的会话' }]])
+    expect(buildConversationItems(sessions, none, { query: '别的', hits })).toEqual([])
+  })
+
+  test('只有标题命中（无摘要）：meta 只显示次数', () => {
+    const hits = new Map([['ag-2', { count: 1, snippet: '' }]])
+    const items = buildConversationItems(sessions, none, { query: '另一个', hits })
+    expect(items[0].id).toBe('ag-2')
+    expect(items[0].meta).not.toContain('·')
+  })
+
+  test('检索框被清空（query 为空白）：回到普通列表', () => {
+    const hits = new Map([['ag-1', { count: 3, snippet: 'x' }]])
+    expect(buildConversationItems(sessions, none, { query: '   ', hits })).toHaveLength(2)
+  })
+})
+
+describe('isConversationSearchInput · 与组件库的 DOM 契约', () => {
+  // 库把搜索框渲染成 <input type="search">，条目内「重命名」是 <input>（无 type）。
+  // 这条判据错了不会报错，只会静默退回"只搜标题"—— 所以必须钉住。
+  const make = (attrs: Record<string, string>) => {
+    const el = document.createElement('input')
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+    return el
+  }
+
+  test('认 type="search"（库的搜索框）', () => {
+    expect(isConversationSearchInput(make({ type: 'search' }))).toBe(true)
+  })
+
+  test('不认重命名输入框（type 缺省为 text）', () => {
+    expect(isConversationSearchInput(make({ type: 'text' }))).toBe(false)
+    expect(isConversationSearchInput(make({}))).toBe(false)
+  })
+
+  test('不认非 input 的元素 / null', () => {
+    expect(isConversationSearchInput(document.createElement('button'))).toBe(false)
+    expect(isConversationSearchInput(null)).toBe(false)
+  })
+})
+
+// 真挂一次组件库的 ConversationList：搜索框到底是不是 `input[type=search]`、
+// input 事件会不会冒泡到宿主容器 —— 这两条是整个正文检索的接线前提。
+// 判据写错时不会报错、只会静默退回"只搜标题"，所以用真组件钉住，不靠读源码。
+describe('ConversationList 搜索框 · 与宿主的接线契约', () => {
+  test('库渲染 input[type=search]，其 input 事件冒泡到外层容器', async () => {
+    const seen: EventTarget[] = []
+    const Harness = {
+      components: { ConversationList },
+      setup() {
+        return {
+          items: [{ id: 'ag-a', title: '会话 A', meta: '12:00 · 3 条' }],
+          labels: { searchPlaceholder: '搜索会话...' },
+          onInput: (e: Event) => { seen.push(e.target as EventTarget) },
+        }
+      },
+      template: '<div class="host" @input="onInput"><ConversationList :items="items" :labels="labels" /></div>',
+    }
+    const wrapper = mount(Harness)
+    try {
+      const input = wrapper.find('input[type="search"]')
+      expect(input.exists(), '库的搜索框必须是 input[type=search]（宿主靠这条判据区分重命名输入框）').toBe(true)
+      await input.setValue('统计口径')
+      expect(seen).toHaveLength(1)
+      expect(isConversationSearchInput(seen[0])).toBe(true)
+    } finally {
+      wrapper.unmount()
     }
   })
 })

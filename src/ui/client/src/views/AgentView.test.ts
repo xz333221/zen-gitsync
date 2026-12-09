@@ -64,6 +64,10 @@ vi.mock('@/composables/useAgentChat', async () => {
         { sessionId: 's1', title: '问候交流', updatedAt: '2026-09-27T10:00:00.000Z', messageCount: 2 },
       ]),
       sessionsLoading: ref(false),
+      // 全文检索态：null = 没在检索（视图里直接透传给 buildConversationItems）
+      sessionSearch: ref(null),
+      sessionSearchLoading: ref(false),
+      onConversationSearchInput: vi.fn(),
       currentSessionId: ref('s1'),
       messages: ref([]),
       // 展示用（正文本机图片路径改写后的那份）；mock 形状同真实 store

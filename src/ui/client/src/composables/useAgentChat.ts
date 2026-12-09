@@ -29,6 +29,8 @@ import {
 // 改写成会话图片端点 URL 才能真显示（规则与任务对话的 resolveLocalImages 同一份，
 // 见 utils/localImageSrc.ts；服务端端点在 agentRoutes.js）。
 import { resolveAgentImages } from '@/utils/localImageSrc'
+import type { ConversationSearchView } from '@/utils/agentConversations'
+import { isConversationSearchInput } from '@/utils/agentConversations'
 
 // ── 附件口径 ──────────────────────────────────────────────
 // 图片走多模态（转 dataURL 随请求发给模型）；**非图片只在服务端落盘，把绝对路径写进
@@ -536,6 +538,18 @@ export function useAgentChat() {
   const sessions = ref<SessionMeta[]>([])
   const sessionsLoading = ref(false)
 
+  // 侧栏全文检索。正文在服务端（GET /api/agent/sessions/search），前端只拿
+  // "哪条命中 + 命中几次 + 一小段摘要"—— 会话文件合计上百 MB，正文不可能下发。
+  // null = 没在检索；hits 为 null = 请求在路上（列表清空 + loading，见 ConversationSearchView）。
+  const sessionSearch = ref<ConversationSearchView | null>(null)
+  const sessionSearchLoading = computed(() => !!sessionSearch.value && !sessionSearch.value.hits)
+  let sessionSearchTimer: ReturnType<typeof setTimeout> | null = null
+  let sessionSearchNonce = 0
+  /** 发起检索时的项目路径：切项目后旧命中不再适用，得重检 */
+  let sessionSearchCwd = ''
+  /** 输入停顿多久才发请求：敲字期间不发，但别太长（切到「检索中」的空白也已经看得见） */
+  const SESSION_SEARCH_DEBOUNCE_MS = 220
+
   // ── 引擎选择 ──────────────────────────────────────────────
   // `pendingEngine` 是"下一次新建会话用哪个引擎"，记在 localStorage（同工作台的临时切换口径）。
   // 已有会话**不用它** —— 引擎在会话建立时锁死，服务端也会拦中途切换（ENGINE_LOCKED）。
@@ -932,6 +946,9 @@ export function useAgentChat() {
     if (!cwd) {
       sessions.value = []
       sessionsLoading.value = false
+      // 没有当前项目就没有列表，检索态也得跟着作废（否则会停在「检索中」的骨架上）
+      sessionSearchNonce += 1
+      sessionSearch.value = null
       return
     }
     const showLoading = !options.silent
@@ -952,12 +969,102 @@ export function useAgentChat() {
       const server = Array.isArray(res.sessions) ? res.sessions : []
       sessions.value = mergeGeneratingSessions(server)
       restorePinnedSessions()
+      refreshSessionSearchAfterListLoad()
     } catch (err: any) {
       if (requestNonce !== sessionsRequestNonce) return
       ElMessage.error($t('@AGENT:加载会话列表失败') + ': ' + (err?.message || err))
     } finally {
       if (requestNonce === sessionsRequestNonce && showLoading) sessionsLoading.value = false
     }
+  }
+
+  // ── 会话全文检索（侧栏搜索框） ────────────────────────────
+  //
+  // 搜索框本体在组件库里（ConversationList），它只会在本地对 title+searchText 做
+  // includes —— 而正文在服务端。所以这里做两件事：
+  //   ① 从冒泡上来的 input 事件里拿到检索串（唯一可控的接缝，见下面的判据）；
+  //   ② 拿到服务端命中后，把列表切成"只有命中的那几条"（见 buildConversationItems）。
+  // 组件库自己的本地过滤仍会跑一遍，靠给 searchText 塞原串保证它不会二次筛掉命中项。
+
+  /**
+   * 侧栏搜索框的 input 事件（绑在列表外层容器上，靠冒泡收）。
+   *
+   * 判据收在 isConversationSearchInput 里（同时也是与组件库唯一的 DOM 契约）：
+   * 条目内「重命名」也是一个 <input>，库给搜索框的是 type="search"。
+   */
+  function onConversationSearchInput(event: Event) {
+    if (!isConversationSearchInput(event.target)) return
+    const el = event.target
+    const raw = el.value
+    if (sessionSearchTimer) {
+      clearTimeout(sessionSearchTimer)
+      sessionSearchTimer = null
+    }
+    // 任何一次击键都让在途请求作废：它带回来的结果对应的是上一串字符，
+    // 落地会把列表换成"用旧串命中、被新串筛掉"的空结果（闪一下未找到）。
+    sessionSearchNonce += 1
+    if (!raw.trim()) {
+      sessionSearch.value = null
+      return
+    }
+    // 立刻切成「检索中」：不这么做的话，每敲一个字都会先被库本地过滤成空，
+    // 闪一下「未找到匹配的会话」再变回结果。
+    sessionSearch.value = { query: raw, hits: null }
+    sessionSearchTimer = setTimeout(() => {
+      sessionSearchTimer = null
+      runSessionSearch(raw).catch(() => {})
+    }, SESSION_SEARCH_DEBOUNCE_MS)
+  }
+
+  async function runSessionSearch(raw: string) {
+    const nonce = ++sessionSearchNonce
+    const cwd = configStore.currentDirectory || ''
+    sessionSearchCwd = cwd
+    try {
+      const url = `/api/agent/sessions/search?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(raw)}`
+      const res = await fetch(url, { cache: 'no-store' }).then(r => r.json())
+      if (nonce !== sessionSearchNonce) return
+      if (!res.success) {
+        ElMessage.error(res.error || $t('@AGENT:搜索会话失败'))
+        sessionSearch.value = null
+        return
+      }
+      const hits = new Map<string, { count: number; snippet?: string }>()
+      for (const hit of Array.isArray(res.hits) ? res.hits : []) {
+        if (!hit?.sessionId) continue
+        hits.set(String(hit.sessionId), { count: Number(hit.count) || 1, snippet: String(hit.snippet || '') })
+      }
+      sessionSearch.value = { query: raw, hits }
+    } catch (err: any) {
+      if (nonce !== sessionSearchNonce) return
+      ElMessage.error($t('@AGENT:搜索会话失败') + ': ' + (err?.message || err))
+      sessionSearch.value = null
+    }
+  }
+
+  /**
+   * 列表重拉之后让检索结果跟上。
+   *
+   * 只在**项目换了**（含切到没有项目的 hub）时重检：同一项目的静默刷新（后台落盘、
+   * 别的机器写会话）不重跑 —— 检索期间十几秒就重检一次没必要，命中集合也不会因为
+   * 一条新会话而改变用户当前在看的结果。
+   */
+  function refreshSessionSearchAfterListLoad() {
+    const active = sessionSearch.value
+    if (!active || !active.query.trim()) return
+    if (sessionSearchTimer) return   // 防抖还没到点，等那次请求
+    if (sessionSearchCwd === (configStore.currentDirectory || '')) return
+    sessionSearch.value = { query: active.query, hits: null }
+    runSessionSearch(active.query).catch(() => {})
+  }
+
+  if (getCurrentScope()) {
+    onScopeDispose(() => {
+      if (sessionSearchTimer) {
+        clearTimeout(sessionSearchTimer)
+        sessionSearchTimer = null
+      }
+    })
   }
 
   // ── 外部写入的静默重拉（当前打开的会话） ─────────────────
@@ -1937,6 +2044,10 @@ export function useAgentChat() {
   return {
     sessions,
     sessionsLoading,
+    // 侧栏全文检索：检索态（喂给 buildConversationItems）、"请求在路上"（喂给 loading）、输入事件
+    sessionSearch,
+    sessionSearchLoading,
+    onConversationSearchInput,
     currentSessionId,
     messages,
     // 展示用（正文本机图片路径已改写成会话图片端点）；「复制会话」导出请用上面的 messages

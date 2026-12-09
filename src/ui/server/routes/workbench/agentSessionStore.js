@@ -151,6 +151,164 @@ async function enforceAgentSessionsRetention() {
   }
 }
 
+// ── 全文检索 ────────────────────────────────────────────────────────────────
+//
+// 为什么在服务端做：一个会话动辄十几 MB（本机 104 个会话合计 133 MB），正文没法随
+// 列表下发给前端做 includes —— 列表接口现在每次都要把这些文件全量 JSON.parse 一遍
+// （实测约 0.5 s），再把正文塞进响应就是几 MB 的响应体 × 每次切项目。
+//
+// 检索范围：标题 + 用户/助手正文。**不含** system 提示、工具调用参数、工具输出：
+// 工具输出占了总体积的 88%（13.8 MB / 133 MB），把它算进去的结果是"搜『文件』两个字
+// 命中所有会话"，人真正说过的话反而被淹掉。要扩范围是改这一个函数的事。
+//
+// 缓存：按 mtime+size 判新旧，命中就不重新解析。全量文本只有 1.1 M 字符（工具输出
+// 之外的部分），常驻内存没有压力；改一个会话只重解析那一个文件。
+
+const SEARCH_CACHE_LIMIT = 260;
+/** 文件绝对路径 → { mtimeMs, size, sessionId, cwd, title, parts: [{ role, text, lower }] } */
+const searchEntryCache = new Map();
+
+/** 测试用：清掉缓存，避免同名文件在毫秒内被改写时 mtime+size 完全相同而命中旧内容 */
+export function resetSearchEntryCache() {
+  searchEntryCache.clear();
+}
+
+/** 消息 content → 纯文本（字符串 / parts 数组 / 单个 part；图片等非文本 part 一律跳过） */
+function contentText(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    const out = [];
+    for (const p of content) {
+      if (p && p.type === 'text' && typeof p.text === 'string') out.push(p.text);
+    }
+    return out.join('\n');
+  }
+  if (content && typeof content === 'object' && content.type === 'text' && typeof content.text === 'string') {
+    return content.text;
+  }
+  return '';
+}
+
+async function loadSearchEntry(file) {
+  let stat;
+  try {
+    stat = await fsp.stat(file);
+  } catch {
+    return null;
+  }
+  const cached = searchEntryCache.get(file);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached;
+
+  let data;
+  try {
+    data = JSON.parse(await fsp.readFile(file, 'utf-8'));
+  } catch {
+    return null;   // 坏文件 / 正在被原子写替换：跳过，下一轮再试
+  }
+  const entry = {
+    file,
+    mtimeMs: stat.mtimeMs,
+    size: stat.size,
+    sessionId: data.sessionId || path.basename(file, '.json'),
+    cwd: data.cwd || '',
+    title: data.title || '',
+    parts: []
+  };
+  for (const m of Array.isArray(data.messages) ? data.messages : []) {
+    if (m?.role !== 'user' && m?.role !== 'assistant') continue;
+    const text = contentText(m.content);
+    if (!text) continue;
+    entry.parts.push({ role: m.role, text, lower: text.toLowerCase() });
+  }
+  // Map 保序 = 插入序，超限就淘汰最早进来的那条（不需要真 LRU：检索频率低，够用）
+  if (searchEntryCache.size >= SEARCH_CACHE_LIMIT) {
+    const oldest = searchEntryCache.keys().next().value;
+    if (oldest) searchEntryCache.delete(oldest);
+  }
+  searchEntryCache.set(file, entry);
+  return entry;
+}
+
+/** 取匹配点前后的一小段，压掉换行和连续空白（列表里只有一行，换行会被吞成空白） */
+function snippetAround(text, index, termLength) {
+  const BEFORE = 32;
+  const AFTER = 56;
+  const start = Math.max(0, index - BEFORE);
+  const end = Math.min(text.length, index + termLength + AFTER);
+  const body = text.slice(start, end).replace(/\s+/g, ' ').trim();
+  return `${start > 0 ? '…' : ''}${body}${end < text.length ? '…' : ''}`;
+}
+
+/**
+ * 在一条缓存的会话里匹配全部检索词（AND 语义，子串、大小写不敏感）。
+ * 命中返回 { count, snippet, where }；count 是所有词出现次数之和（封顶 999）。
+ */
+function matchEntry(entry, terms) {
+  const title = entry.title.toLowerCase();
+  let count = 0;
+  let snippet = '';
+  let where = 'title';
+
+  for (const term of terms) {
+    let seen = 0;
+    // 从最后一条往前扫：最新那句话通常就是用户记得的那句，摘要取它更贴合直觉
+    for (let i = entry.parts.length - 1; i >= 0; i--) {
+      const part = entry.parts[i];
+      let index = part.lower.indexOf(term);
+      while (index !== -1) {
+        seen += 1;
+        if (!snippet) {
+          snippet = snippetAround(part.text, index, term.length);
+          where = part.role;
+        }
+        index = part.lower.indexOf(term, index + term.length);
+        if (seen > 999) break;
+      }
+    }
+    if (!seen && title.includes(term)) seen = 1;   // 标题里出现也算命中（一条）
+    if (!seen) return null;   // AND：有一个词没出现就不算命中
+    count += seen;
+  }
+  return { count: Math.min(count, 999), snippet, where };
+}
+
+/**
+ * 全文检索会话正文。
+ *
+ * @param {object}   options
+ * @param {string}   options.query    已小写化的检索串（按空白切词，AND）
+ * @param {number}  [options.limit]   最多返回多少条命中
+ * @param {(s: {cwd: string}) => boolean} [options.belongs]
+ *        可见性判定，由调用方注入 —— 项目隔离规则只有 agentRoutes 里的
+ *        sessionBelongsTo 一份，存储层不复制第二套。
+ * @returns {Promise<{ hits: Array, total: number, scanned: number, tookMs: number }>}
+ */
+export async function searchAgentSessions({ query, limit = 30, belongs } = {}) {
+  const startedAt = Date.now();
+  const terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return { hits: [], total: 0, scanned: 0, tookMs: 0 };
+
+  const files = (await fsp.readdir(AGENT_SESSIONS_DIR_FIXED).catch(() => []))
+    .filter(f => f.endsWith('.json'));
+
+  const hits = [];
+  let scanned = 0;
+  for (let i = 0; i < files.length; i++) {
+    const entry = await loadSearchEntry(path.join(AGENT_SESSIONS_DIR_FIXED, files[i]));
+    if (!entry) continue;
+    if (belongs && !belongs(entry)) continue;
+    scanned += 1;
+    const matched = matchEntry(entry, terms);
+    if (matched) hits.push({ sessionId: entry.sessionId, ...matched });
+    // 首次检索要把 100 多个文件都解析一遍（约 0.5 s），整段同步跑会把 SSE 流卡住 ——
+    // 每 8 个文件让一次事件循环，最坏单次停顿降到几十毫秒。
+    if ((i & 7) === 7) await new Promise(resolve => setImmediate(resolve));
+  }
+
+  hits.sort((a, b) => b.count - a.count);
+  return { hits: hits.slice(0, limit), total: hits.length, scanned, tookMs: Date.now() - startedAt };
+}
+
 // 更新会话标题
 async function renameAgentSession(sessionId, title) {
   const data = await readAgentSessionFile(sessionId);

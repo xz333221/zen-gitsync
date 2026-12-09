@@ -38,12 +38,48 @@ export function formatSessionDate(iso?: string): string {
   }
 }
 
+/** 侧栏全文检索的单条命中（服务端 GET /api/agent/sessions/search 的一项） */
+export interface ConversationSearchHit {
+  /** 这条会话里检索词出现的总次数（服务端封顶 999） */
+  count: number
+  /** 命中处前后的一小段上下文，已压成一行；只在标题命中时为空 */
+  snippet?: string
+}
+
+/**
+ * 侧栏检索态。
+ *
+ * `hits === null` 表示**检索中**（请求还没回来）—— 此时列表清空、由调用方把
+ * loading 打开，组件库会显示「加载会话中...」而不是「未找到匹配的会话」。
+ *
+ * `query` 存的是输入框里的**原文**（不 trim、不改大小写）：组件库拿它自己的
+ * `d.value` 再对 title+searchText 筛一遍，两边必须是同一个串，否则正文命中的
+ * 条目会被它自己筛掉。
+ */
+export interface ConversationSearchView {
+  query: string
+  hits: Map<string, ConversationSearchHit> | null
+}
+
+/**
+ * 是不是组件库那枚「搜索会话」输入框（侧栏的 input 事件会冒泡到列表外层容器）。
+ *
+ * 判据用 `type === 'search'` 而不是 class：同一条会话里「重命名」也是 `<input>`，
+ * 库给搜索框的是 `type="search"`、重命名的是 text。这是宿主与库之间唯一的 DOM 契约，
+ * 库改了这里会静默失效（表现 = 搜索退回只搜标题/模型），升级库版本时顺手验一下。
+ */
+export function isConversationSearchInput(target: EventTarget | null): target is HTMLInputElement {
+  const el = target as HTMLInputElement | null
+  return !!el && el.tagName === 'INPUT' && el.type === 'search'
+}
+
 /** 会话列表数据：搜索/新建/重命名/删除的交互都在组件里，这里只映射字段 */
 export function buildConversationItems(
   sessions: AgentSessionLike[],
-  isSessionGenerating: (sessionId: string) => boolean
+  isSessionGenerating: (sessionId: string) => boolean,
+  search?: ConversationSearchView | null
 ): ConversationItem[] {
-  return sessions.map(s => ({
+  const items: ConversationItem[] = sessions.map(s => ({
     id: s.sessionId,
     title: s.title || $t('@AGENT:无标题'),
     meta: `${formatSessionDate(s.updatedAt)} · ${s.messageCount ?? 0} ${$t('@AGENT:条')}`,
@@ -55,6 +91,30 @@ export function buildConversationItems(
     badge: s.source === 'cli' ? 'CLI' : s.source === 'peer' ? $t('@AGENT:远端') : '',
     searchText: s.model,
   }))
+
+  // 没在检索（或检索框是空串）→ 原样返回，组件库自己的本地过滤照旧按标题/模型走。
+  if (!search) return items
+  const query = search.query.trim() ? search.query : ''
+  if (!query) return items
+  // 检索中：清空列表（调用方同时把 loading 打开，见 ConversationSearchView 的注释）
+  const hits = search.hits
+  if (!hits) return []
+
+  return items
+    .filter(item => hits.has(item.id))
+    .map(item => {
+      const hit = hits.get(item.id)!
+      const label = $t('@AGENT:命中 {n} 处', { n: hit.count })
+      return {
+        ...item,
+        // 命中位置比时间有用得多：一条摘要 + 命中次数，时间是浏览时的信息、检索时不是
+        meta: hit.snippet ? `${label} · ${hit.snippet}` : label,
+        // 正文命中的会话，标题里往往没有这个词 —— 组件库还会拿输入框原串对
+        // title+searchText 再筛一遍。把原串塞进 searchText（该字段"参与匹配但不展示"）
+        // 等于告诉它"这条是服务端判定的命中，别再筛掉"。
+        searchText: query,
+      }
+    })
 }
 
 /**

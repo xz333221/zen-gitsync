@@ -979,3 +979,160 @@ test('SSE 保活：建流先点亮，开跑后每 5s 一条注释心跳，收尾
     t.mock.timers.reset();
   }
 });
+
+// ── 会话全文检索（2026-12-09） ─────────────────────────────────────────────
+//
+// 侧栏搜索框原来只在前端对「标题 + 模型名」做 includes，对话正文一个字都搜不到。
+// 现在正文在服务端扫（GET /api/agent/sessions/search），这里守三件事：
+//   ① 检索范围：标题 + 用户/助手正文；**不含** system 提示与工具输出
+//   ② 可见性：与列表同一套项目隔离（无 cwd 的历史/跨机器会话到处可见）
+//   ③ 注册顺序：'search' 必须在 '/sessions/:sessionId' 之前，否则会被当成会话 id
+const { resetSearchEntryCache } = await import('./agentSessionStore.js');
+
+/** 注册路由、取出检索端点的 handler，并记录 GET 的注册顺序 */
+function captureSearchHandler() {
+  const routes = [];
+  const handlers = new Map();
+  const app = {
+    get(route, h) { routes.push(route); handlers.set(route, h); },
+    post() {}, put() {}, delete() {}
+  };
+  registerAgentRoutes({
+    app,
+    getCurrentProjectPath: () => path.resolve('active-project'),
+    configManager: null,
+    snapshotter: STUB_SNAPSHOTTER
+  });
+  return { handler: handlers.get('/api/agent/sessions/search'), routes };
+}
+
+async function runSearch({ q, cwd, limit } = {}) {
+  const { handler } = captureSearchHandler();
+  let payload;
+  const query = { q };
+  if (cwd !== undefined) query.cwd = cwd;
+  if (limit !== undefined) query.limit = String(limit);
+  await handler({ query }, { json(v) { payload = v; } });
+  return payload;
+}
+
+let searchSeed = 0;
+async function seedSession({ title, cwd = '', messages }) {
+  searchSeed += 1;
+  const id = `ag-search-${String(searchSeed).padStart(4, '0')}`;
+  await agentSessionStore.write(id, {
+    sessionId: id,
+    title,
+    cwd,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: `2026-12-01T00:0${searchSeed % 10}:00.000Z`,
+    messages
+  });
+  return id;
+}
+
+test('会话检索：命中助手正文并给出上下文摘要', async () => {
+  resetSearchEntryCache();
+  const sessionId = await seedSession({
+    title: '统计口径',
+    cwd: '/proj/search-a',
+    messages: [
+      { role: 'system', content: '你是 g ai' },
+      { role: 'user', content: '这个数对不上' },
+      { role: 'assistant', content: '我来查一下统计口径的代码实现。' }
+    ]
+  });
+
+  const payload = await runSearch({ q: '统计口径', cwd: '/proj/search-a' });
+  assert.equal(payload.success, true);
+  assert.equal(payload.total, 1);
+  assert.equal(payload.hits[0].sessionId, sessionId);
+  assert.equal(payload.hits[0].where, 'assistant');
+  assert.match(payload.hits[0].snippet, /统计口径/);
+  assert.ok(payload.hits[0].count >= 1);
+});
+
+test('会话检索：AND 语义 —— 少一个词就不算命中', async () => {
+  resetSearchEntryCache();
+  await seedSession({
+    title: '只有前半句',
+    cwd: '/proj/search-b',
+    messages: [{ role: 'user', content: 'anthropic 的接口为什么 429' }]
+  });
+
+  const both = await runSearch({ q: 'anthropic 429', cwd: '/proj/search-b' });
+  assert.equal(both.total, 1);
+
+  const missing = await runSearch({ q: 'anthropic 500', cwd: '/proj/search-b' });
+  assert.equal(missing.total, 0, '第二个词没出现过，不该命中');
+});
+
+test('会话检索：不搜 system 提示与工具输出（工具输出占体积 88%，算了就是全命中）', async () => {
+  resetSearchEntryCache();
+  await seedSession({
+    title: '工具输出不该被搜到',
+    cwd: '/proj/search-c',
+    messages: [
+      { role: 'system', content: 'UNIQUE_SYSTEM_TOKEN 项目提示词' },
+      { role: 'user', content: '看看日志' },
+      { role: 'tool', tool_call_id: 'c1', name: 'bash', content: 'UNIQUE_TOOL_TOKEN 一大段命令输出' },
+      { role: 'assistant', content: '日志里是 502' }
+    ]
+  });
+
+  assert.equal((await runSearch({ q: 'UNIQUE_SYSTEM_TOKEN', cwd: '/proj/search-c' })).total, 0);
+  assert.equal((await runSearch({ q: 'UNIQUE_TOOL_TOKEN', cwd: '/proj/search-c' })).total, 0);
+  assert.equal((await runSearch({ q: '502', cwd: '/proj/search-c' })).total, 1);
+});
+
+test('会话检索：项目隔离口径与列表一致（无 cwd 的会话到处可见）', async () => {
+  resetSearchEntryCache();
+  const inA = await seedSession({
+    title: 'A 项目', cwd: '/proj/search-scope-a',
+    messages: [{ role: 'user', content: 'SCOPE_TOKEN 在 A 项目' }]
+  });
+  const inB = await seedSession({
+    title: 'B 项目', cwd: '/proj/search-scope-b',
+    messages: [{ role: 'user', content: 'SCOPE_TOKEN 在 B 项目' }]
+  });
+  const orphan = await seedSession({
+    title: '跨机器提问', cwd: '',
+    messages: [{ role: 'user', content: 'SCOPE_TOKEN 来自另一台机器' }]
+  });
+
+  const a = await runSearch({ q: 'SCOPE_TOKEN', cwd: '/proj/search-scope-a' });
+  assert.deepEqual(a.hits.map(h => h.sessionId).sort(), [inA, orphan].sort(), 'A 项目应看到自己 + 无 cwd 的会话');
+
+  const b = await runSearch({ q: 'SCOPE_TOKEN', cwd: '/proj/search-scope-b' });
+  assert.deepEqual(b.hits.map(h => h.sessionId).sort(), [inB, orphan].sort());
+
+  // 不传 cwd = 不过滤（列表接口在同参数下的行为）
+  const all = await runSearch({ q: 'SCOPE_TOKEN' });
+  assert.equal(all.total, 3);
+});
+
+test('会话检索：空检索串直接回空，limit 生效', async () => {
+  resetSearchEntryCache();
+  for (let i = 0; i < 3; i += 1) {
+    await seedSession({
+      title: `批量 ${i}`, cwd: '/proj/search-limit',
+      messages: [{ role: 'user', content: `LIMIT_TOKEN ${i}` }]
+    });
+  }
+  const empty = await runSearch({ q: '   ', cwd: '/proj/search-limit' });
+  assert.deepEqual(empty.hits, []);
+  assert.equal(empty.total, 0);
+
+  const limited = await runSearch({ q: 'LIMIT_TOKEN', cwd: '/proj/search-limit', limit: 2 });
+  assert.equal(limited.hits.length, 2);
+  assert.equal(limited.total, 3, 'total 是命中总数，不该被 limit 截断');
+});
+
+test('会话检索：路由注册在 :sessionId 之前（否则 search 会被当成会话 id）', () => {
+  const { routes } = captureSearchHandler();
+  const searchAt = routes.indexOf('/api/agent/sessions/search');
+  const detailAt = routes.indexOf('/api/agent/sessions/:sessionId');
+  assert.ok(searchAt !== -1, '检索端点必须注册');
+  assert.ok(detailAt !== -1, '会话详情端点必须注册');
+  assert.ok(searchAt < detailAt, 'express 按注册顺序匹配：search 必须在 :sessionId 之前');
+});

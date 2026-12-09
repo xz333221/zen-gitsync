@@ -102,13 +102,18 @@
     </div>
 
     <div class="agent-panel-body" :class="{ 'is-wide': !narrow, 'is-convs-collapsed': convsCollapsed }">
-      <!-- 会话历史：宽屏是常驻左列（可收起），窄屏是独享整页 -->
-      <div v-show="!narrow || page === 'list'" class="agent-panel-convs">
+      <!-- 会话历史：宽屏是常驻左列（可收起），窄屏是独享整页。
+           搜索框的正文检索靠冒泡到这个容器的 @input —— 见 useAgentChat 的 onConversationSearchInput -->
+      <div
+        v-show="!narrow || page === 'list'"
+        class="agent-panel-convs"
+        @input="onConversationSearchInput"
+      >
         <ConversationList
           :show-search="true"
           :items="conversationItems"
           :active-id="currentSessionId"
-          :loading="sessionsLoading"
+          :loading="sessionsLoading || sessionSearchLoading"
           :labels="conversationLabels"
           :collapsible="!narrow"
           :collapsed="convsCollapsed"
@@ -281,6 +286,10 @@ const chatTheme = computed<'light' | 'dark'>(() => (theme.value === 'dark' ? 'da
 const {
   sessions,
   sessionsLoading,
+  // 全文检索（正文在服务端）：检索态喂给列表映射、"请求在路上"喂给 loading、输入事件绑在列表外层
+  sessionSearch,
+  sessionSearchLoading,
+  onConversationSearchInput,
   currentSessionId,
   messages,
   // 展示用：正文里嵌的本机图片路径已改写成会话图片端点（见 useAgentChat 的注释）。
@@ -342,7 +351,9 @@ function onEngineSelect(id: AgentEngineId) {
   pickEngine(id)
 }
 
-const conversationItems = computed(() => buildConversationItems(sessions.value, isSessionGenerating))
+const conversationItems = computed(() =>
+  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value)
+)
 const conversationLabels = agentConversationLabels()
 const questionLabels = agentQuestionLabels()
 const fileChangeLabels = agentFileChangeLabels()

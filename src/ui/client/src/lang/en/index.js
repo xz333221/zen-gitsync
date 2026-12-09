@@ -2953,6 +2953,8 @@ export default {
   '@AGENT:配对之后，别的机器上的 g ai 就能问你；你也能在对话里让它去问对方。改完即刻生效。': 'Once paired, g ai on another machine can ask this one, and you can ask it from the chat. Changes apply immediately.',
   '@AGENT:新建会话': 'New Session',
   '@AGENT:搜索会话...': 'Search sessions...',
+  '@AGENT:命中 {n} 处': '{n} matches',
+  '@AGENT:搜索会话失败': 'Session search failed',
   '@AGENT:未找到匹配的会话': 'No matching sessions found',
   '@AGENT:暂无会话': 'No sessions yet',
   '@AGENT:点击上方按钮开始对话': 'Click the button above to start chatting',

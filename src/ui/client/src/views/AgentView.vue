@@ -169,6 +169,10 @@ const tabs = computed(() => [
 const {
   sessions,
   sessionsLoading,
+  // 全文检索（正文在服务端）：检索态喂给列表映射、"请求在路上"喂给 loading、输入事件绑在列表外层
+  sessionSearch,
+  sessionSearchLoading,
+  onConversationSearchInput,
   currentSessionId,
   messages,
   // 展示用：正文里嵌的本机图片路径已改写成会话图片端点（见 useAgentChat 的注释）。
@@ -245,7 +249,9 @@ const inputModelIcon = computed(() =>
 )
 
 // ── 会话列表数据（喂给组件库的 ConversationList，映射逻辑与文件空间面板共用） ──
-const conversationItems = computed(() => buildConversationItems(sessions.value, isSessionGenerating))
+const conversationItems = computed(() =>
+  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value)
+)
 const conversationLabels = agentConversationLabels()
 
 /** 窄屏对话页顶部返回条上的标题：直接取当前会话在列表里的那条（标题兜底/截断规则与列表一致） */
@@ -589,13 +595,15 @@ defineExpose({
       class="agent-sidebar"
       :class="{ 'is-convs-collapsed': convListCollapsed }"
       :style="{ width: (convListCollapsed ? CONV_RAIL_WIDTH : sidebarWidth) + 'px' }"
+      @input="onConversationSearchInput"
     >
-    <!-- 会话列表：UI 与交互都在组件库的 ConversationList 里（含收起 / 展开） -->
+    <!-- 会话列表：UI 与交互都在组件库的 ConversationList 里（含收起 / 展开）。
+         搜索框的正文检索靠冒泡到上面 aside 的 @input —— 见 onConversationSearchInput -->
     <ConversationList
       class="agent-conversations"
       :items="conversationItems"
       :active-id="currentSessionId"
-      :loading="sessionsLoading"
+      :loading="sessionsLoading || sessionSearchLoading"
       :labels="conversationLabels"
       collapsible
       :collapsed="convListCollapsed"
@@ -679,12 +687,16 @@ defineExpose({
         <div v-show="activeTab === 'chat'" class="agent-chat-pane">
           <!-- 窄屏 · 会话列表页：列表独占整页。
                整页列表没有「收起」的去处，而库从 0.1.0-beta.30 起默认带收起按钮 —— 显式关掉 -->
-          <div v-if="narrow && chatPage === 'list'" class="agent-list-page">
+          <div
+            v-if="narrow && chatPage === 'list'"
+            class="agent-list-page"
+            @input="onConversationSearchInput"
+          >
             <ConversationList
               class="agent-conversations"
               :items="conversationItems"
               :active-id="currentSessionId"
-              :loading="sessionsLoading"
+              :loading="sessionsLoading || sessionSearchLoading"
               :labels="conversationLabels"
               :collapsible="false"
               @select="selectSession"

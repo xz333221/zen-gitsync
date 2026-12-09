@@ -16,6 +16,7 @@
 //
 // 路由清单:
 //   GET    /api/agent/sessions           — 列出会话(仅 metadata;?cwd= 按项目过滤,空 cwd 视为当前项目)
+//   GET    /api/agent/sessions/search    — 全文检索会话正文(?q= 检索串,?cwd= 同上;必须在 :sessionId 之前注册)
 //   GET    /api/agent/sessions/:id       — 获取会话详情(含完整消息)
 //   GET    /api/agent/sessions/:id/image — 正文内嵌图片(按会话 cwd 解析,判定见 jobImage.js)
 //   DELETE /api/agent/sessions/:id       — 删除会话
@@ -24,7 +25,7 @@
 
 import path from 'node:path';
 import { asyncRoute, HttpError } from '../../utils/asyncRoute.js';
-import { agentSessionStore } from './agentSessionStore.js';
+import { agentSessionStore, searchAgentSessions } from './agentSessionStore.js';
 import { runAgentTurn } from './agentChat.js';
 import { runExternalTurn } from './runExternalTurn.js';
 import { normalizeAgentEngine, isExternalEngine, engineLabel } from './agentEngines.js';
@@ -426,6 +427,32 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       sessions = sessions.filter(s => sessionBelongsTo(s.cwd, cwdFilter));
     }
     res.json({ success: true, sessions });
+  }));
+
+  /**
+   * 会话全文检索（标题 + 用户/助手正文）。
+   *
+   * 为什么单独一个端点而不是给上面那条加 `?q=`：检索要返回**为什么命中**（命中次数 +
+   * 上下文摘要），而列表接口的每一条都直接喂给组件库的 ConversationList（它只认
+   * title/meta/badge 那几个字段）。两件事的数据形状不一样，硬塞会把列表接口变成
+   * 两种响应体的联合类型。
+   *
+   * 注册位置必须早于 `/api/agent/sessions/:sessionId` —— 否则 express 会把 'search'
+   * 当成 sessionId 传进会话详情，回一个 400「非法 sessionId」。
+   */
+  app.get('/api/agent/sessions/search', asyncRoute(async (req, res) => {
+    const query = String(req.query?.q || '').slice(0, 200);
+    const rawLimit = Number.parseInt(String(req.query?.limit || ''), 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 100) : 30;
+    if (!query.trim()) {
+      return res.json({ success: true, hits: [], total: 0, scanned: 0, tookMs: 0 });
+    }
+    const cwdFilter = String(req.query?.cwd || '').trim();
+    // 可见性口径与列表完全一致：传了项目就按 project 过滤，没传就是全部
+    // （含无 cwd 的历史/跨机器会话）。规则只有 sessionBelongsTo 一份。
+    const belongs = cwdFilter ? (s => sessionBelongsTo(s.cwd, cwdFilter)) : null;
+    const result = await searchAgentSessions({ query, limit, belongs });
+    res.json({ success: true, ...result });
   }));
 
   /**
