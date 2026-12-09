@@ -32,8 +32,9 @@
 // （判定见 taskNotify.shouldUseSystemNotification）。
 //
 // 2026-10-05 之前这里只有"总开关 + 提示音子开关"，浏览器通知还默认开且会在页面内
-// 首次点击时自动申请权限 —— 用户反馈"每次开 GUI 都弹授权框"。拆成三个开关后
-// 浏览器通知默认关，权限只在用户拨开它时申请（设置页）。
+// 首次点击时自动申请权限 —— 用户反馈"每次开 GUI 都弹授权框"。拆成三个开关后浏览器
+// 通知先默认关了一阵（权限只在用户拨开它时申请）；2026-12-09 改回默认开，权限改由
+// "首次用户手势"申请一次（见 App.vue 的 armNotifyPermissionPrompt）。
 
 import { ElMessage } from 'element-plus'
 import { $t } from '@/lang/static'

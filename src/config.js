@@ -309,8 +309,9 @@ export function normalizeWebSearch(value) {
  * 首次点击会自动申请通知权限。用户反馈"每次开 GUI 都弹授权框"（默认开 + 自动申请 =
  * 一个从没要过系统通知的人被反复打扰），且想要的三件事本来就该分开配。
  *
- * 现在三个键平级、各自独立，默认值：页面提示开、提示音开、**浏览器通知关**。
- * 权限只在用户把浏览器通知拨开的那一刻申请（见设置页的 onBrowserNotifyToggleChange）。
+ * 现在三个键平级、各自独立，默认值：页面提示开、提示音开、浏览器通知**开**（2026-12-09 起）。
+ * 浏览器通知的权限改为「首次用户手势时申请一次」（见 App.vue 的
+ * armNotifyPermissionPrompt）—— 既不在一开 GUI 时就弹授权框，也不至于默认开却永远没权限。
  *
  * 旧键 notifyOnTaskDone 只作为**迁移输入**读一次：磁盘上显式 false 且新键都没写过
  * → 三个通道全关（尊重"我以前就是关掉的"，别让老用户升级后被突然弹一脸）。
@@ -461,13 +462,14 @@ const defaultConfig = {
   // 见 resolveNotifySwitches 的注释（2026-10-05 从"总开关 + 提示音子开关"拆过来）。
   //
   // 页面提示（默认开）：结束时在页面内弹一条 ElMessage。
-  // 浏览器通知（默认关）：页面在后台/别的窗口时发系统通知。默认关是因为它要申请
-  //   浏览器通知权限 —— 默认开 + 自动申请 = 用户每次开 GUI 都被弹一个授权框。
-  //   想用的人自己去设置里拨开，那一刻才申请。
+  // 浏览器通知（默认开，2026-12-09 起）：页面在后台/别的窗口时发系统通知。它要申请
+  //   浏览器通知权限，但不在一开 GUI 时就申请 —— 权限改由"首次用户手势"申请一次
+  //   （见 App.vue 的 armNotifyPermissionPrompt）；用户拒绝过就不再打扰，设置里如实标出。
+  //   历史配置里显式写了 false 的**不迁移**：那是用户自己关的，升级不该替他打开。
   // 提示音（默认开）：跑完 / 出错误各响一声，主动停止不响。
   //   音源是 CC0 资源（src/ui/client/public/sounds/），见同目录 CREDITS.txt。
   notifyPageOnTaskDone: true,
-  notifyBrowserOnTaskDone: false,
+  notifyBrowserOnTaskDone: true,
   notifySoundOnTaskDone: true,
   // UI 状态（跨项目共享，存到顶层 ui 对象）
   // 之前散落在 localStorage，因随机端口启动而失效，迁到文件持久化

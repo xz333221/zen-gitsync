@@ -189,9 +189,10 @@
               </div>
 
               <!-- 任务 / 对话执行结束提示：跑完一个任务或一轮对话时给个动静。
-                   三个通道**平级且互相独立**（页面提示 / 浏览器通知 / 提示音），
-                   默认只开页面提示与提示音 —— 浏览器通知要申请系统通知权限，
-                   默认关（默认开 + 自动申请 = 每个用户一开 GUI 就被弹授权框）。 -->
+                   三个通道**平级且互相独立**（页面提示 / 浏览器通知 / 提示音），默认三个都开。
+                   浏览器通知要申请系统通知权限，但申请时机不是"一开 GUI 就弹"——那正是
+                   2026-10-05 被投诉的形态。权限走首次用户手势申请一次（App.vue 的
+                   armNotifyPermissionPrompt），拒绝过的不再打扰，这里如实标注。 -->
               <div class="setting-row">
                 <label class="setting-label">{{ $t('@42BB9:任务与对话完成提示') }}</label>
                 <div class="project-toggle notify-channels">
@@ -215,7 +216,7 @@
                       <span class="notify-channel__label">{{ $t('@42BB9:浏览器通知') }}</span>
                     </div>
                     <span class="setting-hint-block notify-hint">
-                      {{ $t('@42BB9:页面在后台或别的窗口时发系统通知；打开时会向浏览器申请通知权限') }}
+                      {{ $t('@42BB9:页面在后台或别的窗口时发系统通知；首次使用时会向浏览器申请通知权限') }}
                     </span>
                     <span v-if="notifyPermissionState === 'denied'" class="setting-hint-block notify-hint notify-hint--warn">
                       {{ $t('@42BB9:浏览器已拒绝通知权限，系统通知发不出去（可在浏览器地址栏的站点设置里恢复）') }}

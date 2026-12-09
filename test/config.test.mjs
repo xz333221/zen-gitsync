@@ -224,13 +224,15 @@ test('normalizeAgentPresetPrompts: 超条数截断到 12', () => {
 
 const NOTIFY_KEYS = ['notifyPageOnTaskDone', 'notifyBrowserOnTaskDone', 'notifySoundOnTaskDone']
 
-test('三个通道的默认值：页面提示开、提示音开、浏览器通知关', async () => {
+test('三个通道的默认值：页面提示开、提示音开、浏览器通知开', async () => {
   const cfg = await configMod.default.loadConfig()
-  // 浏览器通知默认关是这次改动的核心 —— 它要申请浏览器通知权限，默认开会 + 自动申请
-  // 就是"每次开 GUI 都弹授权框"（用户反馈的主诉）。想用的人自己去设置里拨开。
+  // 2026-12-09 起浏览器通知默认开。此前默认关是因为"默认开 + 自动申请 = 每次开 GUI
+  // 都弹授权框"；现在权限改由首次用户手势申请一次（App.vue 的 armNotifyPermissionPrompt），
+  // 两条约束（别一进来就弹 / 默认开别等于永远没权限）同时成立。
+  // 磁盘上显式关过的不迁移 —— 那是用户自己关的，见 resolveNotifySwitches。
   assert.equal(cfg.notifyPageOnTaskDone, true, '新装/未设置时页面提示应为开')
   assert.equal(cfg.notifySoundOnTaskDone, true, '新装/未设置时提示音应为开')
-  assert.equal(cfg.notifyBrowserOnTaskDone, false, '新装/未设置时浏览器通知应为关')
+  assert.equal(cfg.notifyBrowserOnTaskDone, true, '新装/未设置时浏览器通知应为开')
 })
 
 test('三个通道各自存成顶层全局键，且能独立开关', async () => {
@@ -288,7 +290,7 @@ test('旧键 notifyOnTaskDone: true → 三个通道走各自的新默认值', a
   const cfg = await configMod.default.loadConfig()
   assert.equal(cfg.notifyPageOnTaskDone, true)
   assert.equal(cfg.notifySoundOnTaskDone, true)
-  assert.equal(cfg.notifyBrowserOnTaskDone, false, '浏览器通知即便旧总开关开着也仍是关（新默认）')
+  assert.equal(cfg.notifyBrowserOnTaskDone, true, '浏览器通知走新默认值（开）')
 })
 
 test('新键一旦写过，就盖过旧总开关的迁移结果', async () => {

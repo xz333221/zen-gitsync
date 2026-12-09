@@ -80,6 +80,7 @@ import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { ALL_AI_CONTEXT_SECTIONS, refreshAiContext, refreshAiContextForView } from '@/composables/useAiContextSync'
 import { useThemeObserver } from '@/composables/useThemeObserver'
 import { useTaskNotifier } from '@/composables/useTaskNotifier'
+import { notificationPermission, requestNotificationPermission } from '@/utils/taskNotify'
 import { useServerLifecycle } from '@/composables/useServerLifecycle'
 import { useAppRole } from '@/composables/useAppRole'
 import { providerLogoUrlForBaseURL, type ProviderTheme } from '@/utils/providerLogo'
@@ -142,11 +143,40 @@ watch(serverGone, (gone) => {
   taskNotifier.stop()
 })
 
-// 浏览器通知权限**不再自动申请**（2026-10-05）。此前通知总开关默认开，于是挂一条
-// "页面内首次点击就申请权限"的监听，好让默认开不至于静默失效 —— 代价是每个从没要过
-// 系统通知的人，一开 GUI 就被弹授权框（用户反馈的主诉）。
-// 现在浏览器通知是设置里一个默认**关**的独立开关，权限只在用户拨开它的那一刻申请
-// （见 GitGlobalSettingsDialog.onBrowserNotifyToggleChange），这里不再挂任何监听。
+// ── 浏览器通知权限：首次用户手势时申请一次（2026-12-09 默认值改为开） ──
+//
+// 历史：2026-10-05 之前是"总开关默认开 + 页面内首次点击就申请"，用户反馈"每次开 GUI
+// 都被弹授权框"，于是改成默认关、只在设置里拨开时申请（见设置页的
+// onBrowserNotifyToggleChange）。2026-12-09 用户要求浏览器通知改回默认开启，于是两条
+// 约束要同时成立：
+//   · 不能在页面加载时申请 —— 那正是被投诉的形态；
+//   · 不能只剩"设置里拨开"这一个入口 —— 默认开却没人拨，开关一直没权限，后台静默失效。
+// 折中：等启动流程把配置读完（磁盘上的 false 会在这时覆盖初始值），挂**一次性**监听，
+// 用户第一次 pointerdown / keydown 时申请，申请完立刻摘掉；权限已不是 default
+// （授权过、或被拒过）就一个监听都不挂 —— 拒绝过的浏览器本来也不会再弹。
+//
+// 为什么必须落在手势里同步调用：浏览器只在用户手势里响应 requestPermission，
+// 在定时器 / SSE 回调里调只会拿回 'default'，然后永久卡住（见 utils/taskNotify）。
+function armNotifyPermissionPrompt() {
+  if (typeof window === 'undefined') return
+  // 到这一步才读开关：配置是异步加载的，太早读拿到的是初始值而不是磁盘上的值
+  if (!configStore.notifyBrowserOnTaskDone) return
+  if (notificationPermission() !== 'default') return
+
+  let armed = true
+  function onGesture() {
+    if (!armed) return
+    armed = false
+    window.removeEventListener('pointerdown', onGesture, true)
+    window.removeEventListener('keydown', onGesture, true)
+    // 再判一次：这把开关可能在第一次点击之前就被关掉了（设置页首屏就能打开）
+    if (!configStore.notifyBrowserOnTaskDone) return
+    // ⚠️ 这里不能 await 任何东西，否则 requestPermission 掉出用户手势、直接拿回 default
+    requestNotificationPermission().catch(() => {})
+  }
+  window.addEventListener('pointerdown', onGesture, true)
+  window.addEventListener('keydown', onGesture, true)
+}
 
 // 添加初始化完成状态
 const initCompleted = ref(false)
@@ -270,6 +300,8 @@ onMounted(async () => {
   } finally {
     // 标记初始化完成
     initCompleted.value = true
+    // 配置已经落地（磁盘上的 false 会覆盖默认值），这才轮到申请通知权限
+    armNotifyPermissionPrompt()
     console.log($t('@F13B4:---------- 页面初始化完成 ----------'))
 
     // g ai 上下文快照:首屏起来后全量刷一次。

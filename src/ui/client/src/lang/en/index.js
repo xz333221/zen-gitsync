@@ -1027,7 +1027,7 @@ export default {
   '@42BB9:页面提示': 'In-app toast',
   '@42BB9:任务或对话结束时在页面内弹一条提示': 'Show an in-app toast when a task or a chat turn finishes',
   '@42BB9:浏览器通知': 'Browser notification',
-  '@42BB9:页面在后台或别的窗口时发系统通知；打开时会向浏览器申请通知权限': 'Send a system notification while the page is in the background or in another window; turning this on asks the browser for notification permission',
+  '@42BB9:页面在后台或别的窗口时发系统通知；首次使用时会向浏览器申请通知权限': 'Send a system notification while the page is in the background or in another window; the browser is asked for notification permission on first use',
   // Denied / unsupported say plainly that no system notification will be sent. Don't promise
   // "in-app toasts only" — the toast has its own switch and the user may well have turned it off.
   '@42BB9:浏览器已拒绝通知权限，系统通知发不出去（可在浏览器地址栏的站点设置里恢复）': 'The browser has denied notification permission, so no system notification will be sent (restore it in the site settings of the address bar)',

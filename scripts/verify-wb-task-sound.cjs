@@ -15,8 +15,12 @@
  *     —— 三个通道各自独立，关掉一个不该把另一个也带走
  *   I 设置 → 通用设置里的三个通道开关：配置能读进 UI、各自独立（互不置灰）、
  *     改一个时保存的 payload 只带那一个键
- *   J **不再自动申请浏览器通知权限**（2026-10-05）：页面内点一下也不该弹授权框 ——
- *     权限只在用户把「浏览器通知」开关拨开的那一刻申请。这是这次改动的核心诉求。
+ *   J 浏览器通知权限的申请时机（2026-12-09 起：开关默认**开**）：
+ *     J1 页面加载完、还没点任何东西 → 一次都不申请（"一开 GUI 就弹授权框"是被投诉过的形态）
+ *     J2 开关开着 → 用户第一次点击时申请一次（浏览器只在手势里响应 requestPermission）
+ *     J3 之后继续点 → 不再申请（一次性监听，拒绝过的也不反复打扰）
+ *     J4 开关关着 → 点了也不申请（已经关掉的人不该被弹）
+ *     J5 在设置里把开关拨开 → 那一刻仍会申请（原来唯一的入口，保留）
  *
  * 为什么用 route 拦截 /api/workbench/events 喂合成帧，而不是真跑一个任务：
  *   真跑一次 CLI 要几十秒且结果不可控（可能失败、可能超时），而这里要验的是
@@ -108,7 +112,8 @@ const PROBE = () => {
   }
 
   // 浏览器通知权限：只记"有没有人调过 requestPermission"。
-  // 用例 J 要证明"页面内的任何点击都不再自动申请"—— 那正是用户抱怨的授权框来源。
+  // 用例 J 要证明两件事：加载时一次都不该申请（那正是用户抱怨的授权框来源）；
+  // 开关开着时首次用户手势申请一次，之后不再申请。
   w.__permRequests = 0
   const NativeNotify = w.Notification
   if (NativeNotify && typeof NativeNotify.requestPermission === 'function') {
@@ -501,38 +506,65 @@ async function main() {
       await ctx4.close()
     }
 
-    // ── 场景 5：浏览器通知权限不再自动申请（这次改动的核心诉求）────────
-    // 打开页面 + 在页面内点几下 → 一次 requestPermission 都不该发生。
-    // 之前挂的是"页面内首次点击就申请"（那时总开关默认开），用户每开一次 GUI
-    // 就被弹一次授权框。
+    // ── 场景 5：浏览器通知权限的申请时机（2026-12-09 起开关默认开）──────────
+    // 两条互相拉扯的约束：加载时不能弹（2026-10 被投诉过），但默认开又不能永远没权限
+    // （没人去拨开关，权限永远是 default，后台通知静默失效）。落地形态 = 首次用户
+    // 手势申请一次，见 App.vue 的 armNotifyPermissionPrompt。
     consoleErrors.length = 0
     pageErrors.length = 0
-    const { ctx: ctx5, page: page5 } = await openPage(browser, { page: true, browser: false, sound: true })
+    const { ctx: ctx5, page: page5 } = await openPage(browser, { page: true, browser: true, sound: true })
     try {
+      await page5.waitForFunction(() => !document.querySelector('.loading-container'), { timeout: 15000 }).catch(() => {})
+      const atLoad = await page5.evaluate(() => window.__permRequests || 0)
+      check('J1 ★ 加载完、还没点任何东西时一次都不申请（不在一开 GUI 就弹授权框）',
+        atLoad === 0, `requestPermission 调用次数=${atLoad}`)
+
       await page5.mouse.click(400, 400)
-      await sleep(400)
+      await sleep(600)
+      const afterFirst = await page5.evaluate(() => window.__permRequests || 0)
+      check('J2 ★ 开关开着时，首次用户手势申请一次（否则默认开=永远没权限）',
+        afterFirst === 1, `requestPermission 调用次数=${afterFirst}`)
+
       await page5.mouse.click(500, 300)
-      await sleep(1500)
-      const reqs = await page5.evaluate(() => window.__permRequests || 0)
-      check('J1 ★ 页面内点击不再自动申请通知权限（不再弹授权框）', reqs === 0,
-        `requestPermission 调用次数=${reqs}`)
+      await page5.mouse.click(600, 350)
+      await sleep(800)
+      const afterMore = await page5.evaluate(() => window.__permRequests || 0)
+      check('J3 之后的点击不再申请（一次性监听，不反复打扰）',
+        afterMore === 1, `requestPermission 调用次数=${afterMore}`)
     } finally {
       await ctx5.close()
     }
 
-    // 只有把「浏览器通知」开关拨开的那一刻才申请（用户手势里浏览器才会真的弹）
+    // 已经把这个开关关掉的人，点了也不该被弹
     consoleErrors.length = 0
     pageErrors.length = 0
     const { ctx: ctx6, page: page6 } = await openPage(browser, { page: true, browser: false, sound: true })
     try {
-      const opened = await openSettingsGeneral(page6)
-      check('J2 前置 第三个页面的设置也能打开', opened)
-      await toggleChannel(page6, '浏览器通知|browser notification')
-      await sleep(1500)
+      await page6.waitForFunction(() => !document.querySelector('.loading-container'), { timeout: 15000 }).catch(() => {})
+      await page6.mouse.click(400, 400)
+      await sleep(400)
+      await page6.mouse.click(500, 300)
+      await sleep(800)
       const reqs = await page6.evaluate(() => window.__permRequests || 0)
-      check('J3 ★ 拨开浏览器通知开关时才申请权限', reqs >= 1, `requestPermission 调用次数=${reqs}`)
+      check('J4 ★ 开关关着的人，页面内点击不申请（不打扰已关掉的人）', reqs === 0,
+        `requestPermission 调用次数=${reqs}`)
     } finally {
       await ctx6.close()
+    }
+
+    // 设置里拨开开关的那一刻仍会申请（用户手势里浏览器才会真的弹）
+    consoleErrors.length = 0
+    pageErrors.length = 0
+    const { ctx: ctx7, page: page7 } = await openPage(browser, { page: true, browser: false, sound: true })
+    try {
+      const opened = await openSettingsGeneral(page7)
+      check('J5 前置 设置也能打开', opened)
+      await toggleChannel(page7, '浏览器通知|browser notification')
+      await sleep(1500)
+      const reqs = await page7.evaluate(() => window.__permRequests || 0)
+      check('J5 ★ 拨开浏览器通知开关时申请权限', reqs >= 1, `requestPermission 调用次数=${reqs}`)
+    } finally {
+      await ctx7.close()
     }
 
     check('G1 页面无 console / page 错误', consoleErrors.length === 0 && pageErrors.length === 0,

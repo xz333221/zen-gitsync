@@ -264,12 +264,13 @@ export const useConfigStore = defineStore('config', () => {
   // 默认值必须与 src/config.js 的 defaultConfig 一致，配置读取前的首屏也靠它们兜底。
   //
   // 页面提示（默认开）：结束时弹一条应用内提示条。
-  // 浏览器通知（**默认关**）：页面在后台/别的窗口时发系统通知。默认关是因为它要申请
-  //   浏览器通知权限 —— 默认开 + 自动申请 = 用户每次开 GUI 都被弹一个授权框
-  //   （2026-10-05 用户反馈的主诉）。想用的人自己去设置里拨开，那一刻才申请。
+  // 浏览器通知（**默认开**，2026-12-09 起）：页面在后台/别的窗口时发系统通知。它要申请
+  //   通知权限，但申请时机不是"一开 GUI 就弹"（那正是 2026-10-05 用户反馈的主诉），
+  //   而是首次用户手势时申请一次（见 App.vue 的 armNotifyPermissionPrompt）；
+  //   拒绝过的浏览器不再弹，设置页如实标注。
   // 提示音（默认开）：跑完 / 出错各响一声，主动停止不响（见 utils/taskSound）。
   const notifyPageOnTaskDone = ref(true)
-  const notifyBrowserOnTaskDone = ref(false)
+  const notifyBrowserOnTaskDone = ref(true)
   const notifySoundOnTaskDone = ref(true)
   // 联网搜索（web_search / web_fetch 工具，全局配置）。默认值与 defaultConfig.webSearch 一致。
   const webSearch = ref<WebSearchSettings>({ ...DEFAULT_WEB_SEARCH, apiKeys: { ...DEFAULT_WEB_SEARCH.apiKeys } })
