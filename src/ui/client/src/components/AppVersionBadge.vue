@@ -18,6 +18,7 @@ import { onMounted, ref, computed, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { $t } from '@/lang/static'
 import { fetchAppVersion, startAppUpgrade, restartApp, type AppVersionInfo } from '@/utils/appVersion'
+import { urlForPort } from '@/utils/backendUrl'
 import UpgradeDialog from './UpgradeDialog.vue'
 
 // 由 vite.config.ts 在构建时从外层 package.json 注入
@@ -192,7 +193,8 @@ async function handleRestart() {
     // 重定向到新端口的同一个 path（保留 query + hash），保证 SPA 路由不丢
     // 而不是 window.location.reload() —— 后端进程已退，reload 拿不到新 chunk
     const { pathname, search, hash } = window.location
-    window.location.href = `http://localhost:${port}${pathname}${search}${hash}`
+    // 主机名沿用当前页的(在 localhost 下会换成 127.0.0.1,见 utils/backendUrl)
+    window.location.href = urlForPort(port, `${pathname}${search}${hash}`)
     // 成功分支不重置 restartInFlight —— 浏览器即将跳转，组件即将卸载
   } catch (err: any) {
     // 后端通过 NDJSON 'error' / 'timeout' 推过来的 message 是中文,优先展示;

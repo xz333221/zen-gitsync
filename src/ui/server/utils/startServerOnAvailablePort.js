@@ -87,11 +87,16 @@ function findExcludedRange(port) {
 // 确有远程访问 / WSL 跨环境需求时，用 ZEN_HOST=0.0.0.0 显式放开。
 const DEFAULT_HOST = '127.0.0.1'
 
+// 通配取值 = 监听所有网卡
+const WILDCARD_HOSTS = new Set(['0.0.0.0', '::', '[::]'])
+
 // 浏览器访问地址不要使用 localhost：Windows 上它可能优先解析到 ::1，
 // 而另一个程序恰好占用 IPv6 同端口时，页面会被打开到错误的服务。
-// 默认服务明确绑定 IPv4 回环，因此浏览器也必须使用同一个地址。
-function getBrowserHost(bindHost) {
-  return bindHost === DEFAULT_HOST ? DEFAULT_HOST : 'localhost'
+// 服务要么绑 IPv4 回环、要么绑通配地址 —— 这两种情况浏览器都走 127.0.0.1；
+// 绑了具体地址（如局域网 IP）时必须原样使用，localhost 上根本无人监听。
+export function getBrowserHost(bindHost) {
+  if (bindHost === DEFAULT_HOST || WILDCARD_HOSTS.has(bindHost)) return DEFAULT_HOST
+  return bindHost
 }
 
 function normalizeHost(raw) {

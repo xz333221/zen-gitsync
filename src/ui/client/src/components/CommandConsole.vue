@@ -35,7 +35,7 @@ import { io, Socket } from 'socket.io-client';
 import { replaceVariables } from '@/utils/commandParser';
 import { useAnsiToHtml } from '@/composables/useAnsiToHtml';
 import { useTerminalSessions } from '@/composables/useTerminalSessions';
-import { getBackendPort } from '@/utils/backendUrl';
+import { backendUrl } from '@/utils/backendUrl';
 import { $t } from '@/lang/static'
 
 const configStore = useConfigStore();
@@ -301,8 +301,6 @@ async function executeFlow(payload: { flowData: FlowData; startNodeId?: string; 
     currentExecutingNodeId.value = null
   }
 }
-
-const backendPort = getBackendPort();
 
 // Socket.IO 连接
 const socket = ref<Socket | null>(null);
@@ -2317,7 +2315,7 @@ watch(showTerminalSessions, (newValue) => {
 
 // 初始化Socket.IO连接
 function initSocket() {
-  const socketUrl = `http://localhost:${backendPort}`;
+  const socketUrl = backendUrl();
   console.log('[控制台] 连接到 Socket.IO:', socketUrl);
   
   socket.value = io(socketUrl, {

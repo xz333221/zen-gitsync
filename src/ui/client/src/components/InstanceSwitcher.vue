@@ -20,6 +20,7 @@ import { ArrowDown, Close, Loading } from '@element-plus/icons-vue'
 import { $t } from '@/lang/static'
 import { useInstancesStore } from '@/stores/instancesStore'
 import { getFolderNameFromPath } from '@/utils/path'
+import { urlForPort } from '@/utils/backendUrl'
 import type { InstanceInfo } from '@/types/instances'
 import ServerClosedOverlay from '@/components/ServerClosedOverlay.vue'
 
@@ -58,7 +59,9 @@ function handleOpen(port: number) {
   // 浏览器(Chrome/Firefox)会把它当作用户手动打开的页面,禁止它随后
   // 用 window.close() 关掉自己 —— 「关闭当前实例」就会变成僵尸页面。
   // 两边都是本机同源的实例 UI,opener 暴露可接受。
-  window.open(`http://localhost:${port}`, '_blank')
+  // 地址跟"当前页是怎么打开的"保持一致(见 utils/backendUrl 的 localHostForLinks):
+  // 从 127.0.0.1 打开就还开 127.0.0.1,不再硬编码 localhost。
+  window.open(urlForPort(port), '_blank')
 }
 
 function pathSubtitle(instance: InstanceInfo): string {

@@ -18,7 +18,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { io, Socket } from 'socket.io-client'
 import { useConfigStore } from './configStore'
-import { getBackendPort } from '@/utils/backendUrl'
+import { backendUrl } from '@/utils/backendUrl'
 import { describePushFailure } from '@/utils/pushFailure'
 import { unquoteGitStatusPath } from '@/utils/gitPathUnquote'
 
@@ -37,9 +37,6 @@ const AUTO_LOG_REFRESH_INTERVAL_MS = 2000
 // LogList 的 watch 整段覆盖 —— 用户正按作者筛选看历史,切回窗口一聚焦,筛选就被
 // 悄悄清空了。走事件让 LogList 用自己的 loadLog 刷新,筛选与滚动位置都保留。
 const GIT_LOG_AUTO_REFRESH_EVENT = 'git-log-auto-refresh'
-
-// 获取后端端口
-const backendPort = getBackendPort()
 
 // "初始化并提交"流程使用的首次提交信息。
 // 刻意不走 i18n:提交信息是写进 git 历史的实体数据,不应该随界面语言变化。
@@ -840,11 +837,11 @@ export const useGitStore = defineStore('git', () => {
     
     try {
       // 使用后端端口连接Socket.IO服务器
-      const backendUrl = `http://localhost:${backendPort}`
+      const socketUrl = backendUrl()
       
-      console.log('尝试连接Socket.IO服务器:', backendUrl)
+      console.log('尝试连接Socket.IO服务器:', socketUrl)
       
-      socketRef.value = io(backendUrl, {
+      socketRef.value = io(socketUrl, {
         reconnectionDelayMax: 10000,
         reconnection: true,
         reconnectionAttempts: 10,

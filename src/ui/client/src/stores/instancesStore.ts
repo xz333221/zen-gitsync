@@ -16,10 +16,9 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { io, Socket } from 'socket.io-client'
 import type { InstanceInfo, InstancesResponse } from '@/types/instances'
-import { getBackendPort } from '@/utils/backendUrl'
+import { backendUrl } from '@/utils/backendUrl'
 import { useServerLifecycle } from '@/composables/useServerLifecycle'
 
-const backendPort = getBackendPort()
 const POLL_INTERVAL_MS = 15_000
 
 export const useInstancesStore = defineStore('instances', () => {
@@ -126,7 +125,7 @@ export const useInstancesStore = defineStore('instances', () => {
   // 监听后端 Socket.IO 推送
   function attachSocket() {
     if (socketRef.value) return
-    const url = `http://localhost:${backendPort}`
+    const url = backendUrl()
     const s = io(url, {
       transports: ['websocket', 'polling'],
       reconnection: true,

@@ -31,7 +31,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   startServerOnAvailablePort,
-  parseExcludedPortRanges
+  parseExcludedPortRanges,
+  getBrowserHost
 } from './startServerOnAvailablePort.js'
 
 // 极简 chalk：只需要 .green / .yellow / .cyan 能把原串返回
@@ -278,4 +279,16 @@ test('解析 netsh 输出：异常输入返回空数组而不是抛错', () => {
   assert.deepEqual(parseExcludedPortRanges(undefined), [])
   assert.deepEqual(parseExcludedPortRanges('garbage output\nno ranges here'), [])
   assert.deepEqual(parseExcludedPortRanges('开始端口    结束端口'), [])
+})
+
+test('浏览器访问地址：回环与通配监听一律用 127.0.0.1，具体地址原样使用', () => {
+  // Windows 上 localhost 可能优先解析到 ::1（或被动过），服务只绑 IPv4 时
+  // 浏览器就会被带到打不开的地址。只有绑具体地址（如局域网 IP）才用原地址，
+  // 因为那种情况下 127.0.0.1 根本没人监听。
+  assert.equal(getBrowserHost('127.0.0.1'), '127.0.0.1')
+  assert.equal(getBrowserHost('0.0.0.0'), '127.0.0.1')
+  assert.equal(getBrowserHost('::'), '127.0.0.1')
+  assert.equal(getBrowserHost('[::]'), '127.0.0.1')
+  assert.equal(getBrowserHost('192.168.1.66'), '192.168.1.66')
+  assert.equal(getBrowserHost('my-host.local'), 'my-host.local')
 })

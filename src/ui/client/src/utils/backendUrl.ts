@@ -37,12 +37,34 @@ export function getBackendPort(): number {
 }
 
 /**
+ * 本机直连 URL 用的 hostname。
+ *
+ * 服务默认只绑 IPv4 回环 127.0.0.1；Windows 上 localhost 可能优先解析到 ::1
+ * （或被动过 hosts / 安全软件改写），于是浏览器里就出现"localhost 打不开、
+ * 127.0.0.1 一切正常"。页面自己从 localhost 打开时，拼给 Socket.IO / 新窗口 /
+ * 重启跳转的地址统一换回 127.0.0.1；其余主机名（局域网 IP、主机名、[::1]）原样保留。
+ */
+export function localHostForLinks(hostname = typeof window !== 'undefined' ? window.location.hostname : ''): string {
+  if (!hostname || hostname === 'localhost') return '127.0.0.1'
+  return hostname
+}
+
+/**
+ * 指定端口的同机直连 URL（新窗口 / 重启跳转用）。
+ * 用法: urlForPort(5545, '/workbench') = 'http://127.0.0.1:5545/workbench'
+ */
+export function urlForPort(port: number, path = ''): string {
+  const protocol = typeof window !== 'undefined' ? window.location.protocol : 'http:'
+  return `${protocol}//${localHostForLinks()}:${port}${path}`
+}
+
+/**
  * 拼后端完整 URL(无 path → 根,带 path → 拼到 host)。
  * 用法: backendUrl() = 'http://127.0.0.1:5545', backendUrl('/api/foo') = 'http://127.0.0.1:5545/api/foo'
  */
 export function backendUrl(path = ''): string {
   if (typeof window === 'undefined') return `http://127.0.0.1:${DEFAULT_BACKEND_PORT}${path}`
-  const { protocol, hostname } = window.location
+  const { protocol } = window.location
   const port = getBackendPort()
-  return `${protocol}//${hostname}:${port}${path}`
+  return `${protocol}//${localHostForLinks()}:${port}${path}`
 }
