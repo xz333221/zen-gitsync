@@ -28,6 +28,7 @@ const APP_VERSION = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSI
     <div class="shell foot__meta">
       <span>v{{ APP_VERSION }}</span>
       <span>Apache-2.0</span>
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">津ICP备2025029520号</a>
     </div>
   </footer>
 </template>
@@ -85,5 +86,14 @@ const APP_VERSION = typeof __APP_VERSION__ === 'undefined' ? 'dev' : __APP_VERSI
   color: var(--text-3);
   font-family: var(--font-mono);
   font-size: 0.75rem;
+}
+
+.foot__meta a {
+  color: inherit;
+  transition: color var(--dur-1) var(--ease-out);
+}
+
+.foot__meta a:hover {
+  color: var(--accent);
 }
 </style>
