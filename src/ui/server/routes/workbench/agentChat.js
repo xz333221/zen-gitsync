@@ -386,7 +386,7 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
 // 分流、摘要注进请求副本（agentParity.test.js 有守卫）。
 //
 // 返回: { aborted: boolean }
-export async function runAgentTurn({ session, model, userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '' }) {
+export async function runAgentTurn({ session, model, userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
   const ctx = { cwd, locale, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus };
 
   // 确保 session.messages 存在
@@ -527,8 +527,24 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
       // 就是"接着会话现有的尾巴跑"：尾巴被弹掉的话，续跑会退化成**重跑上一轮**。
       // 留着它还有个更直接的好处：用户发出去的问题不再凭空消失（界面上一直看得见），
       // 带图的那些附件也还在请求副本里，重试不用靠前端重建。
+      // ── 无人值守时必须把失败写进历史（2026-12-11） ────────────────────
+      // 唤醒轮 / 定时任务的 send 是空壳（没有 SSE 观众），这里只 send 不落库的话，
+      // 会话尾巴永远停在一条 tool 结果上：用户重开会话只看到「任务完成通知 + 一串
+      // 工具卡片」，既没有正文也没有报错，观感就是"任务完成后没回复"（本机实测
+      // 14 条唤醒通知里有 3 条正是这样，其中一条用户后来追问"你没收到通知吗"）。
+      // 有观众的对话保持原样：末尾留 user，让「重试」能原样续跑这一条。
+      // 日志一并补上 —— 原先这条路径**连 warn 都没有**，事后无从定因。
+      const failText = String(err?.message || err).slice(0, 300);
+      logger.warn(`[agentChat] 第 ${iter + 1} 轮 LLM 请求失败${unattended ? '（无人值守）' : ''}: ${failText}`);
       send({ type: 'error', error: `LLM 请求失败: ${err.message}` });
-      return { aborted: false };
+      if (unattended) {
+        session.messages.push({
+          role: 'assistant',
+          content: `[本轮中断] 模型请求失败：${failText}。上面的工具结果已经留在会话里，`
+            + '这一轮没有产出正文；稍后会自动补跑，也可以在会话里继续。'
+        });
+      }
+      return { aborted: false, failed: 'request', error: failText };
     }
 
     const { content, toolCalls } = result;
@@ -557,9 +573,16 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
       // 落盘由路由层统一负责（中止的轮次同样要写，见 agentRoutes.js）。
       if (content) {
         session.messages.push(withReasoning({ role: 'assistant', content }));
+      } else if (unattended) {
+        // 无人值守时"中止且没有正文"必须留一条痕迹：否则重开会话只会看到半截工具卡
+        // （本机实测：唤醒轮跑到一半被打断，会话尾部永远停在一条 tool 结果上）。
+        session.messages.push({
+          role: 'assistant',
+          content: '[本轮中断] 这一轮被中止，没有产出正文。上面的工具结果已经留在会话里。'
+        });
       }
       send({ type: 'error', error: '已取消' });
-      return { aborted: true };
+      return { aborted: true, failed: 'aborted' };
     }
 
     // 无工具调用：本轮结束
@@ -581,7 +604,16 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
             ? '模型输出被截断（达到输出长度上限），这一轮没有产出正文。点「重试」可续跑本轮，或把任务拆小、换个模型再发。'
             : '模型返回了空回复（只有思考过程，没有正文也没有工具调用）。点「重试」可续跑本轮，或换个模型再发。'
         })
-        return { aborted: false }
+        // 无人值守：空回复等于"话没说完就静音"，必须留一条可读的收尾（理由同上）。
+        if (unattended) {
+          session.messages.push({
+            role: 'assistant',
+            content: truncated
+              ? '[本轮中断] 模型输出被截断（达到输出长度上限），这一轮没有产出正文。'
+              : '[本轮中断] 模型返回了空回复（只有思考过程，没有正文也没有工具调用），这一轮没有产出正文。'
+          })
+        }
+        return { aborted: false, failed: truncated ? 'truncated' : 'empty' }
       }
       session.messages.push(withReasoning({ role: 'assistant', content: text }))
       send({ type: 'done', content: text })
@@ -712,8 +744,12 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
   }
 
   // 达到最大迭代次数
-  send({ type: 'done', content: `已达单轮最大工具调用次数(${maxIterations})，本轮结束。如需继续请再发一条消息。` });
-  return { aborted: false };
+  const limitMsg = `已达单轮最大工具调用次数(${maxIterations})，本轮结束。如需继续请再发一条消息。`;
+  send({ type: 'done', content: limitMsg });
+  // 这条 done 原先只发给观众、不进历史：无人值守时观众是空壳，等于什么都没说，
+  // 会话尾部就停在最后一条 tool 上。落一条 assistant 让它自解释。
+  if (unattended) session.messages.push({ role: 'assistant', content: `[本轮中断] ${limitMsg}` });
+  return { aborted: false, failed: 'max-iterations' };
 }
 
 // 扩展层摘要（Skill 清单 + MCP 连接状态）。取不到就当没有 —— 它是增量能力，

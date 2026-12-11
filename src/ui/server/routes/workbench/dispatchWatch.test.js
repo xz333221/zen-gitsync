@@ -274,3 +274,114 @@ test('被抢占（闸被强制收走）后：检查点与最终落盘都停，�
   assert.equal(result.woken, true);
   assert.equal(writeCount, 0, '被抢占后任何落盘都必须停（再写就是覆盖用户轮次的会话快照）');
 });
+
+// ── 唤醒轮自己跑挂了要补跑（2026-12-11）─────────────────────────────
+//
+// 现场：14 条唤醒通知里有 3 条的会话尾部停在一条 tool 结果上，既没有正文也没有
+// 报错（其中一条用户后来追问「我看你派出的任务已经完成了，你没有收到通知吗？」）。
+// 两个原因叠在一起：agentChat 的失败出口只 send 不落库（唤醒轮的 send 是空壳），
+// 而这边「注册即消费」—— 一次失败就永久沉默。
+//
+// 补跑必须**不重复注入通知**：会话里认 `taskId=` 已存在就走 resume 续跑。
+
+test('唤醒轮没跑完（请求失败）会补跑一次：resume 续跑，且不重复注入通知', async () => {
+  const calls = [];
+  const { deps, sessions } = makeDeps({
+    runTurn: async ({ session, userMessage, resume }) => {
+      calls.push({ userMessage, resume });
+      if (calls.length === 1) {
+        // 首次：通知已入栈，模型动手后请求失败 —— 这正是现场的悬空形状
+        session.messages.push({ role: 'user', content: userMessage });
+        session.messages.push({ role: 'assistant', content: '', tool_calls: [{ id: 'c1', function: { name: 'run_command', arguments: '{}' } }] });
+        session.messages.push({ role: 'tool', tool_call_id: 'c1', name: 'run_command', content: 'ok' });
+        return { aborted: false, failed: 'request', error: '网关 502' };
+      }
+      session.messages.push({ role: 'assistant', content: '补跑成功：任务已完成。' });
+      return { aborted: false };
+    },
+  });
+  sessions.set('sess-1', makeSession('sess-1'));
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-1', sessionId: 'sess-1', taskTitle: '拉代码' });
+
+  const result = await watch.handleJobUpdate(DONE_JOB);
+
+  assert.equal(calls.length, 2, '失败后要补跑一次');
+  assert.equal(calls[0].resume, false);
+  assert.equal(calls[1].resume, true, '补跑要在现有尾巴上续跑（上一轮的 tool 结果就是上下文）');
+  assert.equal(calls[1].userMessage, '', '补跑不能再压一条通知，否则会话里会出现两条"任务完成"');
+  assert.equal(result.woken, true, '补跑成功仍算唤醒成功');
+  const saved = sessions.get('sess-1');
+  const notifies = saved.messages.filter(m => m.role === 'user' && String(m.content).startsWith('【系统通知】'));
+  assert.equal(notifies.length, 1, '会话里只能有一条任务完成通知');
+  assert.equal(saved.messages[saved.messages.length - 1].role, 'assistant', '补跑后尾巴必须收住');
+});
+
+test('补跑也只补一次：第二次仍失败就收手，reason 报真实原因', async () => {
+  let n = 0;
+  const { deps, sessions } = makeDeps({
+    retryDelayMs: 0,
+    runTurn: async ({ session, userMessage, resume }) => {
+      n += 1;
+      // 首次注入通知并落盘，第二次（resume）不再注入
+      if (!resume) session.messages.push({ role: 'user', content: userMessage });
+      return { aborted: false, failed: 'empty' };
+    },
+  });
+  sessions.set('sess-1', makeSession('sess-1'));
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-1', sessionId: 'sess-1' });
+
+  const result = await watch.handleJobUpdate(DONE_JOB);
+
+  assert.equal(n, 2, 'MAX_WAKE_RETRIES=1 → 总共跑两次，不能无限补');
+  assert.equal(result.woken, false);
+  assert.equal(result.reason, 'empty', 'reason 要能说明到底为什么没汇报');
+});
+
+test('aborted 不补跑：用户按了停止 / 撞上 15 分钟上限，不能反手再跑一轮', async () => {
+  let n = 0;
+  const { deps, sessions } = makeDeps({
+    retryDelayMs: 0,
+    runTurn: async ({ session, userMessage }) => {
+      n += 1;
+      session.messages.push({ role: 'user', content: userMessage });
+      return { aborted: true, failed: 'aborted' };
+    },
+  });
+  sessions.set('sess-1', makeSession('sess-1'));
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-1', sessionId: 'sess-1' });
+
+  const result = await watch.handleJobUpdate(DONE_JOB);
+
+  assert.equal(n, 1, 'aborted 不是"上游抖一下"，重跑等于不听劝阻');
+  assert.equal(result.reason, 'aborted');
+});
+
+test('runTurn 直接抛错：先把中断说明落盘再外抛，补跑能接着走', async () => {
+  let n = 0;
+  const { deps, sessions } = makeDeps({
+    retryDelayMs: 0,
+    runTurn: async ({ session, userMessage, resume }) => {
+      n += 1;
+      if (!resume) session.messages.push({ role: 'user', content: userMessage });
+      if (n === 1) throw new Error('工具执行炸了');
+      session.messages.push({ role: 'assistant', content: '补跑收尾' });
+    },
+  });
+  sessions.set('sess-1', makeSession('sess-1'));
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-1', sessionId: 'sess-1' });
+
+  const result = await watch.handleJobUpdate(DONE_JOB);
+
+  assert.equal(n, 2, '抛错也属于可补跑的抖动');
+  assert.equal(result.woken, true);
+  const saved = sessions.get('sess-1');
+  assert.ok(
+    saved.messages.some(m => m.role === 'assistant' && /\[本轮中断\].*抛出异常/.test(String(m.content || ''))),
+    '抛错那一轮也要在历史里留痕（否则仍是悬空）'
+  );
+  assert.equal(saved.messages[saved.messages.length - 1].content, '补跑收尾');
+});

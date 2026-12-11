@@ -61,7 +61,7 @@ const longSession = () => {
 // streamFn：传输层现在默认会自动重试（最多 10 次、指数退避，见 cli/ai/transport.js）。
 // 这一组用例关心的是"失败时怎么收场"，不是"重试几次" —— 真等退避会让一个用例跑到分钟级。
 // 所以统一注入 maxRetries: 0 的那一份；重试自身的口径在 cli/ai/runtime.test.js 里逐条钉。
-async function runWeb({ session, userMessage, respond, locale = 'zh-CN', signal, onEvent, resume = false, streamFn, promptSection }) {
+async function runWeb({ session, userMessage, respond, locale = 'zh-CN', signal, onEvent, resume = false, streamFn, promptSection, unattended = false }) {
   const { runAgentTurn } = await import('./agentChat.js')
   const { streamChatOnce } = await import('../../../../cli/ai/transport.js')
   const events = []
@@ -74,6 +74,7 @@ async function runWeb({ session, userMessage, respond, locale = 'zh-CN', signal,
       signal: signal ?? new AbortController().signal,
       send: e => { events.push(e); onEvent?.(e) },
       resume,
+      unattended,
       streamFn: streamFn ?? (opts => streamChatOnce({ ...opts, maxRetries: 0 })),
       // 不传 = 让 runAgentTurn 自己读沙箱里的配置（要验默认取数时就别传）
       ...(promptSection === undefined ? {} : { promptSection }),
@@ -618,4 +619,63 @@ test('finish_reason=length 的空回复要说"被截断"，别让用户以为是
   const err = events.find(e => e.type === 'error')
   assert.ok(err, '必须发 error 事件')
   assert.match(err.error, /截断/)
+})
+
+// ── 无人值守：异常收尾必须落进历史（2026-12-11）─────────────────────
+//
+// 现场的唤醒轮（dispatchWatch）与定时任务都没有 SSE 观众，send 是空壳：
+// 上面那两条"只 send 不落库"的收尾在它们这里等于**什么都没发生**。用户看到任务卡
+// 写着"执行成功"，会话里却停在最后一条 tool 结果上，既没正文也没报错 ——
+// 本机实测 14 条唤醒通知里有 3 条正是这个形状，其中一条用户后来追问
+// 「我看你派出的任务已经完成了，你没有收到通知吗？」。
+//
+// 判据：unattended 时历史末尾必须是 assistant 的中断说明；有观众时保持原样
+// （上面那条空回复用例断言 tail.role === 'user'，两个口径不能混）。
+
+test('无人值守：请求失败时把中断说明落进历史，会话尾巴不再悬空', async () => {
+  const session = newSession('ag-sandbox-unattended-fail', withSystem())
+
+  const { events } = await runWeb({
+    session,
+    userMessage: '【系统通知】你派发的任务已执行结束',
+    unattended: true,
+    respond: () => { throw new Error('网关 502') },
+  })
+
+  assert.ok(events.some(e => e.type === 'error'), '有观众时照样要看见报错')
+  const tail = session.messages[session.messages.length - 1]
+  assert.equal(tail.role, 'assistant', '无人值守时不能把尾巴留成悬空的 tool/user')
+  assert.match(tail.content, /\[本轮中断\]/, '要有一条人能读懂的收尾')
+  assert.match(tail.content, /请求失败/)
+})
+
+test('无人值守：空回复同样留一条可读收尾', async () => {
+  const session = newSession('ag-sandbox-unattended-empty', withSystem())
+
+  await runWeb({ session, userMessage: '继续', unattended: true, respond: () => reasoningOnly() })
+
+  const tail = session.messages[session.messages.length - 1]
+  assert.equal(tail.role, 'assistant')
+  assert.match(tail.content, /\[本轮中断\].*空回复/)
+})
+
+test('无人值守：中止且没有正文时也要留痕（原来的半截工具卡会永远停在那）', async () => {
+  const session = newSession('ag-sandbox-unattended-abort', withSystem())
+  const controller = new AbortController()
+  const { events } = await runWeb({
+    session,
+    userMessage: '继续',
+    unattended: true,
+    signal: controller.signal,
+    respond: (init) => {
+      // 读到一半被掐掉：transport 判成 aborted（emptyResult），正文为空
+      controller.abort()
+      return reasoningOnly()
+    },
+  })
+
+  assert.ok(events.some(e => e.type === 'error'), '中止要给前端一个 error 事件')
+  const tail = session.messages[session.messages.length - 1]
+  assert.equal(tail.role, 'assistant')
+  assert.match(tail.content, /\[本轮中断\] 这一轮被中止/, '中止分支要留痕，不能只有"请求失败"那一种')
 })

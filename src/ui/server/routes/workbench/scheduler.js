@@ -227,6 +227,10 @@ export function createScheduler({
           askUser: async () => '（这是定时任务的自动执行，当前没有人在实时回答。）'
             + '请基于已有信息自行判断并继续；如果这一步必须由人决定，跳过它，'
             + '并在最终答复里明确说明需要用户确认什么。',
+          // 无人值守：请求失败 / 空回复 / 中止时，runAgentTurn 只 send 不落库的话，
+          // 会话尾部会停在最后一条 tool 上（定时任务没有 SSE 观众，error 事件只进
+          // 上面那个 send 收集器，会话历史里什么都没有）。这里让它把中断说明写进历史。
+          unattended: true,
           listProjects,
           registerProject,
           dispatchTask,

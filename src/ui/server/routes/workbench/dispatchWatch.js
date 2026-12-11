@@ -33,11 +33,15 @@
 // 设计约束：
 //   - 一条任务只唤醒一次：注册即消费（终态到达就弹掉监听）。用户之后手动重跑
 //     同一条任务，属于用户自己盯着看的活动，不该再往会话里塞通知。
+//   - **但这一轮自己跑挂了要补跑**（2026-12-11）：上游抖一下 / 空回复，原来就永久
+//     沉默，用户只看到卡片"执行成功"、会话里没有汇报。补跑最多 MAX_WAKE_RETRIES 次，
+//     且靠会话里那条 `taskId=` 认路 —— 已有通知就 resume 续跑，绝不重复注入。
 //   - 监听表是**内存态**：g ui 重启期间跑完的任务不会补唤醒（重启后 hydrateJobs
 //     会把 running 降级成 error，那一刻会话闸/模型都未必可用，宁缺勿滥）。
 //   - 唤醒轮跑 runAgentTurn 的方式与 scheduler.executeTask 同一套（共享闸、
 //     无人值守 askUser、落盘会话），不走 HTTP —— 它没有 SSE 观众，前端靠
-//     sessions_changed 的目录事件静默重拉看到新消息。
+//     sessions_changed 的目录事件静默重拉看到新消息。**没有观众就不能只 send**：
+//     异常收尾要写进会话（runAgentTurn 的 unattended 分支），否则历史永远悬空。
 
 import { logger as defaultLogger, nowIso } from './shared.js';
 import { recordTurnTiming } from '../../../../cli/ai/sessionStore.js';
@@ -47,6 +51,22 @@ export const WAKE_TURN_MAX_MS = 15 * 60_000;
 /** 会话被占时的重试间隔与次数：30s × 40 ≈ 20 分钟 */
 export const DEFAULT_RETRY_DELAY_MS = 30_000;
 export const DEFAULT_MAX_RETRIES = 40;
+
+/**
+ * 唤醒轮自己跑失败后，最多再补跑几次。
+ *
+ * 以前是「注册即消费」——一次失败就永远沉默，用户看到任务卡片写着"执行成功"，
+ * 会话里却没有任何汇报，也不知道为什么（2026-12-11 用户报的就是这个）。
+ * 只补一次：失败多半是上游抖一下，再拖下去用户早就自己接着问了。
+ */
+export const MAX_WAKE_RETRIES = 1;
+
+/**
+ * 这些失败值得补跑：请求失败 / 空回复 / 输出被截断都是上游抖动，重跑一次通常就有了。
+ * `aborted` 不补（可能是用户自己点了停止或撞上 15 分钟上限，再跑一轮等于不听劝阻），
+ * `max-iterations` 也不补（继续跑还是同一个死循环）。
+ */
+const RETRYABLE_WAKE_FAILURES = new Set(['request', 'empty', 'truncated', 'threw']);
 
 /**
  * 唤醒轮在会话闸上的 stage 标记。对话路由看到这个 stage 就知道占闸的是
@@ -190,14 +210,21 @@ export function createDispatchWatch({
   /**
    * job 终态入口。返回值给单测断言：{ handled, woken?, reason?, error? }。
    * 只消费自己认识的 taskId；终态判定由调用方（bus 订阅处）负责。
+   *
+   * @param {object} job 终态 job
+   * @param {object} [opts]
+   * @param {number} [opts.retry]  补跑序号（0 = 首次）。补跑时 entry 从 opts.entry 进来，
+   *        因为首次已经把它从 watched 里摘掉了 —— 补跑不能重新注册，否则用户手动重跑
+   *        同一条任务时会多收一条通知。
+   * @param {object} [opts.entry]  首次摘下来的监听条目
    */
-  async function handleJobUpdate(job) {
+  async function handleJobUpdate(job, { retry = 0, entry: presetEntry = null } = {}) {
     const taskId = String(job?.taskId || '').trim();
-    const entry = watched.get(taskId);
+    const entry = presetEntry || watched.get(taskId);
     if (!entry) return { handled: false };
-    // 注册即消费：后面无论唤醒成败都不再试第二次 —— 失败已在日志里，反复重试
-    // 只会在会话里堆出多条"任务完成了"。
-    watched.delete(taskId);
+    // 注册即消费：首次进来就摘掉监听，用户之后手动重跑同一条任务不该再塞通知。
+    // 补跑走 presetEntry，不再依赖这张表。
+    if (!presetEntry) watched.delete(taskId);
 
     for (let attempt = 0; ; attempt++) {
       // 唤醒轮也要能被掐断（2026-11-26）：abort 通道接 AbortController —— 没有它
@@ -212,15 +239,36 @@ export function createDispatchWatch({
         stage: WAKE_TURN_STAGE,
       });
       if (token) {
+        let result = null;
         try {
-          await runWakeTurn(entry, job, { abortController, wasPreempted: () => preempted });
-          return { handled: true, woken: true };
+          result = await runWakeTurn(entry, job, { abortController, wasPreempted: () => preempted });
         } catch (err) {
           logger.warn(`[dispatch-watch] 唤醒会话失败(${entry.sessionId}, taskId=${taskId}): ${err?.message || err}`);
-          return { handled: true, woken: false, reason: 'error', error: String(err?.message || err) };
+          result = { failed: 'threw', error: String(err?.message || err) };
         } finally {
           releaseTurn(entry.sessionId, token);
         }
+        // 被抢占也算"唤醒过一轮"（只是落盘交给了用户那一轮），不能进补跑 ——
+        // 会话现在归用户，再补一轮就是从用户手里抢闸。
+        if (result?.preempted) return { handled: true, woken: true, preempted: true };
+        if (!result?.failed) return { handled: true, woken: true };
+        if (!RETRYABLE_WAKE_FAILURES.has(result.failed) || retry >= MAX_WAKE_RETRIES) {
+          logger.warn(`[dispatch-watch] 唤醒轮没有收尾(${result.failed}, taskId=${taskId})，`
+            + `补跑次数已用尽(${retry}/${MAX_WAKE_RETRIES})`);
+          // reason 保持旧口径（threw = 抛错，对外仍是 'error'），别再让调用方跟着变
+          return {
+            handled: true,
+            woken: false,
+            reason: result.failed === 'threw' ? 'error' : result.failed,
+            error: result.error || '',
+          };
+        }
+        // 补跑：会话里已经有这次的通知（检查点可能已落盘），下一次会按 resume 续跑，
+        // 不会重复注入「任务完成」。等一会儿再跑，避开刚失败的那个网关窗口。
+        logger.warn(`[dispatch-watch] 唤醒轮没有收尾(${result.failed}, taskId=${taskId})，`
+          + `${Math.round(retryDelayMs / 1000)}s 后补跑(${retry + 1}/${MAX_WAKE_RETRIES})`);
+        await delay(retryDelayMs);
+        return handleJobUpdate(job, { retry: retry + 1, entry });
       }
       if (attempt >= maxRetries) {
         logger.warn(`[dispatch-watch] 会话持续被占用，放弃唤醒(${entry.sessionId}, taskId=${taskId})`);
@@ -246,6 +294,12 @@ export function createDispatchWatch({
 
     // 轮次序号在本轮消息入栈之前取（与 agentRoutes / scheduler 同一口径）
     const turnIndex = session.messages.filter(m => m?.role === 'user').length;
+
+    // 补跑时不能重复注入「任务完成」：首次的检查点可能已经把那条通知写下去了，
+    // 这里按 taskId 认一下，认到就走 resume（接着现有的尾巴跑，不重压 user 消息）。
+    const alreadyNotified = session.messages.some(m => m?.role === 'user'
+      && typeof m.content === 'string' && m.content.includes(`taskId=${entry.taskId}`));
+
     const model = await resolveTurnModel();
     session.model = `${model.model || ''} (${model.name || ''})`;
 
@@ -264,25 +318,53 @@ export function createDispatchWatch({
         logger.warn(`[dispatch-watch] 检查点落盘失败(本轮继续): ${err?.message || err}`);
       });
     }, checkpointMs) : null;
+    let result = null;
     try {
       const extras = typeof buildTurnExtras === 'function'
         ? (await buildTurnExtras(entry) || {})
         : {};
-      await runTurn({
+      result = await runTurn({
         session,
         model,
-        userMessage: buildWakeMessage(entry, job),
+        userMessage: alreadyNotified ? '' : buildWakeMessage(entry, job),
+        resume: alreadyNotified,
         cwd: session.cwd || entry.projectPath || '',
         locale: 'zh',
         signal: abortController.signal,
-        send: () => {},
+        // 没有人看这条 SSE：send 原先是个空函数，runAgentTurn 的 error / done 全被
+        // 丢进黑洞（失败时连一行日志都不剩）。至少把错误接到日志上，便于定因。
+        send: (ev) => {
+          if (ev && ev.type === 'error') {
+            logger.warn(`[dispatch-watch] 唤醒轮报错(${entry.sessionId}, taskId=${entry.taskId}): ${ev.error}`);
+          }
+        },
         onChild: () => {},
         // 无人值守：唤醒轮没有 SSE 观众在等回答，ask_user 挂起只会白等满 15 分钟
         askUser: async () => '（这是任务完成通知触发的自动汇报，当前没有人在实时回答。）'
           + '请基于已有信息自行判断并继续；如果这一步必须由人决定，跳过它，'
           + '并在最终答复里说明需要用户确认什么。',
+        // 让它把这轮的异常收尾写进历史（见 agentChat.js 各出口的 unattended 分支）
+        unattended: true,
         ...extras,
       });
+    } catch (err) {
+      // 抛错（工具执行异常、依赖装配失败…）也要留痕并落盘：否则外层只会记一行日志，
+      // 会话历史仍旧停在半截工具卡上 —— 补跑时也才有"上一轮走到哪"可续。
+      if (!(typeof wasPreempted === 'function' && wasPreempted())) {
+        session.messages.push({
+          role: 'assistant',
+          content: `[本轮中断] 这一轮抛出异常：${String(err?.message || err).slice(0, 300)}。`
+            + '上面的工具结果已经留在会话里，稍后会自动补跑。'
+        });
+        try {
+          recordTurnTiming(session, { turnIndex, durationMs: Date.now() - startedAt });
+          session.updatedAt = nowIso();
+          await writeSession(session.sessionId, session);
+        } catch (writeErr) {
+          logger.warn(`[dispatch-watch] 异常收尾落盘失败(${entry.sessionId}): ${writeErr?.message || writeErr}`);
+        }
+      }
+      throw err;
     } finally {
       clearTimeout(timeoutId);
       if (checkpointTimer) clearInterval(checkpointTimer);
@@ -291,11 +373,12 @@ export function createDispatchWatch({
     // 进度写下去了，剩下的部分本来就该随用户那轮的上下文走。
     if (typeof wasPreempted === 'function' && wasPreempted()) {
       logger.warn(`[dispatch-watch] 唤醒轮被用户消息抢占，放弃最终落盘(${entry.sessionId})`);
-      return;
+      return { preempted: true };
     }
     recordTurnTiming(session, { turnIndex, durationMs: Date.now() - startedAt });
     session.updatedAt = nowIso();
     await writeSession(session.sessionId, session);
+    return result || null;
   }
 
   return { register, handleJobUpdate, isWatched, watchedCount };
