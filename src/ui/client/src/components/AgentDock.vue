@@ -151,7 +151,10 @@ watch([() => agentDockBus.pending, agentViewRef], async ([pending, vm]) => {
 // el-image-viewer（附件缩略图 / 看板封面点开的大图）**不带** .el-overlay ——
 // 它的壳是 .el-image-viewer__wrapper，漏掉它时看图按 Esc 会连面板一起收掉
 // （两边的 keydown 互不知情：看图器在 window 上收、这里在 document 上收）。
-const OVERLAY_SELECTOR = '.el-overlay, .el-image-viewer__wrapper'
+// .acu-image-preview 是 zen-ai-chat-ui 自绘的灯箱（消息里点图放大）。组件库那边
+// 已经把 Esc 拦在 window 捕获阶段了，这里仍要认它：兜住还装着旧版组件库的部署，
+// 也防组件库哪天又退回 window 冒泡。
+const OVERLAY_SELECTOR = '.el-overlay, .el-image-viewer__wrapper, .acu-image-preview'
 function isModalOpen(): boolean {
   return [...document.querySelectorAll(OVERLAY_SELECTOR)].some((el) => {
     const r = el.getBoundingClientRect()
