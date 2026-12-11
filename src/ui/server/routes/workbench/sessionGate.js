@@ -32,8 +32,39 @@
 //     取工作区快照），宽限期一到就标记 abandoned 并强制放闸 —— 宁可放弃落盘，
 //     也不能让一道内存闸把会话堵死到进程重启。
 
+import { EventEmitter } from 'node:events';
+
 /** 正在进行中的会话 id 集合（保留原导出，判定口径仍然是它） */
 export const activeSessionTurns = new Set();
+
+/**
+ * 「某会话的轮次已经放闸」的广播。
+ *
+ * 加它的原因（2026-12-11）：派发任务的唤醒轮只能靠 30s 轮询去抢闸，而主 Agent 会话
+ * 常连着跑十几分钟一轮 —— 日志里实测到 5 次「会话持续被占用，放弃唤醒」，任务卡片
+ * 写着已完成、会话里既没通知也没汇报。轮询改成"排队等释放"才能真正接上：
+ * 谁放闸就通知谁，等待方立刻再试一次，不用等到下一个 30s 刻度，更不会等满 20 分钟
+ * 直接放弃。emit 是同步的，监听者不要在里面跑长活（dispatchWatch 用 setTimeout 让开）。
+ */
+const releaseBus = new EventEmitter();
+// 生产只有一个 agentRoutes 实例订阅；单测里会反复创建（每个都挂一次），
+// 到第 11 个就冒 MaxListenersExceeded 警告 —— 这类订阅天生是一对多的，放开上限。
+releaseBus.setMaxListeners(0);
+
+/**
+ * 订阅"轮次已放闸"。回调参数是 sessionId。
+ * @param {(sessionId: string) => void} listener
+ * @returns {() => void} 取消订阅
+ */
+export function onSessionReleased(listener) {
+  releaseBus.on('released', listener);
+  return () => releaseBus.off('released', listener);
+}
+
+/** 广播放闸；监听者抛错不能反过来毁掉释放本身 */
+function emitReleased(sessionId) {
+  try { releaseBus.emit('released', sessionId); } catch {}
+}
 
 /** sessionId -> turn（轮次元信息：token / 起始时间 / abort 通道 / 是否被放弃） */
 const turns = new Map();
@@ -107,6 +138,7 @@ export function releaseSession(sessionId, token) {
   }
   turns.delete(sessionId);
   activeSessionTurns.delete(sessionId);
+  emitReleased(sessionId);
   return true;
 }
 
@@ -143,6 +175,7 @@ export function armSessionAbandon(sessionId, token, graceMs = ABORT_GRACE_MS) {
     activeSessionTurns.delete(sessionId);
     // 这一轮再也不会走到自己的 finally 了：心跳 / SSE 得由调用方在这里收掉
     try { current.onAbandon?.(); } catch {}
+    emitReleased(sessionId);
   }, graceMs);
   // 别让一个兜底定时器把进程钉在事件循环里（测试环境尤其明显）
   timer.unref?.();

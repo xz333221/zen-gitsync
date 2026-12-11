@@ -28,6 +28,7 @@ import {
   acquireSessionTurn,
   releaseSession,
   requestSessionAbort,
+  onSessionReleased,
 } from './sessionGate.js';
 
 test('acquireSessionTurn：第二次占用必须失败（查与占是原子的）', () => {
@@ -100,4 +101,49 @@ test('requestSessionAbort：闸是空的时候直接说自己没命中', () => {
   assert.equal(result.hit, false);
   assert.equal(result.released, true);
   assert.equal(result.reason, 'not-busy');
+});
+
+// ── 放闸广播（2026-12-11）────────────────────────────────────────
+//
+// 唤醒轮以前只会 30s 轮询抢闸，主 Agent 会话连着跑十几分钟就等满 20 分钟放弃
+// （日志实测 5 次）。这里钉住两条：正常释放要广播；假释放（token 不匹配）不能
+// 广播 —— 否则排队的唤醒会去抢一个其实还被别人占着的闸。
+
+test('onSessionReleased：正常放闸会广播 sessionId，取消订阅后不再收到', () => {
+  const seen = [];
+  const off = onSessionReleased(sid => seen.push(sid));
+  const sid = 'gate-released';
+  const turn = acquireSessionTurn(sid);
+
+  assert.equal(releaseSession(sid, turn.token), true);
+  assert.deepEqual(seen, [sid], '放闸必须广播，排队的唤醒才接得上');
+
+  off();
+  const again = acquireSessionTurn(sid);
+  releaseSession(sid, again.token);
+  assert.deepEqual(seen, [sid], '取消订阅后不该再收到');
+});
+
+test('onSessionReleased：token 不匹配的假释放不广播', () => {
+  const seen = [];
+  const off = onSessionReleased(sid => seen.push(sid));
+  const sid = 'gate-fake-release';
+  const turn = acquireSessionTurn(sid);
+
+  assert.equal(releaseSession(sid, turn.token + 999), false);
+  assert.deepEqual(seen, [], '闸还归别人，排队的唤醒不能被骗去抢');
+  releaseSession(sid, turn.token);
+  off();
+});
+
+test('onSessionReleased：宽限兜底强制放闸也要广播（那一轮不会再自己收尾）', async () => {
+  const seen = [];
+  const off = onSessionReleased(sid => seen.push(sid));
+  const sid = 'gate-abandon';
+  acquireSessionTurn(sid, { abort: () => {} });
+
+  requestSessionAbort(sid, { graceMs: 20 });
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(seen, [sid], '强制放闸若漏广播，唤醒会一直等到轮询上限');
+  off();
 });

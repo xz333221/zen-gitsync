@@ -385,3 +385,143 @@ test('runTurn 直接抛错：先把中断说明落盘再外抛，补跑能接着
   );
   assert.equal(saved.messages[saved.messages.length - 1].content, '补跑收尾');
 });
+
+// ── 会话被占：排队等放闸，而不是等满 20 分钟放弃（2026-12-11）──────────
+//
+// 现场日志（hub.log）里 5 次「会话持续被占用，放弃唤醒」，其中 3 次是同一个主 Agent
+// 会话 —— 它常连着跑十几分钟一轮（用户对话 + 唤醒轮 + 派发的后续动作），而唤醒轮
+// 只会 30s 轮询一次、20 分钟后放弃，任务卡片就永远停在"已完成但没汇报"。
+
+test('会话被占：放闸事件一响就立刻接手，不用等轮询刻度', async () => {
+  const gate = new Set(['sess-1']);
+  const listeners = [];
+  const turns = [];
+  let released;
+  const finished = new Promise(resolve => { released = resolve });
+
+  const { deps, sessions } = makeDeps({
+    // 轮询刻度故意设长：只有事件通道能让它在 300ms 内醒过来
+    retryDelayMs: 1000,
+    maxRetries: 100,
+    acquireTurn: (id) => {
+      if (gate.has(id)) return null;
+      gate.add(id);
+      return { token: 1 };
+    },
+    releaseTurn: (id) => gate.delete(id),
+    subscribeReleases: (fn) => { listeners.push(fn); return () => {}; },
+    runTurn: async ({ session, userMessage }) => {
+      turns.push(userMessage);
+      session.messages.push({ role: 'user', content: userMessage });
+      session.messages.push({ role: 'assistant', content: '任务完成，汇报如下。' });
+      released();
+    },
+  });
+  sessions.set('sess-1', makeSession('sess-1'));
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-1', sessionId: 'sess-1', taskTitle: '拉代码' });
+
+  const started = Date.now();
+  const pendingCall = watch.handleJobUpdate(DONE_JOB);
+  await new Promise(r => setTimeout(r, 50));   // 先让它撞一次"被占"，登记排队
+
+  // 模拟别的轮次收尾放闸
+  gate.delete('sess-1');
+  for (const fn of listeners) fn('sess-1');
+
+  await finished;
+  assert.ok(Date.now() - started < 900, `放闸后应立刻接手，实际等了 ${Date.now() - started}ms`);
+  assert.equal(turns.length, 1, '只唤醒一次，不能新旧两条路径都跑');
+  assert.equal(sessions.get('sess-1').messages.at(-1).content, '任务完成，汇报如下。');
+
+  // 轮询循环随后退出（taken-over），不重复唤醒
+  const settled = await pendingCall;
+  assert.equal(settled.reason, 'taken-over');
+  assert.equal(turns.length, 1);
+});
+
+// ── 被抢占不能算"汇报过了"（2026-12-11）──────────────────────────────
+//
+// 用户发消息会掐断唤醒轮，而 runWakeTurn 在被抢占时**跳过最终落盘** —— 通知和
+// 回复一起消失。可用户往往正是发了句「做完了吗」把它顶掉的：把这一轮当成"已唤醒"
+// 就等于当面不回他。现在改成重新排队，等他那一轮放闸再补汇报（上限 2 次）。
+
+test('唤醒轮被抢占：重新排队，用户那一轮放闸后再汇报一次', async () => {
+  const gate = new Set();
+  const listeners = [];
+  const messages = [];
+  let acquired = 0;
+  let firstTurnDone = false;
+
+  const { deps, sessions } = makeDeps({
+    retryDelayMs: 0,
+    subscribeReleases: (fn) => { listeners.push(fn); return () => {}; },
+    acquireTurn: (id, opts) => {
+      if (gate.has(id)) return null;
+      gate.add(id);
+      acquired += 1;
+      // 首次：刚占上闸就被用户消息抢占（宽限兜底强制放闸）
+      if (acquired === 1) opts?.onAbandon?.();
+      return { token: acquired };
+    },
+    releaseTurn: (id) => gate.delete(id),
+    runTurn: async ({ session, userMessage }) => {
+      messages.push(userMessage);
+      // 抢占那一轮什么都不落盘（runWakeTurn 的 wasPreempted 分支会跳过写）
+      if (!firstTurnDone) { firstTurnDone = true; return; }
+      session.messages.push({ role: 'user', content: userMessage });
+      session.messages.push({ role: 'assistant', content: '补汇报：任务已完成，改动见上方工具卡。' });
+    },
+  });
+  sessions.set('sess-1', makeSession('sess-1'));
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-1', sessionId: 'sess-1', taskTitle: '拉代码' });
+
+  const first = await watch.handleJobUpdate(DONE_JOB);
+  assert.equal(first.preempted, true);
+  assert.equal(first.requeued, true, '被抢占要重新排队，不能当汇报过了');
+
+  // 用户那一轮跑完 → 放闸 → 排队的唤醒立刻接手
+  gate.delete('sess-1');
+  for (const fn of listeners) fn('sess-1');
+  await new Promise(r => setTimeout(r, 30));
+
+  assert.equal(messages.length, 2, '抢占一次后必须补跑一次');
+  const saved = sessions.get('sess-1');
+  const notifies = saved.messages.filter(m => m.role === 'user' && String(m.content).startsWith('【系统通知】'));
+  assert.equal(notifies.length, 1, '补跑重新注入通知（上一轮整轮没落盘），但不能出现两条');
+  assert.equal(saved.messages.at(-1).content, '补汇报：任务已完成，改动见上方工具卡。');
+});
+
+test('连续被抢占：重排有上限，不会无限刷', async () => {
+  const gate = new Set();
+  const listeners = [];
+  let attempts = 0;
+
+  const { deps, sessions } = makeDeps({
+    retryDelayMs: 0,
+    subscribeReleases: (fn) => { listeners.push(fn); return () => {}; },
+    acquireTurn: (id, opts) => {
+      if (gate.has(id)) return null;
+      gate.add(id);
+      attempts += 1;
+      opts?.onAbandon?.();          // 每次都被抢占
+      return { token: attempts };
+    },
+    releaseTurn: (id) => gate.delete(id),
+    runTurn: async () => {},        // 被抢占的轮次什么都不落盘
+  });
+  sessions.set('sess-1', makeSession('sess-1'));
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-1', sessionId: 'sess-1' });
+
+  await watch.handleJobUpdate(DONE_JOB);
+  for (let i = 0; i < 6; i++) {
+    gate.delete('sess-1');
+    for (const fn of listeners) fn('sess-1');
+    await new Promise(r => setTimeout(r, 20));
+  }
+
+  // 首次 + MAX_PREEMPT_REQUEUE(2) 次重排 = 3；再多就是无限刷
+  assert.equal(attempts, 3, `重排必须有上限，实际跑了 ${attempts} 次`);
+});

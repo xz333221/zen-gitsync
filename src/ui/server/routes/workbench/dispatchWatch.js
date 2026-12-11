@@ -66,6 +66,16 @@ export const MAX_WAKE_RETRIES = 1;
  * `aborted` 不补（可能是用户自己点了停止或撞上 15 分钟上限，再跑一轮等于不听劝阻），
  * `max-iterations` 也不补（继续跑还是同一个死循环）。
  */
+/**
+ * 唤醒轮被用户消息抢占后，最多重新排几次队。
+ *
+ * 抢占意味着这一轮的**通知与回复都没落盘**（runWakeTurn 直接跳过最终写），而用户
+ * 往往正是发了句"做完了吗"把它顶掉的 —— 就这样丢掉，他永远等不到答复。
+ * 重新排队 = 等用户那一轮结束（放闸事件）再汇报一次；只给 2 次，免得用户明摆着
+ * 不想看汇报、每轮都被强行塞一条。
+ */
+export const MAX_PREEMPT_REQUEUE = 2;
+
 const RETRYABLE_WAKE_FAILURES = new Set(['request', 'empty', 'truncated', 'threw']);
 
 /**
@@ -153,6 +163,9 @@ export function buildWakeMessage(entry, job, { outputTailChars = 1500 } = {}) {
  *        原样展开进 runAgentTurn 的参数。entry 里带 sessionId，链式派发要往**本会话**回挂监听。
  * @param {Function} [deps.findLatestTerminalJob]  注册时补查：派发后任务瞬间终态（spawn 秒败）
  *        时终态事件会抢在 register 前面，靠这个兜住。返回该任务最新的终态 job 或 null。
+ * @param {(listener: (sessionId: string) => void) => (() => void)} [deps.subscribeReleases]
+ *        sessionGate.onSessionReleased。有它就不靠 30s 轮询抢闸：会话一放闸立刻接上。
+ *        没有（老测试 / 未接线）时退化成纯轮询，行为与之前一致。
  * @param {number} [deps.checkpointMs]  唤醒轮的检查点落盘间隔（0 = 关掉；测试用）
  * @param {object} [deps.logger]
  * @param {number} [deps.retryDelayMs] [deps.maxRetries]
@@ -169,10 +182,20 @@ export function createDispatchWatch({
   retryDelayMs = DEFAULT_RETRY_DELAY_MS,
   maxRetries = DEFAULT_MAX_RETRIES,
   findLatestTerminalJob,
+  subscribeReleases,
   checkpointMs = WAKE_CHECKPOINT_MS,
 } = {}) {
   /** taskId -> { taskId, sessionId, taskTitle, projectPath } */
   const watched = new Map();
+  /**
+   * taskId -> { entry, job, claim }：正在等闸的唤醒请求。
+   *
+   * 为什么要有它（2026-12-11）：主 Agent 会话常连着跑十几分钟一轮，唤醒轮靠 30s
+   * 轮询抢闸，日志里实测 5 次「会话持续被占用，放弃唤醒」—— 任务卡片写着已完成，
+   * 会话里既没通知也没汇报。现在登记在这里，谁放闸就由释放事件立刻接上；
+   * claim 是互斥凭据：事件触发的新调用会顶掉还在 sleep 的轮询循环，避免两者都去抢。
+   */
+  const pending = new Map();
   const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
   function register(entry = {}) {
@@ -217,8 +240,10 @@ export function createDispatchWatch({
    *        因为首次已经把它从 watched 里摘掉了 —— 补跑不能重新注册，否则用户手动重跑
    *        同一条任务时会多收一条通知。
    * @param {object} [opts.entry]  首次摘下来的监听条目
+   * @param {object} [opts.claim]  内部用：释放事件触发的接手凭据（见 pending）
+   * @param {number} [opts.preemptCount]  内部用：这一条已经被抢占过几次（见 MAX_PREEMPT_REQUEUE）
    */
-  async function handleJobUpdate(job, { retry = 0, entry: presetEntry = null } = {}) {
+  async function handleJobUpdate(job, { retry = 0, entry: presetEntry = null, claim: incomingClaim = null, preemptCount = 0 } = {}) {
     const taskId = String(job?.taskId || '').trim();
     const entry = presetEntry || watched.get(taskId);
     if (!entry) return { handled: false };
@@ -226,56 +251,113 @@ export function createDispatchWatch({
     // 补跑走 presetEntry，不再依赖这张表。
     if (!presetEntry) watched.delete(taskId);
 
-    for (let attempt = 0; ; attempt++) {
-      // 唤醒轮也要能被掐断（2026-11-26）：abort 通道接 AbortController —— 没有它
-      // /api/agent/abort 对这一轮是空操作，用户消息抢占（对话路由 busy 路径）也没法
-      // 把它让开，只能干等整轮跑完。onAbandon 是"宽限兜底强制放闸"的标志：那之后
-      // 会话已归用户轮次所有，这一轮的任何落盘都必须停（再写就是覆盖别人的消息）。
-      const abortController = new AbortController();
-      let preempted = false;
-      const token = acquireTurn(entry.sessionId, {
-        abort: () => { try { abortController.abort(); } catch { /* 已 aborted */ } },
-        onAbandon: () => { preempted = true; },
-        stage: WAKE_TURN_STAGE,
-      });
-      if (token) {
-        let result = null;
-        try {
-          result = await runWakeTurn(entry, job, { abortController, wasPreempted: () => preempted });
-        } catch (err) {
-          logger.warn(`[dispatch-watch] 唤醒会话失败(${entry.sessionId}, taskId=${taskId}): ${err?.message || err}`);
-          result = { failed: 'threw', error: String(err?.message || err) };
-        } finally {
-          releaseTurn(entry.sessionId, token);
+    // 同一 taskId 只留一个等待者：释放事件触发的新调用带着新 claim 进来，会把还在
+    // sleep 的轮询循环顶掉（它在下一圈发现 claim 变了就退场），不会两者同时抢闸。
+    const claim = incomingClaim || { token: Symbol('wake'), since: Date.now() };
+    pending.set(taskId, { entry, job, claim });
+    const queuedAt = Date.now();
+    let loggedQueue = false;
+
+    try {
+      for (let attempt = 0; ; attempt++) {
+        if (pending.get(taskId)?.claim !== claim) {
+          return { handled: true, woken: false, reason: 'taken-over' };
         }
-        // 被抢占也算"唤醒过一轮"（只是落盘交给了用户那一轮），不能进补跑 ——
-        // 会话现在归用户，再补一轮就是从用户手里抢闸。
-        if (result?.preempted) return { handled: true, woken: true, preempted: true };
-        if (!result?.failed) return { handled: true, woken: true };
-        if (!RETRYABLE_WAKE_FAILURES.has(result.failed) || retry >= MAX_WAKE_RETRIES) {
+        // 唤醒轮也要能被掐断（2026-11-26）：abort 通道接 AbortController —— 没有它
+        // /api/agent/abort 对这一轮是空操作，用户消息抢占（对话路由 busy 路径）也没法
+        // 把它让开，只能干等整轮跑完。onAbandon 是"宽限兜底强制放闸"的标志：那之后
+        // 会话已归用户轮次所有，这一轮的任何落盘都必须停（再写就是覆盖别人的消息）。
+        const abortController = new AbortController();
+        let preempted = false;
+        const token = acquireTurn(entry.sessionId, {
+          abort: () => { try { abortController.abort(); } catch { /* 已 aborted */ } },
+          onAbandon: () => { preempted = true; },
+          stage: WAKE_TURN_STAGE,
+        });
+        if (token) {
+          pending.delete(taskId);
+          let result = null;
+          try {
+            result = await runWakeTurn(entry, job, { abortController, wasPreempted: () => preempted });
+          } catch (err) {
+            logger.warn(`[dispatch-watch] 唤醒会话失败(${entry.sessionId}, taskId=${taskId}): ${err?.message || err}`);
+            result = { failed: 'threw', error: String(err?.message || err) };
+          } finally {
+            releaseTurn(entry.sessionId, token);
+          }
+          // 被抢占：这一轮的通知与回复都没落盘（用户消息那一轮从更早的快照接管了会话）。
+          // 不能就这么算"唤醒过" —— 用户常常正是发了句"做完了吗"把它顶掉的，
+          // 于是任务卡片写着完成、他什么也收不到。重新排队，等那一轮放闸再汇报；
+          // 次数有上限（见 MAX_PREEMPT_REQUEUE），免得强行刷屏。
+          if (result?.preempted) {
+            if (preemptCount < MAX_PREEMPT_REQUEUE) {
+              pending.set(taskId, { entry, job, claim: { token: Symbol('requeue'), since: Date.now(), preemptCount: preemptCount + 1 } });
+              logger.info?.(`[dispatch-watch] 唤醒轮被用户消息抢占，重新排队等待放闸`
+                + `(${entry.sessionId}, taskId=${taskId}, ${preemptCount + 1}/${MAX_PREEMPT_REQUEUE})`);
+              return { handled: true, woken: true, preempted: true, requeued: true };
+            }
+            logger.warn(`[dispatch-watch] 唤醒轮连续 ${preemptCount} 次被抢占，放弃汇报(taskId=${taskId})`);
+            return { handled: true, woken: true, preempted: true };
+          }
+          if (!result?.failed) {
+            logger.info?.(`[dispatch-watch] 已唤醒并汇报(${entry.sessionId}, taskId=${taskId})`);
+            return { handled: true, woken: true };
+          }
+          if (!RETRYABLE_WAKE_FAILURES.has(result.failed) || retry >= MAX_WAKE_RETRIES) {
+            logger.warn(`[dispatch-watch] 唤醒轮没有收尾(${result.failed}, taskId=${taskId})，`
+              + `补跑次数已用尽(${retry}/${MAX_WAKE_RETRIES})`);
+            // reason 保持旧口径（threw = 抛错，对外仍是 'error'），别再让调用方跟着变
+            return {
+              handled: true,
+              woken: false,
+              reason: result.failed === 'threw' ? 'error' : result.failed,
+              error: result.error || '',
+            };
+          }
+          // 补跑：会话里已经有这次的通知（检查点可能已落盘），下一次会按 resume 续跑，
+          // 不会重复注入「任务完成」。等一会儿再跑，避开刚失败的那个网关窗口。
           logger.warn(`[dispatch-watch] 唤醒轮没有收尾(${result.failed}, taskId=${taskId})，`
-            + `补跑次数已用尽(${retry}/${MAX_WAKE_RETRIES})`);
-          // reason 保持旧口径（threw = 抛错，对外仍是 'error'），别再让调用方跟着变
-          return {
-            handled: true,
-            woken: false,
-            reason: result.failed === 'threw' ? 'error' : result.failed,
-            error: result.error || '',
-          };
+            + `${Math.round(retryDelayMs / 1000)}s 后补跑(${retry + 1}/${MAX_WAKE_RETRIES})`);
+          await delay(retryDelayMs);
+          return handleJobUpdate(job, { retry: retry + 1, entry });
         }
-        // 补跑：会话里已经有这次的通知（检查点可能已落盘），下一次会按 resume 续跑，
-        // 不会重复注入「任务完成」。等一会儿再跑，避开刚失败的那个网关窗口。
-        logger.warn(`[dispatch-watch] 唤醒轮没有收尾(${result.failed}, taskId=${taskId})，`
-          + `${Math.round(retryDelayMs / 1000)}s 后补跑(${retry + 1}/${MAX_WAKE_RETRIES})`);
+        // 抢不到闸。以前这里只有一行"放弃唤醒"，用户什么都不知道；至少先把排队记下来，
+        // 有释放事件时立刻接上（没有接线时继续按 retryDelayMs 轮询兜底）。
+        if (!loggedQueue) {
+          loggedQueue = true;
+          logger.info?.(`[dispatch-watch] 会话正在生成中，唤醒排队(${entry.sessionId}, taskId=${taskId})`
+            + `${typeof subscribeReleases === 'function' ? '，等放闸事件' : '，轮询重试'}`);
+        }
+        if (attempt >= maxRetries) {
+          pending.delete(taskId);
+          logger.warn(`[dispatch-watch] 会话持续被占用 ${Math.round((Date.now() - queuedAt) / 60_000)} 分钟，`
+            + `放弃唤醒(${entry.sessionId}, taskId=${taskId})`);
+          return { handled: true, woken: false, reason: 'busy' };
+        }
         await delay(retryDelayMs);
-        return handleJobUpdate(job, { retry: retry + 1, entry });
       }
-      if (attempt >= maxRetries) {
-        logger.warn(`[dispatch-watch] 会话持续被占用，放弃唤醒(${entry.sessionId}, taskId=${taskId})`);
-        return { handled: true, woken: false, reason: 'busy' };
-      }
-      await delay(retryDelayMs);
+    } finally {
+      if (pending.get(taskId)?.claim === claim) pending.delete(taskId);
     }
+  }
+
+  // 会话一放闸就立刻接手排队中的唤醒，不必等到下一个 retryDelayMs 刻度。
+  // 释放发生在别人轮次的 finally 里，用 setTimeout 让开这一拍 —— 否则会在释放方
+  // 还没收完尾（SSE / 落盘）时就往回抢同一份会话快照。
+  if (typeof subscribeReleases === 'function') {
+    subscribeReleases((sessionId) => {
+      for (const [taskId, item] of pending) {
+        if (item.entry.sessionId !== sessionId) continue;
+        pending.delete(taskId);
+        setTimeout(() => {
+          handleJobUpdate(item.job, {
+            entry: item.entry,
+            retry: 0,
+            preemptCount: Number(item.claim?.preemptCount) || 0,
+          }).catch(err => logger.warn(`[dispatch-watch] 放闸后接手失败(taskId=${taskId}): ${err?.message || err}`));
+        }, 0);
+      }
+    });
   }
 
   /**

@@ -49,6 +49,7 @@ import {
   acquireSessionTurn,
   armSessionAbandon,
   getSessionTurn,
+  onSessionReleased,
   releaseSession,
   requestSessionAbort,
 } from './sessionGate.js';
@@ -339,6 +340,10 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       return list.sort((a, b) =>
         String(b.endedAt || b.startedAt || '').localeCompare(String(a.endedAt || a.startedAt || '')))[0];
     },
+    // 会话一放闸就接手排队的唤醒（见 sessionGate.onSessionReleased）：
+    // 主 Agent 会话常连着跑十几分钟一轮，纯 30s 轮询会等满 20 分钟后放弃
+    // （2026-12-11 日志里实测 5 次，对应的任务卡片写着完成、会话里没汇报）。
+    subscribeReleases: onSessionReleased,
   });
 
   const TERMINAL_JOB_STATUSES = new Set(['done', 'error', 'cancelled']);
