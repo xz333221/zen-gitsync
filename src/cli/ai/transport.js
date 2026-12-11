@@ -112,13 +112,17 @@ function defaultSleep(ms, signal) {
  * @param {Function} [o.sleepFn]       退避等待（测试注入用，签名 (ms, signal) => Promise）
  */
 export async function streamChatOnce({ model, messages, signal, onToken = () => {}, onRetry = null,
-  sessionId, extraTools, fetchFn = fetch, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
+  sessionId, extraTools, omitTools = [], fetchFn = fetch, idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
   maxRetries = MAX_LLM_RETRIES, sleepFn = defaultSleep }) {
   const { url, headers } = buildAiChatRequest({ ...model, sessionId })
   const providerKey = `${url}\n${model.model}`
   // 内置工具(TOOL_DEFINITIONS)是底座;extraTools 是 MCP 等外部能力的叠加(见 extensions.js)。
   // 扩展工具为空时**必须回落到原始数组**,避免把 tools: [] 发给模型。
-  const tools = Array.isArray(extraTools) && extraTools.length ? [...TOOL_DEFINITIONS, ...extraTools] : TOOL_DEFINITIONS
+  // omitTools：本入口没有实现、不该让模型看见的工具（见 tools.js 的 GUI_ONLY_TOOL_NAMES）。
+  // 不下发比"下发后回一句不可用"省一轮请求 —— 模型看见 ask_peer 的说明就会去调。
+  const omit = Array.isArray(omitTools) && omitTools.length ? new Set(omitTools.map(String)) : null
+  const base = omit ? TOOL_DEFINITIONS.filter(def => !omit.has(def.function?.name)) : TOOL_DEFINITIONS
+  const tools = Array.isArray(extraTools) && extraTools.length ? [...base, ...extraTools] : base
   const body = { model: model.model, messages, tools, temperature: 0.3, stream: true }
   if (!withoutStreamUsage.has(providerKey)) body.stream_options = { include_usage: true }
   const abortedByUser = () => Boolean(signal?.aborted)

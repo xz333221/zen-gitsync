@@ -135,6 +135,21 @@ export function splitToolBatches(toolCalls) {
 // ──────────────────────────────────────────────
 // 工具 schema(OpenAI function calling 格式)
 // ──────────────────────────────────────────────
+
+/**
+ * 只有 GUI 侧注入实现才真正可用的工具名。
+ *
+ * 这几条的**定义**必须留在 TOOL_DEFINITIONS 里（Web 各入口共用同一份表），但**没有实现的
+ * 入口不该把它们下发给模型**：agent 看见「ask_peer：向另一台电脑上的 g ai 提问」就会去调，
+ * 1ms 后拿到一句"只在 g ui 可用"，白花一轮请求；更糟的是用户会以为程序在擅自连别的机器。
+ * 2026-12-11 用户就在另一台机器的终端里实测到这一幕（那台机器根本没登记任何对端）。
+ *
+ * 调用方按自己实际注入的 ctx 去掉不可用的那几个：CLI 侧全去掉（见 turn.js），
+ * Web 侧按 ctx 逐个判断（见 agentChat.js 的 omitTools）。传输层只负责"别把这些发出去"
+ * （见 transport.js 的 omitTools 参数）。
+ */
+export const GUI_ONLY_TOOL_NAMES = ['ask_peer', 'list_projects', 'register_project', 'dispatch_task', 'task_status'];
+
 export const TOOL_DEFINITIONS = [
   {
     type: 'function',

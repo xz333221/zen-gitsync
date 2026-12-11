@@ -86,11 +86,13 @@ async function resolveMaxToolIterations() {
 
 // ── 系统提示词构建 ──────────────────────────────────────────
 // 与 CLI agent.js 的 buildSystemPrompt 保持一致，但标注来源为 Web 端
-function buildWebSystemPrompt({ cwd, locale }) {
+function buildWebSystemPrompt({ cwd, locale, toolCount = TOOL_DEFINITIONS.length }) {
   const zh = !String(locale || '').startsWith('en');
   const now = new Date().toLocaleString();
   const isWin = process.platform === 'win32';
-  const builtinToolCount = TOOL_DEFINITIONS.length;
+  // 数字要跟着**实际下发的**工具走：本入口没注入实现的工具已被 omitTools 摘掉，
+  // 还按全表报数就是对模型撒谎（CLI 侧同一个口径，见 agent.js 的 buildSystemPrompt）。
+  const builtinToolCount = toolCount;
   const shellDesc = isWin ? 'cmd.exe / PowerShell' : '/bin/sh';
 
   if (zh) {
@@ -389,6 +391,19 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
 export async function runAgentTurn({ session, model, userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
   const ctx = { cwd, locale, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus };
 
+  // 本入口没有注入实现的工具**不下发**（见 tools.js 的 GUI_ONLY_TOOL_NAMES）。
+  // 下发之后模型看见「ask_peer：向另一台电脑上的 g ai 提问」就会去调，然后 1ms 拿到
+  // 一句"只在 g ui 可用" —— 白花一轮请求，用户还会以为它在擅自连别的机器
+  // （2026-12-11 用户在另一台机器的终端里实测到同一幕）。
+  // Web 各入口的注入并不齐（定时任务没有 askPeer、普通对话的派发能力可被闸掉），
+  // 所以这里按 ctx 逐个判断，而不是像 CLI 那样一刀切。
+  const omitTools = [];
+  if (typeof ctx.askPeer !== 'function') omitTools.push('ask_peer');
+  if (typeof ctx.listProjects !== 'function') omitTools.push('list_projects');
+  if (typeof ctx.registerProject !== 'function') omitTools.push('register_project');
+  if (typeof ctx.dispatchTask !== 'function') omitTools.push('dispatch_task');
+  if (!ctx.taskStatus) omitTools.push('task_status');
+
   // 确保 session.messages 存在
   if (!Array.isArray(session.messages)) session.messages = [];
 
@@ -396,7 +411,7 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
   if (session.messages.length === 0) {
     session.messages.push({
       role: 'system',
-      content: buildWebSystemPrompt({ cwd, locale })
+      content: buildWebSystemPrompt({ cwd, locale, toolCount: TOOL_DEFINITIONS.length - omitTools.length })
     });
   }
 
@@ -508,6 +523,8 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
         // 内置工具是底座;extraTools 是本轮 cwd 的 MCP 工具叠加(transport 里合并,
         // 为空时回落纯内置表)。CLI turn.js 同一个参数,两边口径一致。
         extraTools: extensions?.tools,
+        // 只发本入口真能执行的工具（见上面的 omitTools）
+        omitTools,
         // 整轮对话（含后续工具调用产生的每一轮请求）复用同一个会话 ID
         sessionId: session.sessionId,
         onToken: ({ thinking, content }) => {

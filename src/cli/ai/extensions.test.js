@@ -22,7 +22,7 @@ import assert from 'node:assert/strict';
 import { streamChatOnce } from './transport.js';
 import { runAgentTurn } from './turn.js';
 import { AgentExtensions } from './extensions.js';
-import { TOOL_DEFINITIONS } from './tools.js';
+import { TOOL_DEFINITIONS, GUI_ONLY_TOOL_NAMES } from './tools.js';
 
 const model = { model: 'test', baseURL: 'https://example.invalid/v1', apiKey: 'test' };
 const event = data => `data: ${JSON.stringify(data)}\n\n`;
@@ -136,6 +136,52 @@ test('turn: 传了 extensions 但没有工具时,chat 收到的 extraTools 是�
     },
   });
   assert.deepEqual(seen, [[]]);
+});
+
+// ── 本入口没实现的工具不下发（2026-12-11）──────────────────────────
+//
+// 现场：另一台机器上的 `g ai` 完全没登记对端，模型却调了 ask_peer，1ms 后拿到
+// "只在 g ui 可用"，用户看着像程序在擅自连别的机器。原因是 TOOL_DEFINITIONS
+// 无论哪个入口都整张发给模型 —— 执行器里那 5 个工具的 ctx 实现只有 GUI 才注入。
+
+test('transport: omitTools 摘掉点名的工具，其余原样保留，扩展工具仍叠加在后面', async () => {
+  let sent;
+  const extra = [{ type: 'function', function: { name: 'mcp__fake__echo', description: 'x', parameters: { type: 'object' } } }];
+  await streamChatOnce({
+    model, messages: [], extraTools: extra, omitTools: ['ask_peer', 'task_status'],
+    fetchFn: async (_url, init) => { sent = JSON.parse(init.body); return response([event({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }), 'data: [DONE]']); },
+  });
+
+  const names = sent.tools.map(tool => tool.function.name);
+  assert.ok(!names.includes('ask_peer'), '点名的必须摘掉');
+  assert.ok(!names.includes('task_status'));
+  assert.ok(names.includes('list_projects'), '没点名的不能被连坐摘掉');
+  assert.equal(names.at(-1), 'mcp__fake__echo');
+  assert.equal(names.length, TOOL_DEFINITIONS.length - 2 + 1);
+  // 不传 omitTools 时保持旧口径（扩展用例依赖它）
+  await streamChatOnce({ model, messages: [], fetchFn: async (_url, init) => {
+    sent = JSON.parse(init.body); return response([event({ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }), 'data: [DONE]']);
+  } });
+  assert.deepEqual(sent.tools, TOOL_DEFINITIONS);
+});
+
+test('turn: CLI 每一轮请求都带 omitTools（GUI-only 工具一个都不发）', async () => {
+  const s = { ...newState(), extensions: new AgentExtensions({ skills: [] }) };
+  const seen = [];
+  let round = 0;
+  await runAgentTurn(s, 'task', strings, [], {
+    ui: quiet,
+    chat: async payload => {
+      seen.push(payload.omitTools);
+      return ++round === 1 ? { content: 'done', toolCalls: [] } : { content: '', toolCalls: [] };
+    },
+  });
+
+  assert.deepEqual(seen, [GUI_ONLY_TOOL_NAMES]);
+  // 常量与执行器那几条"只在 g ui 可用"的返回必须一一对应，否则就是漏网
+  for (const name of GUI_ONLY_TOOL_NAMES) {
+    assert.ok(TOOL_DEFINITIONS.some(tool => tool.function.name === name), `${name} 必须在工具表里`);
+  }
 });
 
 test('AgentExtensions: 没有任何扩展时 promptSuffix 为空串、tools 为空', () => {

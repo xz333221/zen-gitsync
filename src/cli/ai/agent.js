@@ -45,7 +45,7 @@ import chalk from 'chalk'
 import config from '../../config.js'
 import { getCwd } from '../../utils/index.js'
 import { registerCleanup } from '../cleanup.js'
-import { terminateCommand, TOOL_DEFINITIONS } from './tools.js'
+import { terminateCommand, TOOL_DEFINITIONS, GUI_ONLY_TOOL_NAMES } from './tools.js'
 import { runAgentTurn } from './turn.js'
 import { AgentExtensions } from './extensions.js'
 import { repairToolHistory, loadProjectInstructions, resolveRequestBudget } from './context.js'
@@ -226,7 +226,8 @@ function buildSystemPrompt({ cwd, locale, shellDesc }) {
   const isWin = process.platform === 'win32'
   // 工具数量动态取自 tools.js —— 之前这里写死过"6 个",加 ask_user 时没人想起来改,
   // 就变成了对模型撒谎。数字跟着定义走,以后再加工具不会漏。
-  const builtinToolCount = TOOL_DEFINITIONS.length
+  // 与 turn.js 的 omitTools 同一口径：CLI 不下发 GUI_ONLY_TOOL_NAMES，报数也不能算它们。
+  const builtinToolCount = TOOL_DEFINITIONS.length - GUI_ONLY_TOOL_NAMES.length
   if (zh) {
     return `你是 "g ai" —— zen-gitsync CLI 内置的终端编码智能体,通过工具在用户真实电脑上完成编码任务。
 

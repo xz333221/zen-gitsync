@@ -61,7 +61,7 @@ const longSession = () => {
 // streamFn：传输层现在默认会自动重试（最多 10 次、指数退避，见 cli/ai/transport.js）。
 // 这一组用例关心的是"失败时怎么收场"，不是"重试几次" —— 真等退避会让一个用例跑到分钟级。
 // 所以统一注入 maxRetries: 0 的那一份；重试自身的口径在 cli/ai/runtime.test.js 里逐条钉。
-async function runWeb({ session, userMessage, respond, locale = 'zh-CN', signal, onEvent, resume = false, streamFn, promptSection, unattended = false }) {
+async function runWeb({ session, userMessage, respond, locale = 'zh-CN', signal, onEvent, resume = false, streamFn, promptSection, unattended = false, ctx = {} }) {
   const { runAgentTurn } = await import('./agentChat.js')
   const { streamChatOnce } = await import('../../../../cli/ai/transport.js')
   const events = []
@@ -71,6 +71,7 @@ async function runWeb({ session, userMessage, respond, locale = 'zh-CN', signal,
   try {
     const result = await runAgentTurn({
       session, model, userMessage, locale, cwd: process.cwd(),
+      ...ctx,
       signal: signal ?? new AbortController().signal,
       send: e => { events.push(e); onEvent?.(e) },
       resume,
@@ -678,4 +679,50 @@ test('无人值守：中止且没有正文时也要留痕（原来的半截工�
   const tail = session.messages[session.messages.length - 1]
   assert.equal(tail.role, 'assistant')
   assert.match(tail.content, /\[本轮中断\] 这一轮被中止/, '中止分支要留痕，不能只有"请求失败"那一种')
+})
+
+// ── 只下发本入口真能执行的工具（2026-12-11）──────────────────────
+//
+// 现场：另一台机器的终端 g ai 没登记任何对端，模型却调了 ask_peer，1ms 拿到
+// "只在 g ui 可用"。根因是整张 TOOL_DEFINITIONS 无差别下发 —— 那 5 个工具的
+// 实现全靠 GUI 注入 ctx。Web 各入口的注入也不齐（定时任务没有 askPeer），
+// 所以按 ctx 逐个摘，而不是一刀切。
+
+const GUI_ONLY = ['ask_peer', 'list_projects', 'register_project', 'dispatch_task', 'task_status']
+
+test('工具表：ctx 没注入能力的入口不下发 GUI-only 工具，其余内置工具不动', async () => {
+  const session = newSession('ag-sandbox-tools-omit', withSystem())
+
+  const { sent } = await runWeb({ session, userMessage: 'hi', respond: okStream })
+
+  const names = sent.tools.map(tool => tool.function.name)
+  for (const name of GUI_ONLY) {
+    assert.ok(!names.includes(name), `${name} 没实现就不能下发（模型会去调它，白花一轮）`)
+  }
+  assert.ok(names.includes('run_command'), '内置工具不能被连坐摘掉')
+})
+
+test('工具表：注入了 askPeer 的入口照常下发 ask_peer，其它没注入的仍然摘掉', async () => {
+  const session = newSession('ag-sandbox-tools-askpeer', withSystem())
+
+  const { sent } = await runWeb({
+    session, userMessage: 'hi', respond: okStream,
+    ctx: { askPeer: async () => 'ok' },
+  })
+
+  const names = sent.tools.map(tool => tool.function.name)
+  assert.ok(names.includes('ask_peer'), '注入了实现就该让模型看见')
+  assert.ok(!names.includes('list_projects'), '逐个判断，不是"有一个就全发"')
+})
+
+test('系统提示词里的工具数量跟着实际下发的走，不能对模型虚报', async () => {
+  // 空会话 → 首轮才会注入真实 system prompt（withSystem() 给的是占位 'rules'）
+  const session = newSession('ag-sandbox-tools-count', [])
+
+  const { sent } = await runWeb({ session, userMessage: 'hi', respond: okStream })
+
+  const system = sent.messages.find(m => m.role === 'system')
+  const claimed = Number((String(system.content).match(/可用工具只有上面列出的 (\d+) 个/) || [])[1])
+  assert.ok(Number.isFinite(claimed), '提示词里要有工具数量')
+  assert.equal(claimed, sent.tools.length, '说的数要和发的数一致')
 })

@@ -1,4 +1,4 @@
-import { executeTool, splitToolOutput, toolMessageContent, splitToolBatches } from './tools.js'
+import { executeTool, splitToolOutput, toolMessageContent, splitToolBatches, GUI_ONLY_TOOL_NAMES } from './tools.js'
 import { streamChatOnce } from './transport.js'
 import { createThinkFilter } from './streamFilter.js'
 import { imageToDataUrl } from './images.js'
@@ -97,6 +97,10 @@ export async function runAgentTurn(state, userText, t, images = [], dependencies
         const messages = prepareRequestMessages(state.messages, { locale: state.locale, ...(state.requestBudget || {}) })
         result = await chat({ model: state.model, messages, signal: state.abortController?.signal,
           sessionId: state.sessionId, extraTools: extensions?.tools,
+          // CLI 没有这些实现（对端清单 / 常用目录 / 派发 / 任务状态都由 GUI 注入），
+          // 下发了模型就会去调、然后 1ms 拿到一句"只在 g ui 可用" —— 白花一轮请求，
+          // 用户还会以为它在擅自连别的机器（2026-12-11 实测）。
+          omitTools: GUI_ONLY_TOOL_NAMES,
           onRetry: info => {
             filter.flush().forEach(render)
             writer.finish()
