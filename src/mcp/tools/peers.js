@@ -112,7 +112,7 @@ export const peerTools = [
           description: '要问的话。写得像对人说话:把你已知的上下文一起给它("X 项目今天推了 3 个提交,部署了吗"),它看不到你这边的会话',
         },
         peer: { type: 'string', description: '对端的 id 或昵称(从 peers_list 拿)。只有一台对端时可以省略' },
-        timeout_seconds: { type: 'integer', description: '最长等多久,默认 300 秒(上限 1800)' },
+        timeout_seconds: { type: 'integer', description: '最长等多久,默认 300 秒(上限 1800)。注意:超过约 300 秒的等待会被网络栈先掐断,长任务请用异步任务工具或拆成几步下发' },
       },
       required: ['question'],
     },
@@ -159,7 +159,9 @@ export const peerTools = [
           answer: '',
           error: String(err?.message || err),
           note: '⚠️ 这一问**没有拿到回答**,不要当成对端已经答复,也不要向用户承诺那台机器上的事已经做了。'
-            + '先用 peers_list 看谁在线、error 是什么原因(令牌不匹配 / 地址写错 / 对端没开 peer),再决定要不要重试。',
+            + '先用 peers_list 看谁在线、error 是什么原因(令牌不匹配 / 地址写错 / 对端没开 peer),再决定要不要重试。'
+            + '另外先看 error 的措辞:若写的是「已接收请求但没返回完整响应」或「连接中途断开」,说明**请求已经送达**、'
+            + '对端可能已经把活干完了,只是回执没回来 —— 这种情况先别重复下发,改成问它「刚才那件事做完了吗」核对结果。',
         };
       }
     },

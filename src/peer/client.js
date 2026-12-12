@@ -33,7 +33,54 @@ import {
 import { describePlatform } from './platform.js';
 
 const INFO_TIMEOUT_MS = 4000;
+
+// 单次 ask 的默认等待时间。
+//
+// ⚠️ 这个值（以及工具层允许的 1800s 上限）**超过网络栈能等的时间**：Node 内置 fetch
+// 用的 undici 默认 headersTimeout 是 300s，一旦超过，先掐断的是网络栈而不是这里的
+// AbortController —— 抛出来是个 TypeError（cause.code=UND_ERR_HEADERS_TIMEOUT），
+// 原来和"端口没开"共用一句"连不上"。2026-12-12 的真实事故：对端跑部署超过 5 分钟，
+// 调用方被误导去查防火墙，实际对端已经把活干完了。
+//
+// 所以：超过 300s 的等待**不要指望同步等到**，那类任务走 submit + poll
+// （client.submitPeerTask / pollPeerTask，对应 /api/peer/task*）。这里的
+// describeCallFailure 保证即使超了，报出来的也是"请求已送达、对端可能仍在跑"。
 const ASK_TIMEOUT_MS = 10 * 60 * 1000;
+
+/**
+ * 把 fetch 的失败翻译成"到底坏在哪一步"。
+ *
+ * fetch 把所有网络层失败都包成同一个 TypeError（message 恒为 "fetch failed"），
+ * 真正的原因在 `err.cause.code` 里。不分青红皂白地说"连不上"，会把排查方向
+ * 带去查防火墙，而问题可能是"对端还在跑"或者"对端进程中途退出了"。
+ *
+ * @param {any} err
+ * @param {string} url
+ * @param {number} timeoutMs
+ */
+export function describeCallFailure(err, url, timeoutMs) {
+  const code = err?.cause?.code || err?.code || '';
+  const secs = Math.round(timeoutMs / 1000);
+  switch (code) {
+    case 'ECONNREFUSED':
+      return `连不上 ${url}（端口没开：对端 g ui 没起 peer 服务，或地址/端口写错）`;
+    case 'ENOTFOUND':
+    case 'EAI_AGAIN':
+      return `解析不了 ${url} 的主机名（地址写错，或对端已下线）`;
+    case 'UND_ERR_CONNECT_TIMEOUT':
+    case 'ETIMEDOUT':
+      return `连 ${url} 超时（${secs}s 内没建立连接，检查网络与防火墙）`;
+    case 'UND_ERR_HEADERS_TIMEOUT':
+    case 'UND_ERR_BODY_TIMEOUT':
+      // 关键区别：请求已经送达，对端只是还没答完 —— 不能当成"没连上"
+      return `对端 ${url} 已接收请求，但 ${secs}s 内没有返回完整响应（任务可能仍在执行，也可能已卡住）；不要据此认定它没做`;
+    case 'ECONNRESET':
+    case 'UND_ERR_SOCKET':
+      return `与 ${url} 的连接中途断开（对端进程退出或重启；任务可能已经执行过）`;
+    default:
+      return `连不上 ${url}（对方 g ui 没开 peer 端口、防火墙拦了，或地址写错）`;
+  }
+}
 
 /**
  * 打一个 peer 接口，统一超时与错误文案。
@@ -79,7 +126,8 @@ async function callPeer(url, { method = 'GET', token, body, timeoutMs = INFO_TIM
       throw new Error(`连 ${url} 超时（${Math.round(timeoutMs / 1000)}s）`);
     }
     if (err instanceof TypeError) {
-      throw new Error(`连不上 ${url}（对方 g ui 没开 peer 端口、防火墙拦了，或地址写错）`);
+      // 一律说"连不上"会把"对端还在跑"和"端口没开"混成一件事，见 describeCallFailure
+      throw new Error(describeCallFailure(err, url, timeoutMs));
     }
     throw err;
   } finally {

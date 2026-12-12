@@ -37,7 +37,7 @@ process.env.HOME = sandboxHome;
 await fs.mkdir(path.join(sandboxHome, '.zen-gitsync'), { recursive: true });
 
 const { createPeerApp } = await import('./server.js');
-const { listPeerStatus, askPeer } = await import('./client.js');
+const { listPeerStatus, askPeer, describeCallFailure } = await import('./client.js');
 const { writeState } = await import('./store.js');
 const { PEERS_FILE } = await import('../paths.js');
 
@@ -191,7 +191,7 @@ async function waitUntil(check, timeoutMs = 2000) {
 // 回归（2026-11-09 跨机器 ask_peer 一直回 SESSION_BUSY）：
 //
 // 工具层 150s 放弃等待时，跨机器那一跳必须**真的断开**。以前 callPeer 只认自己的
-// 10 分钟超时：本地不等了，请求却还挂着 → 对端继续跑完那一轮 → 它的会话闸一直
+// 超时：本地不等了，请求却还挂着 → 对端继续跑完那一轮 → 它的会话闸一直
 // 占着固定的 `in:<from>` key → 后续提问全部 SESSION_BUSY。
 test('askPeer：上游 abort 必须掐断这一跳（不能让它挂在对端）', async () => {
   // 一个永不应答的 peer 服务，只记录连接何时被关上
@@ -211,6 +211,60 @@ test('askPeer：上游 abort 必须掐断这一跳（不能让它挂在对端）
     setTimeout(() => controller.abort(), 50);
     await assert.rejects(pending, /已取消/, '上游取消要说清是取消，不能误报成超时');
     await waitUntil(() => disconnected, 3000);
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// ── 错误归因（2026-12-12 真实事故）────────────────────────────────────────────
+//
+// 对端跑一个部署任务超过 5 分钟，调用方收到的报错是「连不上，检查防火墙」，
+// 而对端其实已经把活干完了 —— 白排查一轮。根因是 fetch 把所有网络层失败都包成
+// 同一个 TypeError，而 client 只按 `instanceof TypeError` 归成"连不上"。
+// 现在按 err.cause.code 分开，这里逐个钉住，避免以后又合并回去。
+
+test('describeCallFailure：按 cause.code 给出不同结论', () => {
+  const fake = (code) => Object.assign(new TypeError('fetch failed'), { cause: { code } });
+  const url = 'http://192.168.3.44:5600/api/peer/ask';
+
+  assert.match(describeCallFailure(fake('ECONNREFUSED'), url, 280000), /端口没开/);
+  assert.match(describeCallFailure(fake('ENOTFOUND'), url, 280000), /主机名/);
+
+  // 这两类是"请求已送达"，文案里绝不能再出现"连不上"
+  const headers = describeCallFailure(fake('UND_ERR_HEADERS_TIMEOUT'), url, 280000);
+  assert.match(headers, /已接收请求/);
+  assert.match(headers, /不要据此认定它没做/);
+  assert.ok(!headers.includes('连不上'), `不该说"连不上"：${headers}`);
+
+  const reset = describeCallFailure(fake('UND_ERR_SOCKET'), url, 280000);
+  assert.match(reset, /中途断开/);
+  assert.ok(!reset.includes('连不上'), `不该说"连不上"：${reset}`);
+});
+
+test('askPeer：端口没开时准确报"端口没开"（回归：曾被说成防火墙拦了）', async () => {
+  // 59999 无监听：连接会立刻被拒（ECONNREFUSED），而不是超时
+  const url = 'http://127.0.0.1:59999';
+  await assert.rejects(
+    askPeer({ id: REMOTE.id, url, token: REMOTE.token }, { id: 'me' }, '在吗', { timeoutMs: 5000 }),
+    /端口没开/,
+    '端口没开要说端口没开，别让用户去查防火墙'
+  );
+});
+
+test('askPeer：对端中途断开要报"中途断开"，不能报"连不上"', async () => {
+  const server = http.createServer((req) => { req.socket.destroy(); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await assert.rejects(
+      askPeer({ id: REMOTE.id, url, token: REMOTE.token }, { id: 'me' }, '在吗', { timeoutMs: 5000 }),
+      (err) => {
+        assert.ok(!/连不上/.test(err.message), `中途断开不该说"连不上"：${err.message}`);
+        assert.match(err.message, /中途断开|已接收请求/);
+        return true;
+      }
+    );
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
