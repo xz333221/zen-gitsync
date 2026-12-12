@@ -36,6 +36,10 @@ import logger from '../ui/server/utils/logger.js';
 
 const MAX_QUESTION_CHARS = 4000;
 const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
+/** 异步任务结果在内存里留多久（结束后开始计时）。过期的任务查不到，但不会拖住内存。 */
+const TASK_TTL_MS = 60 * 60 * 1000;
+/** 内存里最多留多少个任务；超了淘汰最老的（先淘汰已结束的） */
+const MAX_TASKS = 50;
 const STARTED_AT = new Date().toISOString();
 /** 提问方自报字段的上限：够放下"Windows 11 (win32/x64)"这类标签，又不会把前缀撑爆。 */
 const FROM_FIELD_MAX = 64;
@@ -160,40 +164,40 @@ export function createPeerApp({
       // 新增字段只增不改 —— 老版本对端不认识它们，但继续靠上面那些字段工作。
       os: describePlatform(),
       shell: describeShell(),
-      capabilities: ['ask'],
+      // ask = 同步（跟着连接走）；task = 异步（接单即回，结果靠轮询）。
+      // 两者共用同一套会话闸，对端据此知道自己能提供哪些用法。
+      capabilities: ['ask', 'task'],
       startedAt: STARTED_AT
     });
   });
 
-  /**
-   * POST /api/peer/ask — 让本机 g ai 回答一个问题。
-   *
-   * body: { question: string, from?: string /* 提问方节点 id *\/
-   *         fromOs?: string /* 提问方自报的系统 label，如 "Ubuntu 22.04 (linux/x64)" *\/
-   *         fromName?: string /* 提问方昵称 *\/ }
-   * 返回: { ok, answer, sessionId, ms }
-   *
-   * fromOs / fromName 都是**可选**的：老版本提问方不会带，这时前缀里写"系统未知"。
-   * 两者只用于拼上下文前缀，不参与鉴权、不参与会话 key（key 仍只看 from）。
-   *
-   * 会话连续性：每个提问方在**本机**占一个会话（key = `in:<from>`），这样 A 问
-   * 第二句时 B 还记得第一句，但 A 和 C 的上下文不会串。这条会话不会永久续下去：
-   * 还在生成中 / 已被删 / 超过 PEER_SESSION_MAX_MESSAGES 条，都会换一条新的。
-   */
-  app.post('/api/peer/ask', async (req, res) => {
-    const question = String(req.body?.question || '').trim();
-    const from = String(req.body?.from || '').trim() || 'unknown';
-    if (!question) return res.status(400).json({ ok: false, error: 'question 不能为空' });
+  // ── 共用：问题预处理 / 跑一轮 ────────────────────────────────────────────
+  //
+  // ask（同步，跟着连接走）与 task（异步，不跟连接走）除了"谁来等结果"不同，
+  // 其余完全一致：同样要拼跨机器前缀、同样要挑一条不忙的会话。抽出来只写一遍，
+  // 否则两边的会话闸策略迟早会走偏。
+
+  /** 校验 + 拼前缀 + 选会话。抛出的 Error 带 status，交给调用方转成 HTTP 码。 */
+  async function prepareQuestion(body) {
+    const question = String(body?.question || '').trim();
+    const from = String(body?.from || '').trim() || 'unknown';
+    if (!question) {
+      const err = new Error('question 不能为空');
+      err.status = 400;
+      throw err;
+    }
     if (question.length > MAX_QUESTION_CHARS) {
-      return res.status(413).json({ ok: false, error: `问题过长（上限 ${MAX_QUESTION_CHARS} 字）` });
+      const err = new Error(`问题过长（上限 ${MAX_QUESTION_CHARS} 字）`);
+      err.status = 413;
+      throw err;
     }
 
     // 前缀放在问题之前交给本机 agent：它默认只把自己当"本机"，不告诉它这是跨机器
     // 提问、双方各是什么系统，模型就会按错误的那套命令写法回答（详见函数注释）。
     const prefix = buildPeerQuestionPrefix({
       from,
-      fromName: req.body?.fromName,
-      fromOs: req.body?.fromOs
+      fromName: body?.fromName,
+      fromOs: body?.fromOs
     });
     const questionForAgent = `${prefix}\n${question}`;
 
@@ -239,6 +243,128 @@ export function createPeerApp({
     }
     logger.info?.(`[peer] 收到提问 from=${from} len=${question.length}`);
 
+    return { from, questionForAgent, sessionKey, sessionId };
+  }
+
+  /** 真正跑一轮：交给本机 agent，并把新会话 id 写回映射。 */
+  async function runQuestion(prep, signal) {
+    const runner = typeof ask === 'function'
+      ? ask
+      : (args) => askLocalAgent({ ...args, port: getLocalPort(), timeoutMs });
+    const result = await runner({ question: prep.questionForAgent, sessionId: prep.sessionId, from: prep.from, signal });
+    if (result?.sessionId && result.sessionId !== prep.sessionId) {
+      await setSession(prep.sessionKey, result.sessionId).catch(() => {});
+    }
+    return result;
+  }
+
+  // ── 异步任务：接单即可，结果靠轮询 ──────────────────────────────────────
+  //
+  // 为什么需要它：同步 ask 把"任务要跑多久"绑在"一个 HTTP 连接能挂多久"上。
+  // 网络栈等不了那么久 —— Node 内置 fetch 的 undici headersTimeout 是 300s，
+  // 超过就先掐断连接，而真实任务（构建、部署、批量扫描）动辄几分钟到几十分钟。
+  // 2026-12-12 的事故就是对端把部署跑完了，调用方只收到一句"连不上"。
+  //
+  // 这里把两件事解耦：POST 只负责接单并立刻返回 taskId；任务在后台跑，**不绑
+  // res 的生命周期**（调用方断开 ≠ 这件事不做了）；GET 负责随时取结果。
+  const tasks = new Map();
+  let taskSeq = 0;
+
+  /** 过期清理 + 容量上限。任务只活在内存里，重启即清算，够用且不落盘。 */
+  function sweepTasks() {
+    const now = Date.now();
+    for (const [id, t] of tasks) {
+      if (t.finishedAt && now - t.finishedAt > TASK_TTL_MS) tasks.delete(id);
+    }
+    while (tasks.size > MAX_TASKS) {
+      const oldest = tasks.keys().next().value;
+      tasks.delete(oldest);
+    }
+  }
+
+  app.post('/api/peer/task', async (req, res) => {
+    let prep;
+    try {
+      prep = await prepareQuestion(req.body);
+    } catch (err) {
+      return res.status(err.status || 400).json({ ok: false, error: err.message });
+    }
+
+    const id = `task-${Date.now().toString(36)}-${++taskSeq}`;
+    const task = {
+      id,
+      status: 'running',
+      from: prep.from,
+      questionPreview: prep.questionForAgent.slice(0, 200),
+      startedAt: Date.now(),
+      finishedAt: null,
+      answer: '',
+      error: '',
+      sessionId: ''
+    };
+    tasks.set(id, task);
+    sweepTasks();
+
+    // 先回执，再跑：调用方拿到 taskId 后可以立刻去做别的，也可以断开
+    res.json({ ok: true, taskId: id, status: 'running', startedAt: task.startedAt });
+
+    // 故意不传 signal：这一单已经接下了，提问方断开不代表任务作废
+    runQuestion(prep, undefined)
+      .then((result) => {
+        task.status = 'done';
+        task.answer = result?.answer || '';
+        task.sessionId = result?.sessionId || '';
+      })
+      .catch((err) => {
+        task.status = 'error';
+        task.error = String(err?.message || err);
+      })
+      .finally(() => {
+        task.finishedAt = Date.now();
+      });
+  });
+
+  app.get('/api/peer/task/:id', (req, res) => {
+    const task = tasks.get(String(req.params?.id || ''));
+    if (!task) return res.status(404).json({ ok: false, error: '任务不存在或已过期' });
+
+    const base = {
+      ok: true,
+      taskId: task.id,
+      status: task.status,
+      from: task.from,
+      question: task.questionPreview,
+      startedAt: task.startedAt,
+      elapsedMs: (task.finishedAt || Date.now()) - task.startedAt
+    };
+    if (task.status === 'running') return res.json(base);
+    if (task.status === 'error') return res.json({ ...base, finishedAt: task.finishedAt, error: task.error });
+    return res.json({ ...base, finishedAt: task.finishedAt, answer: task.answer, sessionId: task.sessionId });
+  });
+
+  /**
+   * POST /api/peer/ask — 让本机 g ai 回答一个问题。
+   *
+   * body: { question: string, from?: string /* 提问方节点 id *\/
+   *         fromOs?: string /* 提问方自报的系统 label，如 "Ubuntu 22.04 (linux/x64)" *\/
+   *         fromName?: string /* 提问方昵称 *\/ }
+   * 返回: { ok, answer, sessionId, ms }
+   *
+   * fromOs / fromName 都是**可选**的：老版本提问方不会带，这时前缀里写"系统未知"。
+   * 两者只用于拼上下文前缀，不参与鉴权、不参与会话 key（key 仍只看 from）。
+   *
+   * 会话连续性：每个提问方在**本机**占一个会话（key = `in:<from>`），这样 A 问
+   * 第二句时 B 还记得第一句，但 A 和 C 的上下文不会串。这条会话不会永久续下去：
+   * 还在生成中 / 已被删 / 超过 PEER_SESSION_MAX_MESSAGES 条，都会换一条新的。
+   */
+  app.post('/api/peer/ask', async (req, res) => {
+    let prep;
+    try {
+      prep = await prepareQuestion(req.body);
+    } catch (err) {
+      return res.status(err.status || 400).json({ ok: false, error: err.message });
+    }
+
     // 提问方断开 = 这一轮没人要了：必须把本机那一轮一起掐掉。
     //
     // 场景（2026-11-09 实测）：本机工具层 ask_peer 到点后只是"本地不等了"，
@@ -256,13 +382,7 @@ export function createPeerApp({
     res.once('close', onCallerGone);
 
     try {
-      const runner = typeof ask === 'function'
-        ? ask
-        : (args) => askLocalAgent({ ...args, port: getLocalPort(), timeoutMs });
-      const result = await runner({ question: questionForAgent, sessionId, from, signal: controller.signal });
-      if (result?.sessionId && result.sessionId !== sessionId) {
-        await setSession(sessionKey, result.sessionId).catch(() => {});
-      }
+      const result = await runQuestion(prep, controller.signal);
       res.json({
         ok: true,
         answer: result?.answer || '',

@@ -23,7 +23,13 @@
 //    (含 token)。工具结果里一个字节都不能出去 —— 只投影 id/name/url,与 agent_mcp_servers
 //    不回 headers 值是同一条规矩。
 import { PEERS_FILE } from '../paths.js';
-import { listPeerStatus, askPeerByRef } from '../../peer/client.js';
+import {
+  listPeerStatus,
+  askPeerByRef,
+  runPeerTaskByRef,
+  submitPeerTaskByRef,
+  peerTaskByRef
+} from '../../peer/client.js';
 import { readState } from '../../peer/store.js';
 import { asString, asInt, asBool, truncate } from '../util.js';
 
@@ -162,6 +168,137 @@ export const peerTools = [
             + '先用 peers_list 看谁在线、error 是什么原因(令牌不匹配 / 地址写错 / 对端没开 peer),再决定要不要重试。'
             + '另外先看 error 的措辞:若写的是「已接收请求但没返回完整响应」或「连接中途断开」,说明**请求已经送达**、'
             + '对端可能已经把活干完了,只是回执没回来 —— 这种情况先别重复下发,改成问它「刚才那件事做完了吗」核对结果。',
+        };
+      }
+    },
+  },
+  {
+    name: 'peer_task',
+    description:
+      '把一件事**提交**给对端,并在本工具内轮询等结果 —— 适合要跑几分钟的事(构建、部署、批量检查、跑测试)。'
+      + '与 peer_ask 的区别:peer_ask 是同步问一句,受 HTTP 连接寿命限制(约 300 秒就会被网络栈掐断);'
+      + 'peer_task 是「接单 + 轮询」,提交方断开也不影响任务在对端继续跑完。'
+      + '⚠️ 如果返回 `pending: true`,说明任务**已经在对端跑着**、只是还没结束 —— 不要重复提交,'
+      + '用 peer_task_status 带同一个 task_id 继续查。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: {
+          type: 'string',
+          description: '要对方做的事,写成完整一句(它看不到你这边的会话)',
+        },
+        peer: { type: 'string', description: '对端的 id 或昵称;只有一台对端时可省略' },
+        wait_seconds: {
+          type: 'integer',
+          description: '在本工具内最多等多久拿结果,默认 300 秒(上限 900)。传 0 = 只提交,立刻返回 task_id',
+        },
+      },
+      required: ['question'],
+    },
+    async handler(args, ctx) {
+      const question = asString(args?.question);
+      if (!question) return { error: '需要 question(要对方做的事)。' };
+      const ref = asString(args?.peer);
+      const waitSeconds = asInt(args?.wait_seconds, 300, { min: 0, max: 900 });
+      const startedAt = Date.now();
+
+      if (waitSeconds === 0) {
+        const { peer, taskId } = await submitPeerTaskByRef(ref, question);
+        return {
+          source: 'live',
+          ran: false,
+          pending: true,
+          task_id: taskId,
+          peer: { id: peer.id || '', name: peer.name || ref || '', url: peer.url || '' },
+          note: '已提交,任务在对端后台执行。用 peer_task_status 带上这个 task_id 查结果。',
+        };
+      }
+
+      try {
+        const result = await runPeerTaskByRef(ref, question, {
+          timeoutMs: waitSeconds * 1000,
+          signal: ctx?.signal,
+        });
+        const peer = result.peer || {};
+        return {
+          source: 'live',
+          ran: true,
+          pending: false,
+          task_id: result.taskId,
+          peer: { id: peer.id || '', name: peer.name || ref || '', url: peer.url || '' },
+          elapsed_ms: Date.now() - startedAt,
+          answer: truncate(String(result?.answer || '').trim(), 12000, 10000),
+        };
+      } catch (err) {
+        // pending = 任务还在跑，不是失败。这两件事必须分开说，否则会重复下发同一件事。
+        if (err?.pending) {
+          return {
+            source: 'live',
+            ran: false,
+            pending: true,
+            task_id: err.taskId || null,
+            elapsed_ms: Date.now() - startedAt,
+            error: String(err?.message || err),
+            note: '任务**还在对端执行**,不要重复提交。用 peer_task_status 带同一个 task_id 继续查。',
+          };
+        }
+        return {
+          source: 'live',
+          ran: false,
+          pending: false,
+          task_id: err?.taskId || null,
+          elapsed_ms: Date.now() - startedAt,
+          error: String(err?.message || err),
+          note: '这一单没有拿到结果。先看 error 的措辞:说「端口没开 / 主机名」是通道问题,'
+            + '说「已接收请求」「中途断开」则请求已经送达、对端可能做过,先问它「刚才那件事做完了吗」核对。',
+        };
+      }
+    },
+  },
+  {
+    name: 'peer_task_status',
+    description:
+      '查一个**已经提交**的跨机器任务(peer_task 返回的 task_id)现在到哪一步了:'
+      + 'running / done / error。任务结束后一小时内可查;对端重启过就查不到了(结果只在内存里)。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task_id: { type: 'string', description: 'peer_task 返回的 task_id' },
+        peer: { type: 'string', description: '对端的 id 或昵称;只有一台对端时可省略' },
+      },
+      required: ['task_id'],
+    },
+    async handler(args) {
+      const taskId = asString(args?.task_id);
+      if (!taskId) return { error: '需要 task_id。' };
+      const ref = asString(args?.peer);
+      try {
+        const state = await peerTaskByRef(ref, taskId);
+        const running = state?.status === 'running';
+        return {
+          source: 'live',
+          task_id: taskId,
+          status: state?.status || 'unknown',
+          ran: state?.status === 'done',
+          pending: running,
+          elapsed_ms: typeof state?.elapsedMs === 'number' ? state.elapsedMs : null,
+          answer: state?.status === 'done' ? truncate(String(state?.answer || '').trim(), 12000, 10000) : '',
+          error: state?.status === 'error' ? String(state.error || '') : '',
+          note: running
+            ? '还在跑。隔一会儿再查,不要重复提交同一件事。'
+            : state?.status === 'error'
+              ? '任务失败了,看 error。'
+              : '',
+        };
+      } catch (err) {
+        return {
+          source: 'live',
+          task_id: taskId,
+          status: 'unknown',
+          ran: false,
+          error: String(err?.message || err),
+          note: '查不到这个任务可能是:task_id 写错、已过保留期(1 小时)、或对端重启过。'
+            + '这种情况再去问对端「刚才那件事做完了吗」,别直接重发。',
         };
       }
     },

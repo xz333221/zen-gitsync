@@ -37,7 +37,7 @@ process.env.HOME = sandboxHome;
 await fs.mkdir(path.join(sandboxHome, '.zen-gitsync'), { recursive: true });
 
 const { createPeerApp } = await import('./server.js');
-const { listPeerStatus, askPeer, describeCallFailure } = await import('./client.js');
+const { listPeerStatus, askPeer, describeCallFailure, runPeerTaskByRef } = await import('./client.js');
 const { writeState } = await import('./store.js');
 const { PEERS_FILE } = await import('../paths.js');
 
@@ -265,6 +265,42 @@ test('askPeer：对端中途断开要报"中途断开"，不能报"连不上"', 
         return true;
       }
     );
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+// 异步任务闭环：客户端提交 → 服务端接单 → 客户端轮询 → 拿到答案。
+// 这两半是分别测的，这里让它们真的对接一次 —— 协议两端对不上（路径、字段名、
+// taskId 写法）在单侧测试里是看不出来的。
+test('异步任务闭环：提交、轮询、取回答案', async () => {
+  const sessions = new Map();
+  const app = createPeerApp({
+    self: REMOTE,
+    getLocalPort: () => 1234,
+    getVersion: () => '9.9.9',
+    ask: async () => {
+      await new Promise((r) => setTimeout(r, 150));
+      return { answer: '部署完成：955 页', sessionId: 'sess-int', ms: 150 };
+    },
+    getSession: async (k) => sessions.get(k) || '',
+    setSession: async (k, v) => { sessions.set(k, v); },
+    getSessionStats: async () => ({ messages: 0 }),
+    clearSession: async (k) => { sessions.delete(k); }
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  await registerPeer({ url, token: REMOTE.token });
+  try {
+    const result = await runPeerTaskByRef('远端服务器', '跑一下部署', {
+      timeoutMs: 5000,
+      intervalMs: 50
+    });
+    assert.match(result.taskId, /^task-/);
+    assert.equal(result.status, 'done');
+    assert.equal(result.answer, '部署完成：955 页');
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));

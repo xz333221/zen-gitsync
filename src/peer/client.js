@@ -264,3 +264,153 @@ export async function askPeerByRef(ref, question, opts = {}) {
 export async function lastSessionIdOf(peerId) {
   return getSessionId(`out:${peerId}`);
 }
+
+// ── 异步任务（提交 + 轮询）─────────────────────────────────────────────────
+//
+// 同步 askPeer 的问题：调用方要一直挂着连接等结果，而连接等不了那么久
+// （undici 的 headersTimeout 是 300s）。构建、部署这类几分钟起步的活，
+// 走同步只会得到"对端可能还在跑"这种半截结论。
+// 异步任务把两件事拆开：submit 只接单，结果用同一个 taskId 反复查。
+
+/** 轮询间隔：够快地看到状态变化，又不至于把对端问烦 */
+export const TASK_POLL_INTERVAL_MS = 3000;
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error('提问已取消'));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error('提问已取消'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener?.('abort', onAbort, { once: true });
+  });
+}
+
+/**
+ * 把一个问题提交给对端，立刻拿回 taskId（不等它做完）。
+ *
+ * @param {object} peer peers.json 里的一条
+ * @param {object} self 本机身份
+ * @param {string} question
+ */
+export async function submitPeerTask(peer, self, question) {
+  const data = await callPeer(`${peer.url}/api/peer/task`, {
+    method: 'POST',
+    token: peer.token,
+    body: {
+      question,
+      from: self?.id || '',
+      fromOs: describePlatform().label,
+      fromName: self?.name || ''
+    },
+    // 只是接单：这一步不该等，等久了说明对端根本没在正常响应
+    timeoutMs: INFO_TIMEOUT_MS
+  });
+  // 注意：不要把 taskId 写进 sessions 映射 —— 那是 agent 会话 id 的位置，
+  // 混进来会让"与某对端的上一次会话"返回一个查不到的任务号。
+  return data;
+}
+
+/** 查一次任务状态。status 可能是 running / done / error。 */
+export async function fetchPeerTask(peer, taskId) {
+  return callPeer(`${peer.url}/api/peer/task/${encodeURIComponent(taskId)}`, {
+    token: peer.token,
+    timeoutMs: INFO_TIMEOUT_MS
+  });
+}
+
+/**
+ * 反复查同一个 taskId 直到它结束。
+ *
+ * 超时**不等于任务没做** —— 对端可能还在跑，这一点必须写进错误里，
+ * 否则又回到"报错说没做成、其实做完了"的老问题上（2026-12-12 的教训）。
+ *
+ * @param {object} peer
+ * @param {string} taskId
+ * @param {{timeoutMs?:number, intervalMs?:number, signal?:AbortSignal, onTick?:(s:object)=>void}} [opts]
+ */
+export async function waitPeerTask(peer, taskId, {
+  timeoutMs = 30 * 60 * 1000,
+  intervalMs = TASK_POLL_INTERVAL_MS,
+  signal,
+  onTick
+} = {}) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const state = await fetchPeerTask(peer, taskId);
+    onTick?.(state);
+    if (state?.status === 'done') return state;
+    if (state?.status === 'error') throw new Error(`对端任务失败：${state.error || '未知错误'}`);
+
+    if (Date.now() >= deadline) {
+      const err = new Error(
+        `任务 ${taskId} 在 ${Math.round(timeoutMs / 1000)}s 内没有结束（对端可能仍在执行，`
+        + '别重复提交，拿同一个 taskId 再查）'
+      );
+      err.taskId = taskId;
+      err.pending = true;
+      throw err;
+    }
+    await sleep(Math.min(intervalMs, Math.max(200, deadline - Date.now())), signal);
+  }
+}
+
+/**
+ * 按 id 或昵称提交异步任务（工具层入口）。
+ *
+ * @param {string} ref 对端 id 或昵称；空 = 只有一台对端时自动选它
+ * @param {string} question
+ * @param {{timeoutMs?:number, intervalMs?:number, signal?:AbortSignal, onTick?:Function}} [opts]
+ */
+export async function runPeerTaskByRef(ref, question, opts = {}) {
+  const peer = await resolvePeerRef(ref);
+  const self = (await ensureSelf()).self;
+  const receipt = await submitPeerTask(peer, self, question);
+  if (!receipt?.taskId) throw new Error('对端没有返回 taskId（对端版本可能不支持异步任务，改用 peer_ask）');
+  const state = await waitPeerTask(peer, receipt.taskId, opts);
+  return { peer, taskId: receipt.taskId, ...state };
+}
+
+/** 单独提交（不等待），给"先提交、稍后再查"的用法。 */
+export async function submitPeerTaskByRef(ref, question) {
+  const peer = await resolvePeerRef(ref);
+  const self = (await ensureSelf()).self;
+  const receipt = await submitPeerTask(peer, self, question);
+  return { peer, ...receipt };
+}
+
+/** 按 id/昵称查一次任务状态（工具层入口）。 */
+export async function peerTaskByRef(ref, taskId) {
+  const peer = await resolvePeerRef(ref);
+  return { peer, ...(await fetchPeerTask(peer, taskId)) };
+}
+
+/** ref（id 或昵称，空 = 唯一那台）→ peers.json 里的完整条目（含令牌）。 */
+async function resolvePeerRef(ref) {
+  const key = String(ref || '').trim();
+  let peer = key ? await findPeer(key) : null;
+  if (!peer && !key) {
+    const all = await listPeers();
+    if (all.length === 1) {
+      peer = await findPeer(all[0].url);
+    } else if (all.length > 1) {
+      throw new Error(`有多台对端，请指定 peer：${all.map((p) => p.name).join(' / ')}`);
+    }
+  }
+  if (!peer) {
+    const all = await listPeers();
+    throw new Error(all.length
+      ? `没有名为「${key}」的对端。现有：${all.map((p) => p.name).join(' / ')}`
+      : '还没有登记任何对端。在**对端机器**上开 `g peer on`，拿到它的地址和令牌后，在这台机器上执行 `g peer add <昵称> <地址> --token <令牌>`。');
+  }
+  if (!peer.url || !peer.token) throw new Error(`对端「${peer.name}」缺少地址或令牌，请重新 \`g peer add\``);
+  return peer;
+}
+

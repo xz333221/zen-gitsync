@@ -69,7 +69,8 @@ test('info 带令牌可读，且不返回项目清单/路径', async () => {
     assert.equal(data.ok, true);
     assert.equal(data.id, SELF.id);
     assert.equal(data.version, '2.18.27');
-    assert.deepEqual(data.capabilities, ['ask']);
+    // 能力清单只增不改：老版本客户端只认 ask，看到 task 会忽略，不影响它们工作
+    assert.deepEqual(data.capabilities, ['ask', 'task']);
     // 系统标识：只能由这台机器自报，对端没法从网络读出来
     assert.equal(data.os.platform, process.platform);
     assert.equal(data.os.arch, process.arch);
@@ -365,3 +366,103 @@ test('绑定的会话已经不存在时自动换新会话（不再永久回「�
     await close();
   }
 });
+
+// ── 异步任务（2026-12-12）────────────────────────────────────────────────────
+//
+// 同步 ask 把"任务要跑多久"绑在"HTTP 连接能挂多久"上：超过网络栈的 300s 就被掐断，
+// 而真实任务（构建、部署）常常要几分钟 —— 对端跑完了，调用方只收到一句"连不上"。
+// 异步任务把"接单"和"取结果"拆开，这里守的是它最关键的性质：
+// **调用方断开 ≠ 这件事不做了**。
+
+const TASK_HEADERS = { Authorization: `Bearer ${SELF.token}`, 'Content-Type': 'application/json' };
+
+/** 反复查直到任务结束（不依赖固定 sleep，跑多快都不会 flaky） */
+async function pollTask(url, taskId, tries = 100) {
+  for (let i = 0; i < tries; i++) {
+    const res = await fetch(`${url}/api/peer/task/${taskId}`, { headers: TASK_HEADERS });
+    const data = await res.json();
+    if (data.status !== 'running') return data;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error('任务一直没有结束');
+}
+
+test('异步任务：POST 立刻回 taskId，轮询能拿到结果', async () => {
+  const { app } = makeApp({
+    ask: async ({ signal }) => {
+      assert.equal(signal, undefined, '异步任务不该跟着提交方的连接一起被取消');
+      return { answer: '部署完成', sessionId: 'sess-task', ms: 1 };
+    }
+  });
+  const { url, close } = await serve(app);
+  try {
+    const res = await fetch(`${url}/api/peer/task`, {
+      method: 'POST',
+      headers: TASK_HEADERS,
+      body: JSON.stringify({ question: '跑一下部署', from: 'node-task' })
+    });
+    assert.equal(res.status, 200);
+    const receipt = await res.json();
+    assert.equal(receipt.ok, true);
+    assert.match(receipt.taskId, /^task-/);
+
+    const done = await pollTask(url, receipt.taskId);
+    assert.equal(done.status, 'done');
+    assert.equal(done.answer, '部署完成');
+    assert.equal(done.sessionId, 'sess-task');
+    assert.ok(done.elapsedMs >= 0);
+  } finally {
+    await close();
+  }
+});
+
+test('异步任务：提交方断开连接，任务照样跑完（核心语义）', async () => {
+  let finished = false;
+  const { app } = makeApp({
+    ask: async () => {
+      await new Promise((r) => setTimeout(r, 250));
+      finished = true;
+      return { answer: '照跑不误', sessionId: 'sess-keep', ms: 250 };
+    }
+  });
+  const { url, close } = await serve(app);
+  try {
+    // 用 http.request 手动发：拿到回执后立刻把 socket 掐掉，模拟"调用方等不及走了"
+    const taskId = await new Promise((resolve, reject) => {
+      const req = http.request(
+        `${url}/api/peer/task`,
+        { method: 'POST', headers: TASK_HEADERS },
+        (res) => {
+          let body = '';
+          res.on('data', (c) => { body += c; });
+          res.on('end', () => {
+            req.destroy();
+            try { resolve(JSON.parse(body).taskId); } catch (err) { reject(err); }
+          });
+        }
+      );
+      req.on('error', reject);
+      req.end(JSON.stringify({ question: '跑一次部署', from: 'node-drop' }));
+    });
+    assert.ok(taskId, '掐连接之前应该先拿到 taskId');
+
+    const done = await pollTask(url, taskId);
+    assert.equal(done.status, 'done', '提交方走了，任务也要跑完');
+    assert.equal(done.answer, '照跑不误');
+    assert.equal(finished, true);
+  } finally {
+    await close();
+  }
+});
+
+test('异步任务：查不存在的 id 返回 404', async () => {
+  const { app } = makeApp();
+  const { url, close } = await serve(app);
+  try {
+    const res = await fetch(`${url}/api/peer/task/task-nope`, { headers: TASK_HEADERS });
+    assert.equal(res.status, 404);
+  } finally {
+    await close();
+  }
+});
+
