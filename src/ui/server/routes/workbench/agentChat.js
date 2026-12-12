@@ -86,6 +86,60 @@ async function resolveMaxToolIterations() {
 
 // ── 系统提示词构建 ──────────────────────────────────────────
 // 与 CLI agent.js 的 buildSystemPrompt 保持一致，但标注来源为 Web 端
+
+/**
+ * 「编排台左栏此刻选中的项目」→ 请求副本里的一段说明（不落会话历史）。
+ *
+ * 要解决的问题（2026-12-12 用户问的）：主 Agent 控制台常驻在窗口里，它的会话 cwd
+ * 是 g ui 进程的启动目录 —— hub 上就是 `C:\Users\xuze`，一个非 Git 目录，
+ * 跟左栏点谁毫无关系。于是用户说「这个项目」「这儿」时，模型只能靠 list_projects
+ * 猜一遍；猜错就整段答偏。
+ *
+ * 为什么不把它写进 session.messages：焦点是**界面此刻的状态**，下一轮用户换了选择，
+ * 历史里那条旧焦点会继续误导模型（同 dirStatusBlock / 工作区快照的口径：只进副本）。
+ *
+ * 输入按不可信数据处理：路径与名称都可能来自用户自建目录，去掉换行并截断，
+ * 免得一行文件名把提示词结构顶坏。
+ *
+ * @returns {string} 空串 = 没有焦点（"全部项目"），调用方直接跳过
+ */
+export function buildWorkspaceFocusBlock({ path: focusPath = '', name = '', cwd = '', locale = '' } = {}) {
+  const target = String(focusPath || '').replace(/[\r\n]/g, ' ').trim().slice(0, 512);
+  if (!target) return '';
+  const blank = s => String(s || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
+  const label = String(name || '').replace(/\s+/g, ' ').replace(/[\r\n]/g, ' ').trim().slice(0, 120)
+    || target.replace(/\\/g, '/').split('/').filter(Boolean).pop()
+    || target;
+  const here = String(cwd || '').replace(/[\r\n]/g, ' ').trim().slice(0, 512);
+  const isCwd = Boolean(here) && blank(here) === blank(target);
+  const zh = !String(locale || '').startsWith('en');
+
+  if (zh) {
+    return [
+      '## 用户当前在看的项目（界面焦点，不等于你的工作目录）',
+      `- 名称：${label}`,
+      `- 路径：${target}`,
+      '',
+      '用户说「这个项目」「这儿」「它」时，指的就是它。',
+      isCwd
+        ? '它正是你当前的工作目录，相对路径可以直接用。'
+        : `注意：你当前的工作目录是 \`${here || '(未设置)'}\`，**不是它** —— 要动它的文件请用绝对路径，或在命令里显式 cd 过去。`,
+      '要了解它的现状，用 `git -C <该路径> status / log`，或看它名下的任务与执行记录；不要凭目录名猜内容。'
+    ].join('\n');
+  }
+  return [
+    '## Project the user is currently looking at (UI focus, not your working directory)',
+    `- name: ${label}`,
+    `- path: ${target}`,
+    '',
+    'When the user says "this project" / "here" / "it", that is what they mean.',
+    isCwd
+      ? 'It is your current working directory, so relative paths work as usual.'
+      : `Note: your working directory is \`${here || '(unset)'}\`, **not this one** — use absolute paths, or cd into it explicitly.`,
+    'Inspect it with `git -C <path> status / log`, or look at its tasks and job history; do not guess from the folder name.'
+  ].join('\n');
+}
+
 function buildWebSystemPrompt({ cwd, locale, toolCount = TOOL_DEFINITIONS.length }) {
   const zh = !String(locale || '').startsWith('en');
   const now = new Date().toLocaleString();
@@ -388,7 +442,7 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
 // 分流、摘要注进请求副本（agentParity.test.js 有守卫）。
 //
 // 返回: { aborted: boolean }
-export async function runAgentTurn({ session, model, userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
+export async function runAgentTurn({ session, model, userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', workspaceFocusBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
   const ctx = { cwd, locale, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus };
 
   // 本入口没有注入实现的工具**不下发**（见 tools.js 的 GUI_ONLY_TOOL_NAMES）。
@@ -501,7 +555,7 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
     const messages = prepareRequestMessages(session.messages, { locale, ...budget });
     // 请求级上下文：用户固定提示词 + 工作区状态快照 + 常用目录状态 + 当前打开的文档
     // + 本轮附件路径 + 扩展层摘要（只改副本，不落 session.messages，下一轮不重复累积）
-    injectRequestContext(messages, { cwd, openFilePath, docNote, attachments, locale, workspaceBlock, dirStatusBlock, promptSection: userPromptSection, dispatchPolicySection, extensionSection: extensionPromptSuffix(extensions, locale) });
+    injectRequestContext(messages, { cwd, openFilePath, docNote, attachments, locale, workspaceBlock, dirStatusBlock, workspaceFocusBlock, promptSection: userPromptSection, dispatchPolicySection, extensionSection: extensionPromptSuffix(extensions, locale) });
 
     // 上下文占用：在**请求发出去之前**量一次，发给 UI 画圆环。
     // 为什么必须在发之前：provider 的真实 usage（input_tokens）要等响应回来才有，
@@ -835,7 +889,7 @@ function summarizeArgs(name, args) {
 // 附件为什么只给路径、不给内容：见 utils/agentAttachments.js 的头注释 —— 非图片附件
 // 由服务端落盘，模型自己用 read / grep 按需取，比把几百 KB 文本内联进消息省得多。
 // 快照块同理,只给摘要与目录路径,板块正文由模型按需读。
-export function injectRequestContext(messages, { cwd, openFilePath, docNote = '', attachments = [], locale, workspaceBlock = '', dirStatusBlock = '', promptSection = '', dispatchPolicySection = '', extensionSection = '' }) {
+export function injectRequestContext(messages, { cwd, openFilePath, docNote = '', attachments = [], locale, workspaceBlock = '', dirStatusBlock = '', workspaceFocusBlock = '', promptSection = '', dispatchPolicySection = '', extensionSection = '' }) {
   if (!Array.isArray(messages)) return;
   const en = String(locale || '').startsWith('en');
 
@@ -844,6 +898,12 @@ export function injectRequestContext(messages, { cwd, openFilePath, docNote = ''
   // ⓪ 工作区状态快照（七个板块的摘要 + 落盘目录）。由 aiContext 生成，只在这个副本里。
   if (typeof workspaceBlock === 'string' && workspaceBlock.trim()) {
     parts.push(workspaceBlock.trim());
+  }
+
+  // ⓪' 编排台左栏此刻选中的项目（界面焦点，不是工作目录）。只在这个副本里 ——
+  //    落进历史的话，下一轮用户换了选择，模型还会拿旧焦点当"这个项目"。
+  if (typeof workspaceFocusBlock === 'string' && workspaceFocusBlock.trim()) {
+    parts.push(workspaceFocusBlock.trim());
   }
 
   // ① 常用目录那批目录的 Git 状态（切换工作目录弹窗里的追问才有）。

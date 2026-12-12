@@ -46,6 +46,7 @@ import { useIconFallback } from '@/composables/useIconFallback'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import { useWorkbenchProjects } from '@/composables/useWorkbenchProjects'
 import { useOrchestrator } from '@/composables/useOrchestrator'
+import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import WorkbenchProjectPanel from './WorkbenchProjectPanel.vue'
 import WorkbenchKanban from './WorkbenchKanban.vue'
 import OrchestratorConsole from './OrchestratorConsole.vue'
@@ -166,6 +167,21 @@ const selectedProject = computed<ProjectSummary | null>(() => {
   if (!selectedKey.value) return null
   return projects.value.find(p => p.key === selectedKey.value) || null
 })
+
+/**
+ * 把「此刻选中的项目」同步给 g ai 面板（2026-12-12）。
+ *
+ * 为什么要专门同步：主 Agent 控制台常驻在窗口里，它的会话 cwd 是进程启动目录
+ * （hub 上是 `C:\Users\xuze`，非 Git 仓库），跟左栏点谁毫无关系。用户说「这个项目」
+ * 「这儿」时指的分明是选中的那一个，模型却只能靠 list_projects 猜。
+ * 这条只进**请求副本**（不落会话历史），见 stores/workspaceFocus.ts。
+ */
+const workspaceFocus = useWorkspaceFocusStore()
+watch(selectedProject, (p) => {
+  workspaceFocus.set(p ? { path: p.path, name: p.name } : null)
+}, { immediate: true })
+// 离开看板就清空：否则在别的板块问「这个项目」会指到上一次看板的选择
+onBeforeUnmount(() => workspaceFocus.clear())
 
 /**
  * 看板头部那枚项目图标（2026-10-13，用户：「中间这一块上边也把图标显示出来吧」）。

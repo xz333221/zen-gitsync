@@ -26,7 +26,7 @@
 import path from 'node:path';
 import { asyncRoute, HttpError } from '../../utils/asyncRoute.js';
 import { agentSessionStore, searchAgentSessions } from './agentSessionStore.js';
-import { runAgentTurn } from './agentChat.js';
+import { runAgentTurn, buildWorkspaceFocusBlock } from './agentChat.js';
 import { runExternalTurn } from './runExternalTurn.js';
 import { normalizeAgentEngine, isExternalEngine, engineLabel } from './agentEngines.js';
 import { saveAgentAttachments, MAX_ATTACHMENTS } from '../../utils/agentAttachments.js';
@@ -684,6 +684,21 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
     // 界面上那段自动解读的原文：用户说"那第二个呢"时指的就是它（详见 injectRequestContext）
     const dirSummary = String(req.body?.dirSummary || '').trim().slice(0, 2000);
 
+    // 编排台左栏此刻选中的项目（界面焦点；见 buildWorkspaceFocusBlock）。
+    // 按不可信数据处理：只收字符串、去换行、截断 —— 名称来自用户自建目录，
+    // 一行文件名不该有能力顶坏提示词结构。这里只做形状校验，拼块在下面（需要 locale / cwd）。
+    const focusRaw = req.body?.workspaceFocus;
+    const workspaceFocus = (() => {
+      const path = typeof focusRaw?.path === 'string'
+        ? focusRaw.path.replace(/[\r\n]/g, ' ').trim().slice(0, 512)
+        : '';
+      if (!path) return null;
+      const name = typeof focusRaw?.name === 'string'
+        ? focusRaw.name.replace(/\s+/g, ' ').replace(/[\r\n]/g, ' ').trim().slice(0, 120)
+        : '';
+      return { path, name };
+    })();
+
     // SSE 头
     res.set({
       'Content-Type': 'text/event-stream',
@@ -1048,6 +1063,16 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         }
       }
 
+      // 编排台左栏此刻选中的项目（界面焦点）。只进**请求副本 / prompt 前缀**，
+      // 不落会话历史：焦点是界面当下的状态，落库后用户换了选择，旧焦点会继续误导模型。
+      // 空串 = 没有焦点（"全部项目"），两条引擎链路的行为与改造前逐字节一致。
+      const workspaceFocusBlock = buildWorkspaceFocusBlock({
+        path: workspaceFocus?.path || '',
+        name: workspaceFocus?.name || '',
+        cwd,
+        locale,
+      });
+
       // 用户固定提示词（g ai 默认提示词 + 派发提示词，见 chatPrompts.js）。
       // 在这里解析**一次**、两条引擎链路共用：内置引擎走请求副本（runAgentTurn 的
       // promptSection），外部 CLI 引擎没有副本可注入，只能拼进 prompt 前缀。
@@ -1154,6 +1179,10 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         if (dirStatusBlock) {
           promptPrefix = promptPrefix ? `${dirStatusBlock}\n\n${promptPrefix}` : dirStatusBlock;
         }
+        // 编排台选中的项目（界面焦点）：与内置引擎同一份字符串，只是注入通道不同
+        if (workspaceFocusBlock) {
+          promptPrefix = promptPrefix ? `${workspaceFocusBlock}\n\n${promptPrefix}` : workspaceFocusBlock;
+        }
         // 宿主的当前上下文说明（思维导图页的导图格式约定）。外部引擎那边 openFilePath
         // 根本传不进去，所以这类"宿主才知道的约定"只能走前缀。
         if (docNote) {
@@ -1200,6 +1229,8 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           docNote,
           attachments,
           dirStatusBlock,
+          // 编排台左栏选中的项目（请求副本注入，不落历史）
+          workspaceFocusBlock,
           signal: abortController.signal,
           send,
           onChild: (child) => { activeChild = child; },

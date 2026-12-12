@@ -110,6 +110,14 @@ export interface AgentSendOptions {
   /** 派发时是否附上编排台的预设提示词 */
   dispatchUseDefaultPrompt?: boolean
   /**
+   * 编排台左栏此刻选中的项目（请求级注入，不进会话历史）。
+   *
+   * 主 Agent 控制台的会话 cwd 是进程启动目录（hub 上是 `C:\Users\xuze`，非 Git 仓库），
+   * 跟左栏点谁无关；用户说「这个项目 / 这儿」时指的却是选中的那一个。
+   * 写者只有 WorkbenchBoard，读的是 AgentView 发送时取一次（见 stores/workspaceFocus.ts）。
+   */
+  workspaceFocus?: { path: string; name?: string }
+  /**
    * 内部标记：本次发送要落到哪个会话（默认 = 当前会话）。
    * 队列接棒时必须带上它：用户可能已经切到别的会话，而排队那条是**原会话**的事 ——
    * 不指定的话 sendMessage 会按"当前会话"去找 run，把消息发进别人家的会话。
@@ -1436,6 +1444,16 @@ export function useAgentChat() {
       // 常用目录对话：把"那批目录的状态 + 界面上那段解读"带给服务端（同样只进请求副本）
       ...(options.dirStatus?.length ? { dirStatus: options.dirStatus } : {}),
       ...(options.dirSummary ? { dirSummary: options.dirSummary } : {}),
+      // 编排台左栏选中的项目：用户说"这个项目 / 这儿"时模型要对得上号。
+      // 没选中（"全部项目"）就不带 —— 其它入口的请求体与改造前逐字节一致。
+      ...(options.workspaceFocus?.path
+        ? {
+          workspaceFocus: {
+            path: options.workspaceFocus.path,
+            name: options.workspaceFocus.name || ''
+          }
+        }
+        : {}),
       // 主 Agent 控制台：允许这一轮对话调用 dispatch_task 派发工作台任务，
       // 并把界面上选好的执行器 / 预设提示词勾选一并带上（服务端拿它当工具的默认值）。
       // 只在显式开启时才出现在请求体里 —— 其它入口（智能体页、编辑器面板）的请求

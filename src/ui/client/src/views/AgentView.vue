@@ -31,6 +31,7 @@ import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
 import 'zen-ai-chat-ui/style.css'
 import { useConfigStore } from '@/stores/configStore'
 import { useGitStore } from '@/stores/gitStore'
+import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
 import { useAgentIdentity } from '@/composables/useAgentIdentity'
@@ -373,7 +374,14 @@ const presetQuestions = computed(() => resolveAgentPresets(
 async function onSend(payload: { text: string; files: any[] }) {
   const openFilePath = contextDismissed.value ? undefined : (props.contextFilePath || undefined)
   const docNote = contextDismissed.value ? undefined : (props.contextNote || undefined)
+  const workspaceFocus = useWorkspaceFocusStore()
   const ctx = {
+    ...(openFilePath ? { openFilePath } : {}),
+    ...(docNote ? { docNote } : {}),
+    // 看板左栏此刻选中的项目：用户说"这个项目 / 这儿"时模型要对得上号。
+    // 主 Agent 控制台的会话 cwd 是进程启动目录，跟左栏点谁无关（见 stores/workspaceFocus.ts）。
+    // 没选中（"全部项目"）时整条不出现 —— 其它入口的请求体保持原样。
+    ...(workspaceFocus.forRequest ? { workspaceFocus: workspaceFocus.forRequest } : {}),
     ...(openFilePath ? { openFilePath } : {}),
     ...(docNote ? { docNote } : {}),
     // 派活能力：只有内置 g ai 认识 dispatch_task（外部 CLI 自带工具集，不认识它）。
