@@ -2870,6 +2870,8 @@ export default {
   '@MINDMAP:新建': '新建',
   '@MINDMAP:从MD导入': '从MD导入',
   '@MINDMAP:复制MD': '复制MD',
+  '@MINDMAP:在线版': '在线版',
+  '@MINDMAP:在新窗口打开在线版': '在新窗口打开在线版',
   '@MINDMAP:保存': '保存',
   '@MINDMAP:文件列表': '文件列表',
   '@MINDMAP:个目录': '{n} 个目录',

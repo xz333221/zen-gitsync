@@ -573,6 +573,26 @@ function formatSize(bytes: number): string {
           </template>
           {{ $t('@MINDMAP:保存') }}
         </el-button>
+        <!--
+          迁移出口：本地思维导图板块将来由在线版接管（2026-12-12 用户定的方向）。
+          放工具栏末尾而不是空态里 —— 一旦打开文件，空态就消失了，而"去哪儿"这件事
+          任何时候都该看得见。外链一律 target=_blank + rel=noopener。
+        -->
+        <a
+          class="mm-web-link"
+          href="https://mindmap.flowdash.cn/"
+          target="_blank"
+          rel="noopener noreferrer"
+          :title="$t('@MINDMAP:在新窗口打开在线版') + ' · mindmap.flowdash.cn'"
+        >
+          <!-- external-link.svg（Tabler icons，MIT） -->
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+            <path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" />
+            <path d="M11 13l9 -9" />
+            <path d="M15 4h5v5" />
+          </svg>
+          {{ $t('@MINDMAP:在线版') }}
+        </a>
         <span v-if="store.current" class="mm-status">
           <span class="mm-status-title" :title="store.current.title">{{ store.current.title }}</span>
           <span v-if="store.dirty" class="mm-status-dirty">●</span>
@@ -820,6 +840,40 @@ function formatSize(bytes: number): string {
 
 .mm-toolbar-right {
   flex-shrink: 0;
+}
+
+/* 在线版外链：与右侧操作组同高，但刻意比按钮轻一档 ——
+   它是"离开本地"的出口，不是对本文件的操作，不该和「保存」抢主色。
+   不做边框/底色块（按钮已经够多了），hover 只给中性底色。 */
+.mm-web-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 24px;
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--font-size-sm);
+  color: var(--text-meta);
+  white-space: nowrap;
+  text-decoration: none;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.mm-web-link svg {
+  width: 13px;
+  height: 13px;
+}
+
+.mm-web-link:hover {
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+
+.mm-web-link:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
 }
 
 /* 保存按钮不可用时仍是「主色淡底 + 白字」，看着像一颗能点的主按钮。

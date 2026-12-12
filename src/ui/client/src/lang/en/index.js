@@ -2863,6 +2863,8 @@ export default {
   '@MINDMAP:新建': 'New',
   '@MINDMAP:从MD导入': 'Import MD',
   '@MINDMAP:复制MD': 'Copy MD',
+  '@MINDMAP:在线版': 'Web version',
+  '@MINDMAP:在新窗口打开在线版': 'Open the web version in a new window',
   '@MINDMAP:保存': 'Save',
   '@MINDMAP:文件列表': 'Files',
   '@MINDMAP:个目录': '{n} folder(s)',
