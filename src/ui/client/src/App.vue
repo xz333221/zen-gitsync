@@ -741,7 +741,7 @@ function stopVResize() {
   <ServerClosedOverlay :visible="serverGone" :name="serverGoneName" />
   <header class="main-header app-header">
     <div class="header-left">
-      <a href="https://github.com/xz333221/zen-gitsync" target="_blank" class="header-brand-link" aria-label="Zen GitSync">
+      <a href="https://zen-gitsync.flowdash.cn/" target="_blank" rel="noopener" class="header-brand-link" aria-label="Zen GitSync 官网">
         <img :src="logo" alt="Zen GitSync Logo" class="logo" width="32" height="32" />
         <h1>Zen GitSync</h1>
       </a>
