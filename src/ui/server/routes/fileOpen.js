@@ -54,6 +54,8 @@ const TOOL_DOCS_URLS = Object.freeze({
   zcode: 'https://zcode.z.ai/',
   dsh: 'https://github.com/deepseek-ai/deepseek-harness',
   qoder: 'https://docs.qoder.com/cli/installation',
+  // MiniMax Code（mcode）国内版文档；海外版是 code.minimax.io
+  mcode: 'https://code.minimax.cn/docs/cli/quick-start',
   // 远程仓库列表页(RemoteReposList)用到的两个托管平台 CLI。它们不是"AI 工具",
   // 不参与 /api/check-tools 的 open-with 菜单,只借这里的白名单走 /api/install-tool。
   gh: 'https://cli.github.com/',
@@ -61,16 +63,17 @@ const TOOL_DOCS_URLS = Object.freeze({
 });
 
 // ── 官方桌面应用（顶栏「打开桌面端 / 下载桌面端」用）────────────────────
-// 顶栏这排工具大多只有 CLI；这里只收**官方有桌面版**的六个：
+// 顶栏这排工具大多只有 CLI；这里只收**官方有桌面版**的：
 //   claude → Claude 桌面端（Code 标签页就是桌面版 Claude Code）
 //   codex  → Codex 桌面版（2026-07 起并入 ChatGPT 桌面应用，是其中一个模式）
 //   opencode → OpenCode 桌面版
 //   codebuddy → CodeBuddy IDE
 //   kimi   → Kimi 桌面端
 //   dsh    → DeepSeek Harness 桌面版（官方仓库 apps/desktop，Electron 壳）
+//   mcode  → MiniMax Code 桌面端（Electron，官方只发 macOS 12+ / Windows 10+）
 // 不收的：vscode（主按钮本身就是打开桌面应用，`code <目录>` 拉起的正是 GUI）、
 // zcode（整个就是桌面应用，主按钮直接启动）、pi（没有官方桌面版，
-// 社区壳不代表官方立场，不代收）。
+// 社区壳不代表官方立场，不代收）、codearts（只有 CLI）。
 // downloadUrl 给没装桌面端的用户点（前端直接 window.open，不经服务端）；
 // 可以是字符串，也可以是 (platform, arch) => string —— dsh 的官方固定下载
 // 地址按平台/架构分（win-x64 exe、mac arm64/x64 dmg，没有落地页），由服务端
@@ -165,6 +168,22 @@ const TOOL_DESKTOP_APPS = Object.freeze({
     winLnkRe: /^DeepSeek Harness\.lnk$/i,
     macApp: 'DeepSeek Harness.app',
     linuxPaths: [], // 官方没有 Linux 桌面版
+  },
+  mcode: {
+    // 官方下载页（国内版）；海外版是 https://code.minimax.io/about（agent.minimax.cn/download
+    // 会 302 到这里）。安装包本身在 filecdn.minimax.chat/public/minimax-agent-prod/release
+    // （Windows 是 `MiniMax Code Setup <ver>-x64.exe`），但那是随版本变的固定地址，
+    // 菜单里给落地页更稳 —— 用户自己在页面上按芯片挑包。
+    // 名字取自官方 brew cask 的 `app "MiniMax Code.app"`；Windows 是 electron-builder
+    // 的 per-user NSIS（productName 同名）→ %LOCALAPPDATA%\Programs\MiniMax Code\。
+    name: 'MiniMax Code 桌面端',
+    downloadUrl: 'https://code.minimax.cn/about',
+    winExeName: 'MiniMax Code.exe',
+    winExeRe: /MiniMax Code\.exe$/i,
+    winPaths: ['Programs/MiniMax Code/MiniMax Code.exe', 'MiniMax Code/MiniMax Code.exe'],
+    winLnkRe: /^MiniMax Code\.lnk$/i,
+    macApp: 'MiniMax Code.app',
+    linuxPaths: [], // 官方只有 macOS / Windows
   },
 });
 
@@ -273,6 +292,47 @@ export function getToolInstallers(platform = process.platform, hasCommand = comm
     packageManager: 'official-script',
     docsUrl: TOOL_DOCS_URLS.codearts,
     note: '复制命令到终端执行（装完会自动加入 PATH）。装好后点「重新检测」；若仍显示未安装，重启 ZenGitSync —— 已运行的进程读不到新的 PATH。',
+  };
+
+  // MiniMax Code（mcode）一键安装：跑官方脚本（会自动准备兼容的 Node 运行时、装到用户目录、
+  // 不需要管理员权限，默认走 npmmirror 源）。npm 那条路（`npm install -g @minimax-ai/code`）
+  // 要求 Node 22.19+/24/25/26，写进 note 让用户自己选 —— 探测与启动器解析（resolveMcodeExe）
+  // 两种装法都认。
+  // 升级复用同一条脚本：脚本自己会 Resolve-InstallAction（fresh / update / repair / current /
+  // ahead），已装时重跑就是升级，不需要另找更新通道。
+  const mcodeInstallCommand = platform === 'win32'
+    ? 'irm https://filecdn.minimax.chat/public/install.ps1 | iex'
+    : 'curl -fsSL https://filecdn.minimax.chat/public/install.sh | bash';
+  // 脚本自己要求 PowerShell 5.1+（Get-FileHash 是 5.1 自带的），所以不像 kimi 那样补 shim。
+  // 两处都是实测踩出来的（2026-12-12）：
+  // 1) 必须把 System32 提到 PATH 最前 —— 脚本用 `Get-Command tar.exe` 解压原生 SQLite 资产，
+  //    而本仓库的 node 进程常从 Git Bash 起，PATH 前面就带着 Git 的 GNU tar；它把 `C:\...`
+  //    当成远程主机（"Cannot connect to C: resolve failed"），安装必挂在 SQLite 那一步。
+  // 2) 官方脚本失败时在 catch 里 `exit 1`，直接 `Invoke-Expression` 会把我们自己的窗口一起关掉，
+  //    报错一闪而过（用户只看到"装到后面闪退了"）。放进子进程跑：子进程退出只结束子进程，
+  //    外层窗口留下退出码并等回车。
+  const mcodeExecutionCommand = platform === 'win32'
+    ? [
+        '$env:Path = "$env:SystemRoot\\System32;$env:Path"',
+        'powershell.exe -NoLogo -ExecutionPolicy Bypass -Command "Invoke-RestMethod https://filecdn.minimax.chat/public/install.ps1 | Invoke-Expression"',
+        'Write-Host ""',
+        'Write-Host "安装脚本退出码: $LASTEXITCODE"',
+        'Read-Host "按回车关闭窗口"',
+      ].join('; ')
+    : undefined;
+  installers.mcode = {
+    supported: platform === 'win32' || platform === 'darwin' || platform === 'linux',
+    command: mcodeInstallCommand,
+    packageManager: 'MiniMax Code 官方安装脚本',
+    docsUrl: TOOL_DOCS_URLS.mcode,
+    note: '将打开终端执行官方安装脚本（装到用户目录，不需要管理员权限，会自动准备 Node 运行时，可能需要几分钟）。装完执行 mcode login 登录（国内账号默认即国内区）。装好后点「重新检测」；若仍显示未安装，重启 ZenGitSync —— 已运行的进程读不到新的 PATH。',
+    kind: 'script',
+    executionCommand: mcodeExecutionCommand,
+    updateCommand: mcodeInstallCommand,
+    updatePackageManager: 'MiniMax Code 官方安装脚本',
+    updateNote: '官方安装脚本自带升级路径，已安装时重跑会更新到最新版本。',
+    updateKind: 'script',
+    updateExecutionCommand: mcodeExecutionCommand,
   };
 
   if (platform === 'win32') {
@@ -840,6 +900,46 @@ export async function findQoderExecutable() {
 }
 
 /**
+ * mcode 的候选目录：已知安装位置 + 用户级 PATH（HKCU\Environment）。
+ * 理由同 qoderCandidateDirs（官方安装脚本只改用户 PATH，已运行的 g ui 读不到）；
+ * 安装目录本身可被 MCODE_INSTALL_DIR 覆盖（install.ps1 的同名环境变量）。
+ */
+function mcodeCandidateDirs() {
+  const home = process.env.USERPROFILE || '';
+  const dirs = [];
+  const installDir = (process.env.MCODE_INSTALL_DIR || '').trim();
+  if (installDir) dirs.push(path.resolve(installDir));
+  dirs.push(path.join(home, '.minimax-code'));
+  if (process.platform !== 'win32') return dirs;
+  const registryPath = spawnSync('reg.exe', ['query', 'HKCU\\Environment', '/v', 'Path'], {
+    encoding: 'utf8',
+    windowsHide: true,
+  }).stdout || '';
+  const pathLine = registryPath.split(/\r?\n/).find(line => /\sPath\s+REG_(?:EXPAND_)?SZ\s+/i.test(line));
+  if (pathLine) {
+    const userPath = pathLine.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
+    for (const dir of userPath.split(';').map(v => v.trim()).filter(Boolean)) dirs.push(dir);
+  }
+  return dirs;
+}
+
+/**
+ * 找 mcode（MiniMax Code CLI）。
+ *
+ * 两种安装形态都只产 `mcode.cmd`（官方安装器的稳定启动器读 `current` 再转
+ * `releases\<release>\.mcode-launcher.cmd`；npm 全局是 shim），没有裸 exe ——
+ * 所以认 .cmd 就够，`mcode --version` 两种都能跑（官方 SDK 自己也是这么探的）。
+ */
+export async function findMcodeExecutable() {
+  if (process.platform !== 'win32') {
+    return commandExists('mcode') ? 'mcode' : null;
+  }
+  const direct = await firstFileInDirs(mcodeCandidateDirs(), ['mcode.exe', 'mcode.cmd']);
+  if (direct) return direct;
+  return commandExists('mcode') ? 'mcode' : null;
+}
+
+/**
  * 用 Qoder 打开目录（交互式 TUI）。
  *
  * **走 `qodercli`，不走 `qoder`**（2026-11-12 用户实测截图）：`qoder` 是 IDE 分发器，
@@ -860,6 +960,25 @@ async function launchQoder(dirPath) {
     });
   }
   return launchInTerminal(dirPath, 'qodercli', []);
+}
+
+/**
+ * 用 MiniMax Code 打开目录（mcode 是纯 CLI，进去是交互式 TUI；首开要 `mcode login`）。
+ *
+ * 与 qoder 同样走 `cmd /c start` 开新窗口：mcode 只有 .cmd 启动器（见 findMcodeExecutable），
+ * 直接 spawn 交给 cmd 就行；目录靠 spawn 的 cwd 传（当位置参数会被当成初始 prompt）。
+ */
+async function launchMcode(dirPath) {
+  if (process.platform === 'win32') {
+    const exe = await findMcodeExecutable();
+    if (!exe) {
+      throw new Error('未检测到 mcode，请先安装（或重启 ZenGitSync 让其刷新 PATH）');
+    }
+    return spawnDetached('cmd.exe', ['/c', 'start', '""', exe], {
+      cwd: dirPath
+    });
+  }
+  return launchInTerminal(dirPath, 'mcode', []);
 }
 
 // Run the CLI shipped with this server, even when `g` is not in PATH or points
@@ -1715,6 +1834,34 @@ export function registerFileOpenRoutes({
       }
     }));
 
+  // 用 MiniMax Code 打开目录
+  app.post('/api/open-directory-with-mcode', asyncRoute(async (req, res) => {
+      try {
+        const { path: dirPath } = req.body || {};
+        if (!dirPath) {
+          throw new HttpError(400, '目录路径不能为空');
+        }
+
+        try {
+          await fs.access(dirPath);
+        } catch (error) {
+          throw new HttpError(400, `目录不存在或不可访问: ${dirPath}`);
+        }
+
+        try {
+          await launchMcode(dirPath);
+          res.json({ success: true, message: '已用 MiniMax Code 打开目录' });
+        } catch (error) {
+          res.status(400).json({
+            success: false,
+            error: error.message || '未检测到 mcode，请先安装并确保可以在终端中直接运行 mcode'
+          });
+        }
+      } catch (error) {
+        res.status(500).json({ success: false, error: error.message });
+      }
+    }));
+
   // 用 Kimi Code 打开目录
   app.post('/api/open-directory-with-kimi', asyncRoute(async (req, res) => {
     const { path: dirPath, permissionMode } = req.body || {};
@@ -1906,7 +2053,7 @@ export function registerFileOpenRoutes({
       // (find 会跑两次——一次拿路径一次链版本——都是纯 fs/注册表查询,开销可忽略)
       // ⚠️ codebuddy 的 --version 是安全的:实测它只打印版本号就退出,不起引擎服务器
       // (裸跑 codebuddy 才会占 62443,与 checkCmd 的 --version 用法无关)。
-      const [vscodeRes, claudeRes, codexRes, opencodeRes, codebuddyRes, piRes, codeArtsExecutable, kimiExecutable, zcodeExecutable, dshExecutable, kimiVersion, dshVersion, codeArtsVersion, qoderRes, qoderExecutable] = await Promise.all([
+      const [vscodeRes, claudeRes, codexRes, opencodeRes, codebuddyRes, piRes, codeArtsExecutable, kimiExecutable, zcodeExecutable, dshExecutable, kimiVersion, dshVersion, codeArtsVersion, qoderRes, qoderExecutable, mcodeRes, mcodeExecutable] = await Promise.all([
         checkCmd('code'),
         checkCmd('claude'),
         checkCmd('codex'),
@@ -1922,6 +2069,8 @@ export function registerFileOpenRoutes({
         findCodeArtsExecutable().then(versionOfExecutable),
         checkCmd('qodercli'),
         findQoderExecutable(),
+        checkCmd('mcode'),
+        findMcodeExecutable(),
       ]);
 
       // qoder 的版本：npm 全局 shim 能直接 --version（有 shell），
@@ -1930,6 +2079,10 @@ export function registerFileOpenRoutes({
         || (qoderExecutable && /\.exe$/i.test(qoderExecutable)
           ? await versionOfExecutable(qoderExecutable)
           : null);
+      // mcode 只有 .cmd（见 findMcodeExecutable）：PATH 里有就 checkCmd 已经拿到版本，
+      // 只在"装了但 PATH 还没生效"时才补一次直接 spawn。
+      const mcodeVersion = mcodeRes.version
+        || (mcodeExecutable ? await versionOfExecutable(mcodeExecutable) : null);
 
       const installers = getToolInstallers();
       // 官方桌面应用探测：与 CLI 检测并行跑（各自只做 fs / 注册表查询，不起进程）。
@@ -1961,6 +2114,7 @@ export function registerFileOpenRoutes({
         pi: piRes.installed,
         codearts: !!codeArtsExecutable,
         qoder: qoderRes.installed || !!qoderExecutable,
+        mcode: mcodeRes.installed || !!mcodeExecutable,
         kimi: !!kimiExecutable,
         zcode: !!zcodeExecutable,
         dsh: !!dshExecutable,
@@ -1973,6 +2127,7 @@ export function registerFileOpenRoutes({
           pi: piRes.version,
           codearts: codeArtsVersion,
           qoder: qoderVersion,
+          mcode: mcodeVersion,
           kimi: kimiExecutable ? kimiVersion : null,
           zcode: null, // 桌面应用,无 CLI 版本通道
           dsh: dshExecutable ? dshVersion : null,

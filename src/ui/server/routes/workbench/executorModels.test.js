@@ -184,6 +184,43 @@ test('detectExecutorModels: qoder 的 QODER_MODEL 环境变量优先于 settings
   }
 })
 
+test('detectExecutorModels: mcode 读 ~/.minimax/config.yaml 的顶层 defaultModel（provider 拆出来）', async () => {
+  const home = await makeHome({
+    '.minimax/config.yaml': [
+      '# MiniMax Code 配置',
+      'defaultModel: "minimax/MiniMax-M3"',
+      'permissionMode: default',
+      '',
+      'providers:',
+      '  defaultModel: nested-must-not-win',
+      '',
+    ].join('\n'),
+  })
+  const out = await detectExecutorModels({ homeDir: home })
+  assert.deepEqual(out.mcode, {
+    model: 'MiniMax-M3', display: null, provider: 'minimax', source: 'config',
+  })
+})
+
+test('detectExecutorModels: mcode 的 MINIMAX_DATA_DIR 覆盖数据目录', async () => {
+  const home = await makeHome({ 'mcode-data/config.yaml': 'defaultModel: minimax/MiniMax-M3#max\n' })
+  const prev = process.env.MINIMAX_DATA_DIR
+  process.env.MINIMAX_DATA_DIR = path.join(home, 'mcode-data')
+  try {
+    const out = await detectExecutorModels({ homeDir: home })
+    assert.equal(out.mcode?.model, 'MiniMax-M3#max')
+    assert.equal(out.mcode?.provider, 'minimax')
+  } finally {
+    if (prev === undefined) delete process.env.MINIMAX_DATA_DIR
+    else process.env.MINIMAX_DATA_DIR = prev
+  }
+})
+
+test('detectExecutorModels: mcode 没配 defaultModel 时为 null（CLI 自己选默认，不猜）', async () => {
+  const home = await makeHome({ '.minimax/config.yaml': 'permissionMode: default\n' })
+  assert.equal((await detectExecutorModels({ homeDir: home })).mcode, null)
+})
+
 test('detectExecutorModels: codearts 只有 .jsonc 时也读（OPENCODE_CONFIG_FILE 两个名都认）', async () => {
   const home = await makeHome({
     // JSONC：带注释（码道认 json 优先、jsonc 兜底，与 opencode 同一套读取规则）
@@ -504,10 +541,10 @@ test('detectExecutorModels: claude 显式 ANTHROPIC_MODEL 优先于档位别名'
   })
 })
 
-test('detectExecutorModels: 一个配置文件都没有时六项全 null 且不抛', async () => {
+test('detectExecutorModels: 一个配置文件都没有时八项全 null 且不抛', async () => {
   const home = await makeHome()
   const out = await detectExecutorModels({ homeDir: home })
-  assert.deepEqual(out, { claude: null, codex: null, opencode: null, codebuddy: null, pi: null, codearts: null, qoder: null })
+  assert.deepEqual(out, { claude: null, codex: null, opencode: null, codebuddy: null, pi: null, codearts: null, qoder: null, mcode: null })
 })
 
 test('detectExecutorModels: 配置残缺/是目录/内容不是 JSON 时只让自己变 null', async () => {
@@ -519,7 +556,7 @@ test('detectExecutorModels: 配置残缺/是目录/内容不是 JSON 时只让�
     '.pi/agent/settings.json': '{ 也不是 JSON', // 解析失败 → null
   })
   const out = await detectExecutorModels({ homeDir: home })
-  assert.deepEqual(out, { claude: null, codex: null, opencode: null, codebuddy: null, pi: null, codearts: null, qoder: null })
+  assert.deepEqual(out, { claude: null, codex: null, opencode: null, codebuddy: null, pi: null, codearts: null, qoder: null, mcode: null })
 })
 
 test('detectExecutorModels: 返回值里绝不出现任何密钥', async () => {

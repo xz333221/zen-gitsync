@@ -320,6 +320,7 @@ const TOOL_ACTIONS: Record<SimpleToolId, () => void | Promise<void>> = {
   pi: onOpenInPi,
   codearts: onOpenInCodeArts,
   qoder: onOpenInQoder,
+  mcode: onOpenInMcode,
   kimi: onOpenInKimi,
   zcode: onOpenInZcode,
   dsh: onOpenInDsh,
@@ -584,6 +585,16 @@ async function onOpenInQoder() {
   toastOpenResult(
     await openPathWithTool('qoder', currentDirectory.value),
     '@67CE7:已用 Qoder 打开目录',
+    '@67CE7:打开失败: ',
+  );
+}
+
+// 用 MiniMax Code 打开当前目录（mcode 是纯 CLI，没有桌面端，进去是 TUI；首开要 mcode login）
+async function onOpenInMcode() {
+  if (warnIfEmptyDirectory()) return;
+  toastOpenResult(
+    await openPathWithTool('mcode', currentDirectory.value),
+    '@67CE7:已用 MiniMax Code 打开目录',
     '@67CE7:打开失败: ',
   );
 }

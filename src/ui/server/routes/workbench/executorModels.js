@@ -63,6 +63,10 @@
 //            model_change —— pi 每次开会话、每次切模型都追加一条，那才是
 //            "CLI 内最近使用"的真值（与 opencode 的 state 同性质，用 source 区分）。
 //
+//   mcode    ~/.minimax/config.yaml            YAML。顶层 `defaultModel`，形如
+//            "provider/model[#variant]"（数据目录可被 MINIMAX_DATA_DIR 覆盖）。
+//            本仓库没有 yaml 依赖 → 只认行首无缩进的顶层标量赋值。
+//
 // ── 三条必须守住的底线 ──────────────────────────────────────────────────────
 //
 // 1. **纯只读**：只 fs.readFile，一个字节都不写。改用户 CLI 的配置是绝对禁区。
@@ -497,11 +501,49 @@ function escapeRe(s) {
 }
 
 /**
- * 探测六个执行器当前在用的模型。
+ * mcode：<数据目录>/config.yaml 的顶层 `defaultModel`（形如 `provider/model[#variant]`）。
+ *
+ * 两处口径：
+ *   - 数据目录可被 MINIMAX_DATA_DIR 覆盖（官方回退名 MAVIS_DATA_DIR），设了要按它读，
+ *     否则会把"配了模型"报成"没配"。
+ *   - 本仓库**没有 yaml 依赖**，所以只认顶层（行首无缩进）的标量赋值 —— 与
+ *     readTomlTopLevel 同一条"只认顶层"的底线，嵌套段里的同名键一律不认。
+ *
+ * 值原样报（CLI 自己就写 `provider/model#variant`）；`defaultModelVariant` 这个独立字段
+ * 不拼进来 —— 拼出来的名字没法保证用户粘回 CLI 还认。没配如实报 null。
+ */
+function mcodeConfigFile(home, env = process.env) {
+  const override = (typeof env.MINIMAX_DATA_DIR === 'string' && env.MINIMAX_DATA_DIR.trim())
+    || (typeof env.MAVIS_DATA_DIR === 'string' && env.MAVIS_DATA_DIR.trim())
+    || '';
+  const dir = override ? path.resolve(home, override) : path.join(home, '.minimax');
+  return path.join(dir, 'config.yaml');
+}
+
+/** 取 yaml 顶层标量键（行首无缩进才算顶层；值可带引号，行尾 `#` 之后是注释）。 */
+function readYamlTopLevel(text, key) {
+  const m = text.match(new RegExp(`^${escapeRe(key)}:[ \\t]*(.+)$`, 'm'));
+  if (!m) return '';
+  return m[1].replace(/\s+#.*$/, '').trim().replace(/^["']|["']$/g, '').trim();
+}
+
+function detectMcode(yaml) {
+  if (typeof yaml !== 'string' || !yaml) return null;
+  const raw = readYamlTopLevel(yaml, 'defaultModel');
+  if (!raw) return null;
+  const slash = raw.indexOf('/');
+  const provider = slash > 0 ? raw.slice(0, slash).trim() : '';
+  const model = (slash > 0 ? raw.slice(slash + 1) : raw).trim();
+  if (!model) return null;
+  return { model, display: null, provider: provider || null, source: 'config' };
+}
+
+/**
+ * 探测各执行器当前在用的模型。
  *
  * @param {object} [opts]
  * @param {string} [opts.homeDir] 测试沙箱用（默认 os.homedir()）
- * @returns {Promise<{ claude: object|null, codex: object|null, opencode: object|null, codebuddy: object|null, pi: object|null, codearts: object|null, qoder: object|null }>}
+ * @returns {Promise<{ claude: object|null, codex: object|null, opencode: object|null, codebuddy: object|null, pi: object|null, codearts: object|null, qoder: object|null, mcode: object|null }>}
  *          每项 `{ model, display, provider, source }`；该执行器没配模型时为 null。
  *          source = 'config'（配置文件里写死的）| 'state'（CLI 自己记的"上次用的"）。
  *
@@ -515,7 +557,7 @@ export async function detectExecutorModels({ homeDir } = {}) {
   // 码道的 OPENCODE_CONFIG / OPENCODE_CONFIG_FILE（见 taskRunner.buildCodeArtsEnv）
   const codeArtsDir = path.join(home, '.codeartsdoer');
 
-  const [claudeRaw, codexRaw, opencodeJsonRaw, opencodeJsoncRaw, opencodeStateRaw, codebuddyRaw, piRaw, piState, codeArtsJsonRaw, codeArtsJsoncRaw, qoderRaw] = await Promise.all([
+  const [claudeRaw, codexRaw, opencodeJsonRaw, opencodeJsoncRaw, opencodeStateRaw, codebuddyRaw, piRaw, piState, codeArtsJsonRaw, codeArtsJsoncRaw, qoderRaw, mcodeRaw] = await Promise.all([
     readTextOrNull(path.join(home, '.claude', 'settings.json')),
     readTextOrNull(path.join(home, '.codex', 'config.toml')),
     // .json 优先（标准名），.jsonc 兜底。opencode 两个都认。
@@ -534,6 +576,8 @@ export async function detectExecutorModels({ homeDir } = {}) {
     readTextOrNull(path.join(codeArtsDir, 'codearts_cli.jsonc')),
     // Qoder CLI（配置目录可被 QODER_CONFIG_DIR 覆盖，见 detectQoder）
     readTextOrNull(qoderConfigFile(home)),
+    // MiniMax Code CLI（数据目录可被 MINIMAX_DATA_DIR 覆盖，见 mcodeConfigFile）
+    readTextOrNull(mcodeConfigFile(home)),
   ]);
 
   const pickJson = (raw) => {
@@ -561,6 +605,7 @@ export async function detectExecutorModels({ homeDir } = {}) {
     pi: detectPi(piCfg, piState),
     codearts: detectCodeArts(codeArtsCfg),
     qoder: detectQoder(qoderCfg),
+    mcode: detectMcode(mcodeRaw),
   };
 }
 

@@ -105,7 +105,7 @@ const engineAvailability = computed<Record<string, boolean>>(() => ({
 }))
 
 // 未安装的引擎点了不是静默失败，而是直接开安装弹窗（与工作台同一条路径）。
-// 类型用 ToolId：内置的 g ai 没有对应安装器，所以它永远是 null。
+// 内置的 g ai 没有对应安装器，所以 installTool 永远是 null。
 const installDialogVisible = ref(false)
 const installTool = ref<ToolId | null>(null)
 
@@ -113,7 +113,7 @@ function onCommand(id: AgentEngineId) {
   // 已落盘的会话不允许中途换引擎（服务端也会拦 ENGINE_LOCKED）
   if (props.locked) return
   if (!engineAvailability.value[id]) {
-    // g ai 是内置的、没有安装器；能走到「未安装」的必然是外部三家
+    // g ai 是内置的、没有安装器；能走到「未安装」的必然是外部各家
     if (!isExternalAgentEngine(id)) return
     installTool.value = id
     installDialogVisible.value = true

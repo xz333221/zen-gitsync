@@ -15,7 +15,7 @@
 // 任务执行引擎：spawn 本地 agent CLI 跑子任务，流式收集输出，更新 job 状态。
 // 拆分自原 routes/workbench.js 1108-1564 行。
 //
-// 支持六种执行器（executor）：
+// 支持的执行器（executor）：
 //   - claude    —— claude -p --output-format stream-json（默认，历史行为）
 //   - opencode  —— opencode run --format json --auto（sst/opencode CLI，跟随其自身默认模型）
 //   - codex     —— codex exec --json（OpenAI Codex CLI，跟随其自身配置；2026-09-27 加入）
@@ -28,6 +28,11 @@
 //   - codearts  —— codearts run --format json --auto [-s <ses_id>]
 //                  （华为云码道 CLI，2026-10-25 加入；它就是 opencode 的 fork，
 //                   事件流与 opencode 逐字同构，handler 直接转调，见该段注释）
+//   - qoder     —— qodercli -p --output-format stream-json --permission-mode bypass_permissions
+//                  （阿里 Qoder CLI，2026-11-12 加入；Anthropic 式 stream-json，见该段注释）
+//   - mcode     —— mcode exec --input - --output-format stream-json --permission full
+//                  （MiniMax Code CLI，npm @minimax-ai/code；2026-12-12 加入，
+//                   **自有 schemaVersion 1 事件协议**，见该段注释）
 //
 // 核心 API：
 //   - launchClaudeInNewWindow(cwd, prompt, resumeSessionId)  spawn claude，返回 {pid, child}
@@ -35,6 +40,7 @@
 //   - launchCodexExec(cwd, prompt, resumeSessionId)          spawn codex，返回 {pid, child}
 //   - launchPiPrint(cwd, prompt, resumeSessionId)            spawn pi，返回 {pid, child}
 //   - launchCodeArtsRun(cwd, prompt, resumeSessionId)        spawn codearts，返回 {pid, child}
+//   - launchMcodeExec(cwd, prompt, resumeSessionId)          spawn mcode，返回 {pid, child}
 //   - normalizeTaskExecutor(value)                           非法值回落 'claude'
 //   - runSingleSubtask(task, sub, repoPath, branch, opts)    跑一次任务（sub 是运行载体，见下）
 //   - waitProcessExit(pid)                                   polling 等进程退出
@@ -245,17 +251,19 @@ function attachPromptStdin(child, promptText, resolve, reject) {
 
 // ── 执行器（executor） ──────────────────────────────────────────────────
 // 工作台任务默认由 claude CLI 执行；opencode（2026-09-20）、codex（2026-09-27）、
-// codebuddy（2026-10-12）、pi（2026-10-13）、codearts（2026-10-25）作为可选执行器。
-// 六者都用「stdin 喂 prompt + stdout 结构化 JSON 事件流」的同构形态，差异只在协议：
-// claude / codebuddy 是 stream-json，opencode 是 --format json 的事件 NDJSON，
+// codebuddy（2026-10-12）、pi（2026-10-13）、codearts（2026-10-25）、qoder（2026-11-12）、
+// mcode（2026-12-12）作为可选执行器。
+// 它们都用「stdin 喂 prompt + stdout 结构化 JSON 事件流」的同构形态，差异只在协议：
+// claude / codebuddy / qoder 是 stream-json，opencode 是 --format json 的事件 NDJSON，
 // codex 是 exec --json 的 thread/item 事件 NDJSON，pi 是 --mode json 的自有 JSONL，
-// codearts 的 --format json 与 opencode 逐字同构（它是 opencode 的 fork）。
+// codearts 的 --format json 与 opencode 逐字同构（它是 opencode 的 fork），
+// mcode 是自有 schemaVersion 1 事件协议（item.* + turn.* + exec.completed）。
 //
 // ⚠️ 这份清单与 src/config.js 的 TASK_EXECUTORS 是**同一份口径的两处书写**——
 // 历史上为此吵过（见 agentEngines.js 文件头）：config.js 那份是"配置/归一化"的
 // 真相源，本文件这份服务"运行时分发"。两边不一致的失效方式是 normalize 放行、
-// 这里查无此人 → 静默回落 claude。加第六家时两处都要改，taskRunner.*.test.js 有钉子。
-export const TASK_EXECUTORS = ['claude', 'opencode', 'codex', 'codebuddy', 'pi', 'codearts', 'qoder'];
+// 这里查无此人 → 静默回落 claude。加执行器时两处都要改，taskRunner.*.test.js 有钉子。
+export const TASK_EXECUTORS = ['claude', 'opencode', 'codex', 'codebuddy', 'pi', 'codearts', 'qoder', 'mcode'];
 
 /** 执行器 → launcher。runSingleSubtask 与 runExternalTurn 共用这一张表。 */
 export const EXECUTOR_LAUNCHERS = {
@@ -266,6 +274,7 @@ export const EXECUTOR_LAUNCHERS = {
   pi: launchPiPrint,
   codearts: launchCodeArtsRun,
   qoder: launchQoderPrint,
+  mcode: launchMcodeExec,
 };
 
 /** 执行器 → NDJSON 事件处理器工厂。 */
@@ -277,6 +286,7 @@ export const EXECUTOR_HANDLERS = {
   pi: createPiEventHandler,
   codearts: createCodeArtsEventHandler,
   qoder: createQoderEventHandler,
+  mcode: createMcodeEventHandler,
 };
 
 /** 非法/缺省的 executor 一律回落 'claude'（历史行为的兼容兜底）。
@@ -1826,6 +1836,295 @@ export function createQoderEventHandler(job, appendOutput, appendThinking, toolC
       } else if (b.type === 'tool_use') {
         tracker.record({ id: b.id, name: b.name, input: b.input, status: 'running' });
       }
+    }
+  };
+}
+
+// ── mcode 执行器（2026-12-12 加入） ────────────────────────────────────
+// MiniMax Code CLI（npm @minimax-ai/code，bin = mcode）。无头形态（与官方 SDK 同一条路）：
+//   mcode exec --input - --input-format json --output-format stream-json \
+//              --cwd <dir> --permission full [--session <id>]
+// prompt 只走 stdin，写成 `{"prompt":"…"}` 的 JSON 信封 —— 位置参数 prompt 与
+// `--input -` 互斥，且 Windows 命令行有 32K 上限（本仓库所有执行器同一条约定）。
+//
+// 事件流是**自有协议**（schemaVersion 1；每个事件都带 sessionId / runId / turnId）：
+//   exec.started / session.started|resumed / turn.started
+//   item.started|updated|completed { item:{ id, type:'agent_message'|'reasoning'|'tool_call',
+//                                             content?, contentDelta?, toolCall? } }
+//   turn.completed { model?, usage? }                     成功终态，忽略
+//   turn.failed    { status, error:{ category, code?, message } }  本轮失败（进程可能 exit 0）
+//   exec.completed { result:{ status, output?, error? } } 终态快照，**不是正文**
+//
+// 四个必须处理的坑：
+//   1. headless 没有 ask 档（官方 SDK 文档原文：headless 无法弹批准）。不显式放宽权限，
+//      写操作会被拒 —— `--permission full`（smart / full / off 三档），与另几家
+//      "工作台任务恒带免批准"同口径。
+//   2. 文本有两种推送语义：`contentDelta` 是增量（started/updated），`content` 是完整快照
+//      （completed）。同一个 item 两种都会出现，必须按 item.id 累积去重，否则正文翻倍
+//      （codex 那份同款，见 createCodexEventHandler）。两者同时出现时以 content 为准
+//      —— 官方 SDK 的累加器也是这个口径（先加 delta，再被 content 覆盖）。
+//   3. `toolCall.status` 是 `string | number`（官方标注 experimental，数字是内部枚举），
+//      不能当枚举硬解：以 `item.completed` 事件为准，字符串只用来认出失败。
+//   4. Windows 上只有 mcode.cmd（官方安装器 / npm shim），Node 23+ 拒绝 spawn .cmd；
+//      而且官方安装器用的是**它自己托管的 node**（better-sqlite3 原生绑定按那个 ABI 编译），
+//      所以优先解析 .mcode-launcher.cmd 里的 node，解析不出来才回落 process.execPath。
+
+/**
+ * 解一个 mcode 启动器 .cmd，返回 { exe, prefixArgs }（node + cli.js），解不出返回 null。
+ *
+ * 官方安装器写的版本化启动器（install.ps1 的 Write-VersionedReleaseLaunchers）：
+ *   @ECHO off
+ *   "<托管 node>" "%~dp0node_modules\@minimax-ai\code\cli.js" %*
+ * npm / pnpm 的 shim 则是 `%_prog%` + `%dp0%\node_modules\...`（node 路径是变量，
+ * existsSync 必然失败 → 回落 process.execPath，正是官方 SDK 的做法）。
+ */
+function parseMcodeLauncherCmd(cmdFile) {
+  let text = '';
+  try { text = fs.readFileSync(cmdFile, 'utf8'); } catch { return null; }
+  const dir = path.dirname(cmdFile);
+  const expand = (raw) => raw
+    // 安装器把路径里的 % 转义成 %%，batch 里再还原成单个
+    .replace(/%%/g, '%')
+    .replace(/%~dp0/gi, `${dir}${path.sep}`)
+    .replace(/%dp0%/gi, dir);
+  const tokens = [...text.matchAll(/"([^"\r\n]+)"/g)].map(m => m[1]);
+  const cliToken = tokens.find(t => /\.(?:mjs|cjs|js)$/i.test(t));
+  if (!cliToken) return null;
+  const cli = expand(cliToken);
+  if (!fs.existsSync(cli)) return null;
+  const nodeToken = tokens.find(t => t !== cliToken && /(?:^|[\\/])node(?:\.exe)?$/i.test(t));
+  let exe = nodeToken ? expand(nodeToken) : '';
+  if (!exe || !fs.existsSync(exe)) exe = process.execPath;
+  return { exe, prefixArgs: [cli] };
+}
+
+/**
+ * 从一个安装目录里解出 mcode 的入口。
+ * 官方安装器是 releases 布局（`<dir>\current` 记当前 release，启动器在 release 里）；
+ * npm 全局 / 扁平安装则是 `<dir>\node_modules\@minimax-ai\code`。
+ */
+function resolveMcodeFromDir(dir) {
+  if (!dir) return null;
+  const fromPackage = (pkgDir) => {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
+      const bin = typeof pkg.bin === 'string' ? pkg.bin : pkg.bin?.mcode;
+      if (!bin) return null;
+      const cli = path.join(pkgDir, bin);
+      return fs.existsSync(cli) ? { exe: process.execPath, prefixArgs: [cli] } : null;
+    } catch { return null; }
+  };
+  try {
+    const release = fs.readFileSync(path.join(dir, 'current'), 'utf8').trim();
+    // 与安装器同一条校验：release 名只允许字母数字与 . _ -，挡掉 current 被写成路径
+    if (release && /^[0-9A-Za-z][0-9A-Za-z._-]*$/.test(release)) {
+      const releaseDir = path.join(dir, 'releases', release);
+      const parsed = parseMcodeLauncherCmd(path.join(releaseDir, '.mcode-launcher.cmd'));
+      if (parsed) return parsed;
+      const fromRelease = fromPackage(path.join(releaseDir, 'node_modules', '@minimax-ai', 'code'));
+      if (fromRelease) return fromRelease;
+    }
+  } catch { /* 没有 current：按扁平布局试 */ }
+  return fromPackage(path.join(dir, 'node_modules', '@minimax-ai', 'code'));
+}
+
+/**
+ * 解析 mcode 可执行文件（理由见上方坑 4）。
+ *
+ * 已知位置（官方安装目录 / MCODE_INSTALL_DIR）→ 注册表里的用户 PATH → `where mcode`。
+ * 用户 PATH 必须单独读：安装脚本只改用户级 PATH，已经在跑的 g ui 进程读不到
+ * （codearts / qoder 踩过同款）。
+ * （导出仅为回归测试可见：taskRunner.mcode.test.js）
+ */
+export function resolveMcodeExe() {
+  if (process.platform !== 'win32') {
+    return { exe: 'mcode', prefixArgs: [] };
+  }
+  const home = process.env.USERPROFILE || os.homedir();
+  const dirs = [];
+  const installDir = (process.env.MCODE_INSTALL_DIR || '').trim();
+  if (installDir) dirs.push(path.resolve(installDir));
+  dirs.push(path.join(home, '.minimax-code'));
+  const expandVars = (raw) => raw.replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (m, name) => process.env[name] || m);
+  try {
+    const regPath = execFileSync('reg', ['query', 'HKCU\\Environment', '/v', 'Path'], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const line = regPath.split(/\r?\n/).find(row => /\sPath\s+REG_(?:EXPAND_)?SZ\s+/i.test(row));
+    if (line) {
+      const userPath = line.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
+      for (const dir of userPath.split(';').map(v => expandVars(v.trim())).filter(Boolean)) dirs.push(dir);
+    }
+  } catch { /* 注册表读不到就只试已知位置 */ }
+  const shims = [];
+  try {
+    const found = execFileSync('where', ['mcode'], { encoding: 'utf8', windowsHide: true })
+      .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    // 万一有原生 exe（当前两种安装形态都不产 exe），直接用
+    const exe = found.find(s => /\.exe$/i.test(s));
+    if (exe && fs.existsSync(exe)) return { exe, prefixArgs: [] };
+    for (const f of found) {
+      dirs.push(path.dirname(f));
+      if (/\.(?:cmd|bat)$/i.test(f)) shims.push(f);
+    }
+  } catch { /* fallback */ }
+  for (const dir of dirs) {
+    const hit = resolveMcodeFromDir(dir);
+    if (hit) return hit;
+  }
+  // pnpm 这类 shim 的目录里没有 node_modules\@minimax-ai\code，dirs 路线解不出 ——
+  // 直接读 shim 本体（node 路径是变量时回落 process.execPath，见 parseMcodeLauncherCmd）。
+  // 排在 dirs 之后：官方安装目录的托管 node 优先。
+  for (const shim of shims) {
+    const parsed = parseMcodeLauncherCmd(shim);
+    if (parsed) return parsed;
+  }
+  return { exe: 'mcode.exe', prefixArgs: [] };
+}
+
+/** mcode 的 spawn argv（纯函数，理由同另几家的 buildXxxArgs）。 */
+export function buildMcodeArgs(cwd, resumeSessionId) {
+  const args = ['exec'];
+  // 续聊：--session <id>（与 --continue 互斥；会话 id 落 job.claudeSessionId）
+  if (resumeSessionId) {
+    args.push('--session', String(resumeSessionId));
+  }
+  args.push(
+    // prompt 走 stdin 的 JSON 信封（见该段注释）
+    '--input', '-',
+    '--input-format', 'json',
+    '--cwd', cwd,
+    // headless 没有 ask 档，不放宽权限写操作会被拒（见坑 1）
+    '--permission', 'full',
+    '--output-format', 'stream-json'
+  );
+  return args;
+}
+
+/** mcode 子进程环境：只统一 locale，其余继承（登录凭据在它自己的数据目录里）。 */
+export function buildMcodeEnv() {
+  return { ...process.env, LANG: 'zh_CN.UTF-8' };
+}
+
+/** spawn mcode 跑一个 prompt（非交互），返回 { pid, child }。 */
+export async function launchMcodeExec(cwd, promptText, resumeSessionId) {
+  const args = buildMcodeArgs(cwd, resumeSessionId);
+  const { exe, prefixArgs } = resolveMcodeExe();
+  const spawnArgs = [...prefixArgs, ...args];
+  // --input-format json 的 stdin 契约就是 `{"prompt":"…"}`（官方 SDK 逐字如此）
+  const payload = JSON.stringify({ prompt: promptText });
+  return new Promise((resolve, reject) => {
+    let child;
+    if (process.platform === 'win32') {
+      child = spawn(exe, spawnArgs, {
+        cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+        env: buildMcodeEnv()
+      });
+    } else {
+      child = spawn(exe, spawnArgs, {
+        cwd,
+        detached: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: buildMcodeEnv()
+      });
+    }
+    attachPromptStdin(child, payload, resolve, reject);
+  });
+}
+
+/**
+ * mcode schemaVersion 1 事件处理器（协议形状见该段注释）。
+ *
+ * 失败统一落 job.agentError：`turn.failed` 与 `exec.completed` 的非 succeeded 终态
+ * 都可能出现「进程 exit 0 但本轮其实没成」（另几家同款，别只看退出码）。
+ * （导出仅为回归测试可见：taskRunner.mcode.test.js）
+ */
+export function createMcodeEventHandler(job, appendOutput, appendThinking, toolCalls) {
+  const tracker = toolCalls || createToolCallTracker(job);
+  const seenText = new Map(); // item.id -> 已落地的累计文本
+
+  const emitText = (item, isThinking) => {
+    const id = typeof item?.id === 'string' ? item.id : '';
+    const full = typeof item?.content === 'string' ? item.content : '';
+    const delta = typeof item?.contentDelta === 'string' ? item.contentDelta : '';
+    let piece = '';
+    if (full) {
+      // content 是权威快照：与已落地的部分做前缀去重（见坑 2）
+      const prev = id ? seenText.get(id) : undefined;
+      piece = prev !== undefined && full.startsWith(prev) ? full.slice(prev.length) : full;
+      if (id) seenText.set(id, full);
+    } else if (delta) {
+      piece = delta;
+      if (id) seenText.set(id, (seenText.get(id) || '') + delta);
+    }
+    if (!piece) return;
+    if (isThinking) appendThinking(piece);
+    else appendOutput(piece);
+  };
+
+  // status 是实验性的 string | number（见坑 3）：数字一律靠 item.completed 判终态
+  const mapToolStatus = (raw, completed) => {
+    const s = typeof raw === 'string' ? raw.toLowerCase() : '';
+    if (/(?:fail|error|denied|reject|cancel|timeout|abort)/.test(s)) return 'error';
+    if (/(?:complete|success|succeed|done|finish)/.test(s)) return 'done';
+    return completed ? 'done' : 'running';
+  };
+
+  const handleToolCall = (item, completed) => {
+    const tc = item?.toolCall && typeof item.toolCall === 'object' ? item.toolCall : null;
+    if (!tc) return;
+    const status = mapToolStatus(tc.status, completed);
+    const output = tc.output == null ? '' : extractToolText(tc.output);
+    tracker.record({
+      id: tc.id || item.id,
+      name: tc.name || 'tool_call',
+      input: tc.input,
+      status,
+      output: status === 'running' ? undefined : output,
+      error: status === 'error' ? (extractToolText(tc.error) || output || '工具执行失败') : ''
+    });
+  };
+
+  return (evt) => {
+    if (!evt || typeof evt !== 'object') return;
+    // 每个事件都带 sessionId（信封字段），第一条就够 —— 续聊靠 --session <id>。
+    if (!job.claudeSessionId && typeof evt.sessionId === 'string' && evt.sessionId) {
+      job.claudeSessionId = evt.sessionId;
+      publish('job:update', job);
+    }
+    switch (evt.type) {
+      case 'item.started':
+      case 'item.updated':
+      case 'item.completed': {
+        const item = evt.item;
+        if (!item || typeof item !== 'object') return;
+        if (item.type === 'agent_message') emitText(item, false);
+        else if (item.type === 'reasoning') emitText(item, true);
+        else if (item.type === 'tool_call') handleToolCall(item, evt.type === 'item.completed');
+        return;
+      }
+      case 'turn.failed': {
+        const msg = typeof evt.error?.message === 'string' ? evt.error.message : '';
+        if (!job.agentError) job.agentError = msg || `mcode 本轮失败（${evt.status || 'unknown'}）`;
+        return;
+      }
+      case 'exec.completed': {
+        const result = evt.result;
+        const status = typeof result?.status === 'string' ? result.status : '';
+        // result.output 是终态快照，不是新的正文分片（与 qoder 的 result.result 同理）
+        if (status && status !== 'succeeded' && !job.agentError) {
+          const msg = typeof result?.error?.message === 'string' ? result.error.message : '';
+          job.agentError = msg || `mcode 执行未成功（${status}）`;
+        }
+        return;
+      }
+      default:
+        // exec.started / session.* / turn.started / turn.completed / 未来新增事件：一律忽略。
+        // 事件枚举是开放的（官方 SDK 明说"新事件原样透传"），未知类型不能影响正文与终态。
+        return;
     }
   };
 }

@@ -35,6 +35,7 @@ const toolNames: Record<ToolId, string> = {
   pi: 'Pi Agent',
   codearts: 'CodeArts 码道',
   qoder: 'Qoder',
+  mcode: 'MiniMax Code',
   kimi: 'Kimi Code',
   zcode: 'ZCode',
   dsh: 'DeepSeek Harness',

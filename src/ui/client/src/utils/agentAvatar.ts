@@ -15,7 +15,7 @@
 // 工作台对话的助手头像。
 //
 // 这条链路（任务连续对话 / 执行日志详情）的执行者有 claude / opencode / codex /
-// codebuddy / pi / codearts 六种（taskRunner 执行器，job.agent 记录本轮实际用的是谁），头像按
+// codebuddy / pi / codearts / qoder / mcode（taskRunner 执行器，job.agent 记录本轮实际用的是谁），头像按
 // job.agent 切换。前三家用 zen-ai-chat-ui 内置品牌头像（0.1.0-beta.8 起提供 13 个，
 // 见 dist/avatars）；codebuddy 与 pi 不在库里（2026-10-12 / 2026-10-13 先后核对过键名），
 // 用自家资源 assets/icons/svg/{codebuddy,pi}.svg 顶上 —— Vite 会把它变成 URL 字符串，
@@ -37,6 +37,8 @@ import piAvatar from '@/assets/icons/svg/pi.svg?inline'
 import codeartsAvatar from '@/assets/icons/svg/codearts.svg?inline'
 // Qoder 官方应用图标（qoder.com/favIcon.svg，2026-11-12 随执行器接入一起补）
 import qoderAvatar from '@/assets/icons/svg/qoder.svg?inline'
+// MiniMax Code 官方彩色标（2026-12-12 随执行器接入一起补，?inline 同上）
+import mcodeAvatar from '@/assets/icons/mcode.png?inline'
 
 /** Claude Code 品牌头像（内联 data URL）。WorkbenchView 任务对话与 JobLogDetails 共用。 */
 export const CLAUDE_AVATAR = resolveAvatar('claude')
@@ -52,6 +54,8 @@ export const PI_AVATAR = piAvatar
 export const CODEARTS_AVATAR = codeartsAvatar
 /** Qoder 品牌头像（自家 SVG 资源，库内置头像里没有它）。 */
 export const QODER_AVATAR = qoderAvatar
+/** MiniMax Code 品牌头像（自家 PNG 资源，库内置头像里没有它）。 */
+export const MCODE_AVATAR = mcodeAvatar
 
 /** 按执行器 id 取头像；未知/缺省（老 job 没有 agent 字段）回落 Claude（与标签口径一致）。 */
 export function avatarForExecutor(agent?: string | null): string {
@@ -61,5 +65,6 @@ export function avatarForExecutor(agent?: string | null): string {
   if (agent === 'pi') return PI_AVATAR
   if (agent === 'codearts') return CODEARTS_AVATAR
   if (agent === 'qoder') return QODER_AVATAR
+  if (agent === 'mcode') return MCODE_AVATAR
   return CLAUDE_AVATAR
 }

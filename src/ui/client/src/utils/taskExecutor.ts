@@ -12,8 +12,8 @@
 //     同仓其他 UI 状态（视图模式 / 分割比例）早就为此迁到了 config.json 的 ui 字段。
 //   - 任务续聊不走这里：续哪个执行器由上一轮 job.agent 决定（服务端强制），
 //     否则 claude 的 --resume、opencode 的 --session、codex 的 exec resume、
-//     codebuddy 的 --resume、pi / codearts 的 --session 会互不认对方的会话 id
-export type TaskExecutorId = 'claude' | 'opencode' | 'codex' | 'codebuddy' | 'pi' | 'codearts' | 'qoder'
+//     codebuddy 的 --resume、pi / codearts / mcode 的 --session 会互不认对方的会话 id
+export type TaskExecutorId = 'claude' | 'opencode' | 'codex' | 'codebuddy' | 'pi' | 'codearts' | 'qoder' | 'mcode'
 
 export interface TaskExecutorOption {
   id: TaskExecutorId
@@ -37,6 +37,9 @@ export const TASK_EXECUTOR_OPTIONS: TaskExecutorOption[] = [
   // Qoder = 阿里 Qoder CLI（qodercli -p --output-format stream-json；
   // 2026-11-12 接入）。事件流与 Claude Code 同构，续聊走 --resume
   { id: 'qoder', name: 'Qoder' },
+  // MiniMax Code = MiniMax 官方编程 CLI（mcode exec --input - --output-format stream-json；
+  // 2026-12-12 接入）。自有 schemaVersion 1 事件协议，续聊走 --session
+  { id: 'mcode', name: 'MiniMax Code' },
 ]
 
 // ── 执行器当前配置的模型（展示口径）─────────────────────────────────────────

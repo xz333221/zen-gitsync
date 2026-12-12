@@ -139,12 +139,12 @@ test.describe('App smoke', () => {
 
     // 执行器切换：与旧文件空间面板同款引擎下拉 —— 默认 g ai，点开后是全部引擎。
     // 条数 = 内置 g ai + TASK_EXECUTOR_OPTIONS（claude / opencode / codex /
-    // codebuddy / pi，2026-10 已 5 家）。新增执行器时这条要跟着改，是刻意的门。
+    // codebuddy / pi / codearts / qoder / mcode，2026-12 已 8 家）。新增执行器时这条要跟着改，是刻意的门。
     const engine = view.locator('.agent-engine')
     await expect(engine).toBeVisible()
     await expect(engine.locator('.agent-engine__name')).toHaveText('g ai')
     await engine.locator('.agent-engine__btn').click()
-    await expect(page.locator('.el-dropdown-menu .agent-engine__item')).toHaveCount(6)
+    await expect(page.locator('.el-dropdown-menu .agent-engine__item')).toHaveCount(9)
     await page.keyboard.press('Escape')
 
     // 光"可见"不够：组件库的样式表要真的生效，否则对话区是裸的（2026-09-27 用户实测报过）。

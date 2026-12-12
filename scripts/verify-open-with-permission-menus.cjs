@@ -176,8 +176,9 @@ const DESKTOP_CASES = [
   },
 ]
 
-/** 项目菜单桌面端分组必须出现的六项（与服务端 TOOL_DESKTOP_APPS 一一对应） */
-const DESKTOP_APP_NAMES = ['Claude 桌面端', 'Codex 桌面版', 'OpenCode 桌面版', 'CodeBuddy IDE', 'Kimi 桌面端', 'DeepSeek Harness 桌面版']
+/** 项目菜单桌面端分组必须出现的项（服务端 TOOL_DESKTOP_APPS 的子集 —— 断言是"都在"，
+ *  新增桌面端工具往这里补一项即可） */
+const DESKTOP_APP_NAMES = ['Claude 桌面端', 'Codex 桌面版', 'OpenCode 桌面版', 'CodeBuddy IDE', 'Kimi 桌面端', 'DeepSeek Harness 桌面版', 'MiniMax Code 桌面端']
 
 /** 没有官方桌面版的工具 —— 菜单里不许长出桌面端项（一个 v-if 写错就会全长出来） */
 const DESKTOP_NEGATIVE_CASES = [

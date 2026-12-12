@@ -47,6 +47,7 @@ const TOOL_ENDPOINTS: Record<ToolId, string> = {
   pi: '/api/open-directory-with-pi',
   codearts: '/api/open-directory-with-codearts',
   qoder: '/api/open-directory-with-qoder',
+  mcode: '/api/open-directory-with-mcode',
   kimi: '/api/open-directory-with-kimi',
   zcode: '/api/open-directory-with-zcode',
   dsh: '/api/open-directory-with-dsh',
@@ -58,7 +59,7 @@ const TOOL_ENDPOINTS: Record<ToolId, string> = {
  * 这份清单只是"要考虑哪些工具"：vscode 的主按钮本身就是打开桌面应用、
  * zcode 整个就是桌面应用、pi 没有官方桌面版，都不进来。
  */
-export const DESKTOP_APP_TOOL_IDS: ToolId[] = ['claude', 'codex', 'opencode', 'codebuddy', 'kimi', 'dsh', 'qoder']
+export const DESKTOP_APP_TOOL_IDS: ToolId[] = ['claude', 'codex', 'opencode', 'codebuddy', 'kimi', 'dsh', 'qoder', 'mcode']
 
 /** 工具展示名：菜单、tooltip、安装引导都用它，保证同一个工具在三处叫法一致 */
 export const TOOL_DISPLAY_NAMES: Record<ToolId, string> = {
@@ -70,6 +71,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolId, string> = {
   pi: 'Pi Agent',
   codearts: 'CodeArts 码道',
   qoder: 'Qoder',
+  mcode: 'MiniMax Code',
   kimi: 'Kimi Code',
   zcode: 'ZCode',
   dsh: 'DeepSeek Harness',
@@ -103,6 +105,7 @@ export const OPEN_WITH_TOOLS: OpenWithTool[] = [
   { id: 'pi', name: 'Pi Agent', icon: 'pi', labelKey: '@67CE7:用 Pi Agent 打开' },
   { id: 'codearts', name: 'CodeArts 码道', icon: 'codearts', labelKey: '@67CE7:用 CodeArts 码道打开' },
   { id: 'qoder', name: 'Qoder', icon: 'qoder', labelKey: '@67CE7:用 Qoder 打开' },
+  { id: 'mcode', name: 'MiniMax Code', icon: 'mcode', labelKey: '@67CE7:用 MiniMax Code 打开' },
   { id: 'kimi', name: 'Kimi Code', icon: 'kimi', labelKey: '@67CE7:用 Kimi Code 打开' },
   { id: 'zcode', name: 'ZCode', icon: 'zcode', labelKey: '@67CE7:用 ZCode 打开' },
   { id: 'dsh', name: 'DeepSeek Harness', icon: 'dsh', labelKey: '@67CE7:用 DeepSeek Harness 打开' },

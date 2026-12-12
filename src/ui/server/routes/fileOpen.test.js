@@ -135,6 +135,30 @@ test('getToolInstallers: kimi 升级复用幂等脚本,zcode 不支持一键升�
   assert.equal(installers.zcode.updateCommand, undefined)
 })
 
+test('getToolInstallers: mcode 一键安装跑官方脚本,升级复用同一条幂等脚本', () => {
+  for (const platform of ['win32', 'darwin', 'linux']) {
+    const inst = getToolInstallers(platform, () => true).mcode
+    assert.ok(inst, `${platform} 缺 mcode 安装信息`)
+    assert.equal(inst.supported, true, 'mcode 应提供一键安装按钮')
+    assert.equal(inst.kind, 'script')
+    assert.match(inst.command, /filecdn\.minimax\.chat\/public\/install\.(ps1|sh)/)
+    // 升级走同一条脚本:脚本自己 Resolve-InstallAction(fresh/update/repair/current)
+    assert.equal(inst.updateKind, 'script')
+    assert.equal(inst.updateCommand, inst.command)
+    // win32 必须给 executionCommand(编码后喂 powershell -EncodedCommand,绕开 cmd 截获管道符)
+    if (platform === 'win32') {
+      assert.match(inst.executionCommand, /Invoke-RestMethod .*install\.ps1.*Invoke-Expression/)
+      // 两处实测坑(2026-12-12),顺序不能反:
+      // 1) System32 的 bsdtar 必须排在 Git 的 GNU tar 前面(否则解 SQLite 资产必失败)
+      // 2) 脚本失败时 exit 1 会关掉我们的窗口 → 必须放子进程跑,外层等回车
+      assert.match(inst.executionCommand, /System32.*powershell\.exe .*-Command.*Read-Host/)
+      assert.equal(inst.updateExecutionCommand, inst.executionCommand)
+    } else {
+      assert.equal(inst.executionCommand, undefined)
+    }
+  }
+})
+
 test('update-tool 路由: zcode(无 updateCommand)返回 400 且不启动任何进程', async () => {
   // zcode 的 400 在 launchToolInstaller 之前抛出,本测试不会真的打开终端窗口。
   const routes = new Map()
