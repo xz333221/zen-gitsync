@@ -114,11 +114,19 @@ export function registerPeerSettingsRoutes({
   /**
    * GET /api/peer-settings
    * 本机身份 + 对端清单（附带一次并发探活）。
+   *
+   * `?probe=0`：只返回配置本身、**不探活**。给设置面板首屏用 ——
+   * 探活单台超时 2.5s，一台离线的对端就能把整个响应拖到 3s，期间面板只能显示
+   * 默认值（已停止 / 昵称空 / 令牌—），看着像配置丢了。面板先用 probe=0 把身份
+   * 画出来，再后台补一次带探活的请求刷新在线状态。
    */
   app.get('/api/peer-settings', asyncRoute(async (req, res) => {
     const state = await ensureSelf();
     const peers = state.peers || [];
-    const probed = await Promise.all(peers.map(async (p) => ({ ...p, ...(await probe(p)) })));
+    const withProbe = String(req.query?.probe ?? '') !== '0';
+    const probed = withProbe
+      ? await Promise.all(peers.map(async (p) => ({ ...p, ...(await probe(p)) })))
+      : peers.map((p) => ({ ...p, online: false, version: '', os: null, shell: '', error: '' }));
 
     // 昵称**以对方自报为准**（对方在它自己的设置里改了就跟着变）。
     // 变了顺手落盘：否则对方改名后、下次它离线时又显示回旧名字。

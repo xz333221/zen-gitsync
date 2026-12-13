@@ -16,6 +16,7 @@ export default {
   '@PEER:设置已保存': 'Settings saved',
   '@PEER:运行中': 'Running',
   '@PEER:已停止': 'Stopped',
+  '@PEER:读取中…': 'Loading…',
 
   '@PEER:昵称': 'Nickname',
   '@PEER:这台电脑叫什么': 'Name this computer',

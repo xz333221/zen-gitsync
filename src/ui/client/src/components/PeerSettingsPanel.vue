@@ -12,13 +12,18 @@
         <h3>{{ $t('@PEER:本机节点') }}</h3>
         <span class="peer-id">{{ self.id }}</span>
         <span class="peer-run" :class="running ? 'is-on' : 'is-off'">
-          {{ running ? $t('@PEER:运行中') : $t('@PEER:已停止') }}
+          {{ !loaded ? $t('@PEER:读取中…') : running ? $t('@PEER:运行中') : $t('@PEER:已停止') }}
         </span>
       </div>
 
       <div class="peer-form">
         <label class="peer-label">{{ $t('@PEER:昵称') }}</label>
-        <input v-model="self.name" class="peer-input" maxlength="40" :placeholder="$t('@PEER:这台电脑叫什么')" />
+        <input
+          v-model="self.name"
+          class="peer-input"
+          maxlength="40"
+          :placeholder="loaded ? $t('@PEER:这台电脑叫什么') : $t('@PEER:读取中…')"
+        />
 
         <label class="peer-label">{{ $t('@PEER:头像') }}</label>
         <AvatarPicker v-model="self.avatar" />
@@ -29,13 +34,13 @@
         <label class="peer-label">{{ $t('@PEER:允许其他机器提问') }}</label>
         <div class="peer-switch">
           <el-switch v-model="self.enabled" />
-          <span class="peer-hint-inline">{{ self.enabled ? $t('@PEER:已开启') : $t('@PEER:已关闭') }}</span>
+          <span class="peer-hint-inline">{{ !loaded ? '—' : self.enabled ? $t('@PEER:已开启') : $t('@PEER:已关闭') }}</span>
         </div>
       </div>
 
       <div class="peer-token">
         <span class="peer-label">{{ $t('@PEER:令牌') }}</span>
-        <code class="peer-token-value" :title="self.token">{{ self.token || '—' }}</code>
+        <code class="peer-token-value" :title="self.token">{{ self.token || (loaded ? '—' : '…') }}</code>
         <button class="peer-btn" type="button" @click="copyToken">{{ $t('@PEER:复制') }}</button>
         <button class="peer-btn peer-btn--warn" type="button" @click="rotateToken">{{ $t('@PEER:重置') }}</button>
       </div>
@@ -61,7 +66,10 @@
         </button>
       </div>
 
-      <div v-if="!peers.length" class="peer-empty">
+      <div v-if="!loaded" class="peer-empty">
+        {{ $t('@PEER:读取中…') }}
+      </div>
+      <div v-else-if="!peers.length" class="peer-empty">
         {{ $t('@PEER:还没有对端。在另一台机器上打开本页，把这边的地址和令牌填进去即可。') }}
       </div>
 
@@ -187,11 +195,25 @@ async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    const data = await readJson(await fetch('/api/peer-settings'))
-    Object.assign(self, data.self)
-    running.value = data.running === true
-    peers.value = (data.peers || []).map((p: PeerRow) => ({ ...p, view: avatarView(p.avatar) }))
+    // ① 先只读配置本身（?probe=0 不探活，毫秒级）：昵称/头像/端口/开关/令牌/对端清单。
+    //    这一步必须快 —— 探活单台超时 2.5s，一台离线的对端就能把整个响应拖到 3s，
+    //    期间面板只能显示默认值（已停止 / 昵称空 / 令牌—），看着像配置丢了。
+    const quick = await readJson(await fetch('/api/peer-settings?probe=0'))
+    Object.assign(self, quick.self)
+    running.value = quick.running === true
+    peers.value = (quick.peers || []).map((p: PeerRow) => ({ ...p, view: avatarView(p.avatar) }))
     loaded.value = true
+
+    // ② 再后台补一次带探活的（对端在线状态 / 系统 / 版本）。
+    //    失败只影响"在线状态"，已经画出来的身份不动 —— 别把首屏数据也丢了。
+    try {
+      const full = await readJson(await fetch('/api/peer-settings'))
+      Object.assign(self, full.self)
+      running.value = full.running === true
+      peers.value = (full.peers || []).map((p: PeerRow) => ({ ...p, view: avatarView(p.avatar) }))
+    } catch {
+      /* 探活失败就保留首屏数据（对端显示为离线，name/url 仍在） */
+    }
   } catch (err: any) {
     // 只记文案不外抛：表单此时不可保存（见模板的 :disabled="!loaded"），
     // 否则用户会用空值把真实配置覆盖掉
