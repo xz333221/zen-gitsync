@@ -60,6 +60,8 @@ import { registerMemoryRoutes } from './routes/memory.js';
 import { registerMcpInstallRoutes } from './routes/mcpInstall.js';
 import { registerPeerSettingsRoutes } from './routes/peerSettings.js';
 import { registerAgentRoutes } from './routes/workbench/agentRoutes.js';
+// 流式事件统一走 socket.io（替代前端 4 条常驻 SSE，避开 HTTP/1.1 六连接上限）
+import { attachUiEventBridge } from './socket/uiEventBridge.js';
 import { createWorkspaceSnapshotter } from './routes/aiContext/wiring.js';
 // jobStore 只借两个读函数:让 MCP 能用**本进程内存**里的 job 表(完整输出),
 // 而不是退回去读 live-jobs 的截尾快照或 parse 37MB 的 jobs.json。
@@ -597,6 +599,11 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
   // 启动动作留在生产入口 —— 与快照预热同一约定。start 后的首个 tick 就会处理
   // 「g ui 不在时错过」的任务（错过补偿），所以这里必须无条件启动。
   scheduleScheduler.start();
+
+  // 流式事件（任务 / 定时任务 / 会话目录）统一推到 socket.io 一条连接上。
+  // 前端不再各自开 EventSource —— 4 条常驻 SSE 会把浏览器同源 6 个 HTTP 连接
+  // 占满，普通 fetch（例如「跨机器」设置面板）要排队到刷新为止（见 uiEventBridge.js）。
+  attachUiEventBridge({ io, scheduler: scheduleScheduler });
 
   /**
    * MCP 服务端（Streamable HTTP）：`POST /api/mcp` 一条 JSON-RPC。

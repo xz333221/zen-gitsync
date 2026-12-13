@@ -14,14 +14,15 @@
 //
 // 任务执行结束提示（2026-09-22）。
 //
-// 为什么要在 App 层单开一条 SSE，而不是挂在现有那条上：
-//   现有 SSE 在 `useWorkbenchData` 里，由 WorkbenchView 在 mount/unmount 时连断
-//   （App.vue 用的是 `v-if="activeView === 'workbench'"`）。也就是说用户一旦切到
-//   Git / 编辑器 / AI Agent 视图，那条连接就没了 —— 而"任务跑完时我正看着别的面板"
-//   恰恰是这个功能要解决的主场景。所以这里独立订阅一次，只做一件事：把
-//   「跑着 → 结束」的状态跃迁翻译成一条提示。
-//   副作用是工作台开着时浏览器里会有两条 SSE：服务端 bus 是广播模型，多一个订阅者
-//   不影响推送语义，代价可以接受（比把整个 workbench 数据层提成全局 store 小得多）。
+// 为什么要在 App 层单独订阅一次，而不是只靠工作台那一份：
+//   工作台的数据层由 WorkbenchView 在 mount/unmount 时连断（App.vue 用的是
+//   `v-if="activeView === 'workbench'"`）。也就是说用户一旦切到 Git / 编辑器 /
+//   AI Agent 视图，那条订阅就没了 —— 而"任务跑完时我正看着别的面板"恰恰是这个
+//   功能要解决的主场景。所以这里独立订阅一次，只做一件事：把「跑着 → 结束」的
+//   状态跃迁翻译成一条提示。
+//   2026-12-13 起订阅走 utils/uiEvents 的共享 socket.io 连接（原来这里单开一条
+//   EventSource，工作台再开一条；4 条常驻 SSE 会把浏览器同源 6 个 HTTP 连接占满，
+//   普通 fetch 排队到刷新为止）。共享连接下多一个订阅者零成本。
 //
 // 提示形态由三个**平级且互相独立**的开关决定（设置 → 通用设置，见 configStore）：
 //   页面提示     —— 页面内弹一条 ElMessage
@@ -41,6 +42,7 @@ import { $t } from '@/lang/static'
 import { useConfigStore } from '@stores/configStore'
 import { notifySystem, shouldUseSystemNotification } from '@/utils/taskNotify'
 import { playFinishSound } from '@/utils/taskSound'
+import { onUiEvent } from '@/utils/uiEvents'
 
 export type JobFinishKind = 'done' | 'error' | 'cancelled'
 
@@ -116,7 +118,7 @@ export function jobNoticeDetail(job: Record<string, any> | null | undefined): st
 // ⚠️ 也别在注释里写出完整的调用样例 —— 那个脚本是纯文本匹配，注释里的样例同样会被算作引用点。
 
 export function useTaskNotifier() {
-  let es: EventSource | null = null
+  let off: (() => void) | null = null
   let stopped = false
   /** jobId → 上一次看到的状态。只做跃迁判定，不缓存 job 本体 */
   const lastStatus = new Map<string, string>()
@@ -186,26 +188,15 @@ export function useTaskNotifier() {
   }
 
   function start() {
-    if (es || stopped || typeof EventSource === 'undefined') return
-    es = new EventSource('/api/workbench/events')
-    es.onmessage = (e) => {
-      try {
-        const data = JSON.parse(e.data)
-        handleRaw(data.event, data.payload)
-      } catch { /* 坏帧忽略，与其它 SSE 消费方同口径 */ }
-    }
-    es.onerror = () => {
-      es?.close()
-      es = null
-      if (stopped) return
-      setTimeout(() => { if (!stopped) start() }, 3000)
-    }
+    // 共享 socket 自带重连，这里不用再写 3 秒重试；重复 start 也只是重复订阅一次
+    if (off || stopped) return
+    off = onUiEvent('wb', (data: any) => handleRaw(data?.event, data?.payload))
   }
 
   function stop() {
     stopped = true
-    es?.close()
-    es = null
+    off?.()
+    off = null
   }
 
   return { start, stop }

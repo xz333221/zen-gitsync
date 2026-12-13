@@ -46,6 +46,34 @@ vi.mock('@/utils/taskSound', () => ({
   },
 }))
 
+// 共享事件总线（utils/uiEvents）的假实现：只保留被测代码用到的 onUiEvent，
+// 暴露 emit 让我们手动推帧。2026-12-13 起订阅从 EventSource 换到 socket.io 单连接，
+// 语义不变（topic='wb' 的载荷仍是 { event, payload }），所以用例主体不用动。
+const ui = vi.hoisted(() => {
+  const handlers: Record<string, Set<(p: any) => void>> = {}
+  const emit = (topic: string, payload: any) => {
+    for (const fn of [...(handlers[topic] || [])]) fn(payload)
+  }
+  return {
+    handlers,
+    emit,
+    onUiEvent: vi.fn((topic: string, fn: (p: any) => void) => {
+      if (!handlers[topic]) handlers[topic] = new Set()
+      handlers[topic].add(fn)
+      return () => {
+        handlers[topic]?.delete(fn)
+        if (handlers[topic] && handlers[topic].size === 0) delete handlers[topic]
+      }
+    }),
+    count: (topic: string) => handlers[topic]?.size || 0,
+    reset: () => {
+      for (const k of Object.keys(handlers)) delete handlers[k]
+    },
+  }
+})
+
+vi.mock('@/utils/uiEvents', () => ({ onUiEvent: ui.onUiEvent }))
+
 import { ElMessage } from 'element-plus'
 import {
   useTaskNotifier,
@@ -56,41 +84,34 @@ import {
   jobNoticeDetail,
 } from './useTaskNotifier'
 
-/** 假 EventSource：只保留被测代码用到的三个成员，并暴露 emit 让我们手动推帧 */
-class FakeEventSource {
-  static instances: FakeEventSource[] = []
-  url: string
-  onmessage: ((e: { data: string }) => void) | null = null
-  onerror: (() => void) | null = null
-  close = vi.fn()
-  constructor(url: string) {
-    this.url = url
-    FakeEventSource.instances.push(this)
-  }
-  emit(obj: unknown) {
-    this.onmessage?.({ data: typeof obj === 'string' ? obj : JSON.stringify(obj) })
-  }
-  frame(event: string, payload: unknown) {
-    this.emit({ event, payload })
-  }
-}
-
 const successCalls = () => (ElMessage.success as unknown as { mock: { calls: any[][] } }).mock.calls
 const errorCalls = () => (ElMessage.error as unknown as { mock: { calls: any[][] } }).mock.calls
 const infoCalls = () => (ElMessage.info as unknown as { mock: { calls: any[][] } }).mock.calls
 
-/** 建一个实例 + 连上假 SSE，返回该连接 */
+/**
+ * 建一个实例 + 订阅总线。
+ * 返回值仍叫 es 是为了不改用例主体：frame / emit 两个方法照旧可用，
+ * 只是底层从"往假 EventSource 塞文本帧"变成"往总线推对象"。
+ */
 function connect() {
   const notifier = useTaskNotifier()
   notifier.start()
-  const es = FakeEventSource.instances[FakeEventSource.instances.length - 1]
+  const es = {
+    frame: (event: string, payload: unknown) => ui.emit('wb', { event, payload }),
+    emit: (obj: unknown) => {
+      // 真 SSE 里坏帧是解析失败的 JSON 文本；socket 层不会有这种帧，
+      // 这里保持"非对象直接丢弃"，用例仍验证「不抛错、后续帧正常」。
+      if (!obj || typeof obj !== 'object') return
+      ui.emit('wb', obj as any)
+    },
+  }
   return { notifier, es }
 }
 
 const runningJob = (id: string, title = '写代码 / 写代码') => ({ id, title, status: 'running' })
 
 beforeEach(() => {
-  FakeEventSource.instances = []
+  ui.reset()
   state.page = false
   state.browser = false
   state.sound = false
@@ -98,7 +119,6 @@ beforeEach(() => {
   sys.canSend = true
   sys.sent = []
   snd.played = []
-  vi.stubGlobal('EventSource', FakeEventSource)
   vi.clearAllMocks()
 })
 
@@ -187,22 +207,27 @@ describe('jobNoticeDetail', () => {
   })
 })
 
-// ── SSE 订阅与提示决策 ───────────────────────────────────────────────────
+// ── 事件订阅与提示决策 ───────────────────────────────────────────────────
 
 describe('useTaskNotifier 订阅', () => {
-  it('start 连一条 /api/workbench/events，重复 start 不叠加连接', () => {
+  it('start 订阅一次 wb 事件，重复 start 不叠加订阅者', () => {
+    connect()
+    expect(ui.count('wb')).toBe(1)
+    expect(ui.onUiEvent).toHaveBeenCalledWith('wb', expect.any(Function))
     const { notifier } = connect()
-    expect(FakeEventSource.instances).toHaveLength(1)
-    expect(FakeEventSource.instances[0].url).toBe('/api/workbench/events')
+    // 第二个实例各自订阅一次（同一个共享连接上的两个回调）
+    expect(ui.count('wb')).toBe(2)
     notifier.start()
-    expect(FakeEventSource.instances).toHaveLength(1)
+    expect(ui.count('wb')).toBe(2)
   })
 
-  it('环境没有 EventSource 时 start 静默跳过', () => {
-    vi.stubGlobal('EventSource', undefined)
-    const notifier = useTaskNotifier()
-    expect(() => notifier.start()).not.toThrow()
-    expect(FakeEventSource.instances).toHaveLength(0)
+  it('start 之后 stop 会退订，再 start 也不重连（终态语义）', () => {
+    const { notifier } = connect()
+    expect(ui.count('wb')).toBe(1)
+    notifier.stop()
+    expect(ui.count('wb')).toBe(0)
+    notifier.start()
+    expect(ui.count('wb')).toBe(0)
   })
 
   it('hello 快照只记状态，绝不提示（页面刚打开时看到的历史 job 是老账）', () => {
@@ -454,32 +479,30 @@ describe('useTaskNotifier 提示音', () => {
   })
 })
 
-describe('useTaskNotifier 连接生命周期', () => {
-  it('连接出错后 3 秒重连', () => {
-    vi.useFakeTimers()
-    const { es } = connect()
-    es.onerror?.()
-    expect(FakeEventSource.instances).toHaveLength(1)
-    vi.advanceTimersByTime(3000)
-    expect(FakeEventSource.instances).toHaveLength(2)
+describe('useTaskNotifier 订阅生命周期', () => {
+  it('多个实例各订阅一次，互不影响（共享同一条 socket 连接）', () => {
+    const a = useTaskNotifier()
+    const b = useTaskNotifier()
+    a.start()
+    b.start()
+    expect(ui.count('wb')).toBe(2)
+    a.stop()
+    expect(ui.count('wb')).toBe(1)
+    // b 还在订阅：帧照旧能推到它身上（用提示音通道验证 b 仍然生效）
+    state.page = true
+    ui.emit('wb', { event: 'job:update', payload: runningJob('j9') })
+    ui.emit('wb', { event: 'job:update', payload: { id: 'j9', title: 't / t', status: 'done' } })
+    expect(successCalls()).toHaveLength(1)
   })
 
-  it('stop 之后不再重连（组件卸载后不该继续拉连接）', () => {
-    vi.useFakeTimers()
-    const { notifier, es } = connect()
-    es.onerror?.()
+  it('stop 之后总线推帧不再触发任何提示（组件卸载后不该继续响应）', () => {
+    state.page = true
+    const { notifier } = connect()
     notifier.stop()
-    vi.advanceTimersByTime(10000)
-    expect(FakeEventSource.instances).toHaveLength(1)
+    ui.emit('wb', { event: 'job:update', payload: runningJob('j1') })
+    ui.emit('wb', { event: 'job:update', payload: { id: 'j1', title: 't / t', status: 'done' } })
+    expect(successCalls()).toHaveLength(0)
     // 重复 stop 也不该抛
     expect(() => notifier.stop()).not.toThrow()
-  })
-
-  it('stop 会关闭当前连接，stop 后 start 不再重新连（终态语义）', () => {
-    const { notifier, es } = connect()
-    notifier.stop()
-    expect(es.close).toHaveBeenCalled()
-    notifier.start()
-    expect(FakeEventSource.instances).toHaveLength(1)
   })
 })

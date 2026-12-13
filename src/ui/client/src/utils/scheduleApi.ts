@@ -17,6 +17,8 @@
 // 格式化一律**结构化返回**（kind + 参数），文案由组件用 $t 拼 —— 这样中英切换
 // 时描述跟着走，而不是在这里写死一份中文。
 
+import { onUiEvent } from '@/utils/uiEvents'
+
 export interface ScheduleRunRecord {
   at: string
   status: string
@@ -130,21 +132,13 @@ export async function stopSchedule(id: string): Promise<void> {
 
 /**
  * 订阅任务库与执行状态事件。返回取消订阅函数。
- * jsdom / 老浏览器没有 EventSource 时退化为轮询替代（这里直接空实现，
- * 面板本身在每次操作后会重新拉列表）。
+ *
+ * 2026-12-13 起走 utils/uiEvents 的共享 socket.io 单连接（原来是一条独立的
+ * EventSource）。4 条常驻 SSE 会占满浏览器同源 6 个 HTTP 连接，普通 fetch
+ * 排队到刷新为止；服务端仍保留 /api/schedules/events 给旧版前端 / 外部脚本。
  */
 export function subscribeScheduleEvents(onEvent: (evt: ScheduleEvent) => void): () => void {
-  if (typeof EventSource === 'undefined') return () => {}
-  const es = new EventSource('/api/schedules/events')
-  es.onmessage = (ev: MessageEvent) => {
-    try {
-      onEvent(JSON.parse(ev.data))
-    } catch {
-      /* 坏帧忽略 */
-    }
-  }
-  // onerror 不需要处理：EventSource 自带重连，重连后还会收到 hello
-  return () => es.close()
+  return onUiEvent('schedule', (evt: any) => onEvent(evt as ScheduleEvent))
 }
 
 // ── 展示格式化（结构化，文案在组件里拼）───────────────────────

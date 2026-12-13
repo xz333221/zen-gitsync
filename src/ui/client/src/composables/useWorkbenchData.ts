@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { $t } from '@/lang/static'
+import { onUiEvent } from '@/utils/uiEvents'
 import type { Job, Task } from '@/types/workbench'
 
 export function useWorkbenchData() {
@@ -93,25 +94,19 @@ export function useWorkbenchData() {
     }
   }
 
-  let es: EventSource | null = null
+  let offEvents: (() => void) | null = null
 
+  // 名字沿用 connectSSE/disconnectSSE（组件里的调用点不动），但 2026-12-13 起
+  // 数据不再走 EventSource，而是订阅共享的 socket.io 单连接（utils/uiEvents）。
+  // 原因：4 条常驻 SSE 会把浏览器同源 6 个 HTTP 连接占满，普通 fetch 排队到刷新为止。
   function connectSSE() {
-    if (es) { es.close(); es = null }
-    es = new EventSource('/api/workbench/events')
-    es.onmessage = (e) => {
-      try {
-        const data = JSON.parse(e.data)
-        applyJobEvent(data.event, data.payload)
-      } catch { /* ignore */ }
-    }
-    es.onerror = () => {
-      if (es) { es.close(); es = null }
-      setTimeout(connectSSE, 3000)
-    }
+    disconnectSSE()
+    offEvents = onUiEvent('wb', (data: any) => applyJobEvent(data?.event, data?.payload))
   }
 
   function disconnectSSE() {
-    if (es) { es.close(); es = null }
+    offEvents?.()
+    offEvents = null
   }
 
   async function loadTasks(captureSnapshot?: () => void) {
