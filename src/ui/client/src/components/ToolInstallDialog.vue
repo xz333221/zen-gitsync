@@ -148,7 +148,8 @@ onBeforeUnmount(stopPolling)
   <CommonDialog
     :model-value="modelValue"
     :title="$t('@TINST:安装 {tool}', { tool: toolName })"
-    size="small"
+    width="520px"
+    type="flex"
     custom-class="tool-install-dialog"
     :destroy-on-close="true"
     @update:model-value="emit('update:modelValue', $event)"
@@ -326,8 +327,12 @@ onBeforeUnmount(stopPolling)
 
 .tool-install__footer {
   display: flex;
+  /* 按钮文案长度不可控（"下载 MiniMax Code 桌面端"这类），窄弹窗下必须允许换行，
+     否则 justify-content: flex-end 会把超出的部分整块推到左边界之外，看起来像"按钮被裁掉" */
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+  row-gap: 8px;
   width: 100%;
 }
 </style>
