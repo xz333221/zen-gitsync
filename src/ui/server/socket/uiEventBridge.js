@@ -37,9 +37,22 @@ let attached = false
  * @param {object} deps
  * @param {import('socket.io').Server} deps.io
  * @param {object} [deps.scheduler] 定时任务调度器（有 onEvent / getRunningTasks）
+ * 下面四个是**单测注入口**：不传就用真实的模块级实现，避免测试去碰真实
+ * jobs.json / 真实会话目录 / 真实 fs watcher（那样用例之间会互相污染）。
+ * @param {import('node:events').EventEmitter} [deps.bus]
+ * @param {(cb: () => void) => () => void} [deps.subscribeSessions]
+ * @param {() => any[]} [deps.snapshot]
+ * @param {() => Promise<void>} [deps.refreshJobs]
  * @returns {() => void} 卸载函数（测试用，生产不调用）
  */
-export function attachUiEventBridge({ io, scheduler } = {}) {
+export function attachUiEventBridge({
+  io,
+  scheduler,
+  bus: jobBus = bus,
+  subscribeSessions = subscribeAgentSessionChanges,
+  snapshot = snapshotJobs,
+  refreshJobs = refreshJobsFromDisk
+} = {}) {
   if (!io || attached) return () => {}
   attached = true
 
@@ -48,7 +61,7 @@ export function attachUiEventBridge({ io, scheduler } = {}) {
   const onJobEvent = (evt) => {
     io.emit('ui:wb-event', evt)
   }
-  bus.on('event', onJobEvent)
+  jobBus.on('event', onJobEvent)
 
   // ② 定时任务事件（hello / tasks_changed / run start|end）
   const stopSchedule = typeof scheduler?.onEvent === 'function'
@@ -56,7 +69,7 @@ export function attachUiEventBridge({ io, scheduler } = {}) {
     : () => {}
 
   // ③ 会话目录变化：只推「变了」这个事实，前端自己去重 + 节流后重拉列表
-  const stopAgent = subscribeAgentSessionChanges(() => {
+  const stopAgent = subscribeSessions(() => {
     io.emit('ui:agent-sessions-changed')
   })
 
@@ -72,7 +85,7 @@ export function attachUiEventBridge({ io, scheduler } = {}) {
       runningSchedules = typeof scheduler?.getRunningTasks === 'function' ? scheduler.getRunningTasks() : []
     } catch { /* 调度器没起来就当作没有在跑的任务 */ }
     socket.emit('ui:hello', {
-      jobs: snapshotJobs(),
+      jobs: snapshot(),
       runningSchedules,
       ts: new Date().toISOString()
     })
@@ -83,7 +96,7 @@ export function attachUiEventBridge({ io, scheduler } = {}) {
 
   return () => {
     attached = false
-    bus.off('event', onJobEvent)
+    jobBus.off('event', onJobEvent)
     stopSchedule()
     stopAgent()
     io.off('connection', onConnection)
