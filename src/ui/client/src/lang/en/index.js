@@ -2243,6 +2243,8 @@ export default {
   '@EDITOR:打开思维导图': 'Open Mind Map',
   '@EDITOR:关闭思维导图': 'Close Mind Map',
   '@EDITOR:需要至少一个 # 标题': 'Needs at least one # heading',
+  '@EDITOR:全屏预览': 'Fullscreen preview',
+  '@EDITOR:退出全屏预览': 'Exit fullscreen preview',
   '@EDITOR:g ai 对话': 'g ai Chat',
   '@EDITOR:关闭对话': 'Close Chat',
   '@EDITOR:全屏对话': 'Fullscreen chat',

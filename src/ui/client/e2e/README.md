@@ -46,6 +46,7 @@ npm run e2e:report
   - `selective-stage.spec.ts` — 选择性暂存
   - `directory-selector.spec.ts` — 目录选择器/Ctrl+点击新标签
   - `dialog-system.spec.ts` — 弹窗系统
+  - `editor-preview-fullscreen.spec.ts` — 文件空间预览全屏(铺满编辑区/Esc 退出/关掉重开不残留)
   - `remote-management.spec.ts` — 远程仓库管理
   - `drawer-*.spec.ts` — Git 抽屉样式截图
 

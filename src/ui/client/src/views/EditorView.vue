@@ -1435,6 +1435,12 @@ function handleKeydown(e: KeyboardEvent) {
     closeTabContextMenu()
     return
   }
+  // 预览全屏态：Esc 退出全屏，回到左右分栏
+  if (e.key === 'Escape' && previewFullscreen.value) {
+    e.preventDefault()
+    previewFullscreen.value = false
+    return
+  }
   const mod = e.ctrlKey || e.metaKey
   if (mod && e.key.toLowerCase() === 'f') {
     // Ctrl/Cmd+F:聚焦到资源管理器的搜索框(类似 VS Code)
@@ -1937,6 +1943,13 @@ const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'bmp'])
 const showPreview = ref(false)
 // 思维导图模式:整篇 markdown 渲染为一张大导图。与 showPreview 互斥。
 const showMindmap = ref(false)
+/**
+ * 预览面板全屏：面板从右侧分栏里脱出来，absolute 铺满整个编辑区，
+ * 读长文档时不必再跟编辑区平分宽度（Markdown / HTML / 图片 / 思维导图都吃这一套）。
+ * 左栏文件树照旧可点，全屏状态下一路换文件不用先退出去。
+ * 关闭面板时一并复位 —— 否则下次打开会莫名其妙直接铺满。
+ */
+const previewFullscreen = ref(false)
 // 0 = 默认占满右半边（flex-grow 平分）；拖过分隔条后是面板的**实际像素宽**
 // （`flex: 0 0 Npx`，不再参与平分 —— 否则「变宽」和「变窄」会被 grow 重新摊掉一半）
 const previewWidth = ref(0)
@@ -1993,6 +2006,7 @@ function togglePreview() {
     showMindmap.value = false
   }
   showPreview.value = !showPreview.value
+  if (!showPreview.value) previewFullscreen.value = false
 }
 
 function toggleMindmap() {
@@ -2001,6 +2015,19 @@ function toggleMindmap() {
     showPreview.value = false
   }
   showMindmap.value = !showMindmap.value
+  if (!showMindmap.value) previewFullscreen.value = false
+}
+
+/** 关闭右侧面板（预览 / 思维导图共用）：全屏态一并退出，回到正常的左右分栏。 */
+function closePreviewPane() {
+  showPreview.value = false
+  showMindmap.value = false
+  previewFullscreen.value = false
+}
+
+/** 全屏开关：只点了面板 header 上的按钮（或按 Esc）才会走到这里 */
+function togglePreviewFullscreen() {
+  previewFullscreen.value = !previewFullscreen.value
 }
 
 /** 右侧面板（预览 / 思维导图）的宽度样式：没拖过就平分，拖过就是钉死的像素宽 */
@@ -2655,9 +2682,10 @@ function stopPreviewResize() {
           <p class="image-tab-placeholder-hint">{{ $t('@EDITOR:这是图片文件，已在右侧预览面板中打开') }}</p>
         </div>
         <!-- 分隔条：贴在右侧面板的**左边缘**（DOM 顺序在面板之前），向左拖 = 面板变宽。
-             以前靠 order:99 挂在容器最右端，用户根本分不清拖的是哪条边。 -->
+             以前靠 order:99 挂在容器最右端，用户根本分不清拖的是哪条边。
+             全屏时面板 absolute 铺满编辑区、已经没有可拖的边，分隔条一并隐藏。 -->
         <div
-          v-if="(showPreview || showMindmap) && tabs.length > 0"
+          v-if="(showPreview || showMindmap) && tabs.length > 0 && !previewFullscreen"
           class="preview-resizer"
           @mousedown="startPreviewResize"
         />
@@ -2665,16 +2693,34 @@ function stopPreviewResize() {
         <div
           v-if="(showPreview || showMindmap) && tabs.length > 0"
           class="preview-panel"
-          :style="rightPaneStyle"
+          :class="{ 'preview-panel--fullscreen': previewFullscreen }"
+          :style="previewFullscreen ? undefined : rightPaneStyle"
         >
           <div class="preview-header">
             <span class="preview-title">{{ showMindmap ? $t('@EDITOR:思维导图') : $t('@EDITOR:预览') }}</span>
             <span class="preview-ext-badge">{{ activeExt.toUpperCase() }}</span>
             <div class="preview-header-spacer" />
+            <!-- 全屏：面板铺满整个编辑区（左栏照旧可点，Esc 也能退出） -->
             <button
-              class="preview-close-btn"
+              class="preview-header-btn preview-fullscreen-btn"
+              :class="{ active: previewFullscreen }"
+              :title="previewFullscreen ? $t('@EDITOR:退出全屏预览') : $t('@EDITOR:全屏预览')"
+              @click="togglePreviewFullscreen"
+            >
+              <!-- 展开：四角朝外；收起：四角朝内（Tabler maximize / minimize，与 g ai 对话面板同款） -->
+              <svg v-if="!previewFullscreen" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 8V5a1 1 0 0 1 1-1h3"/><path d="M16 4h3a1 1 0 0 1 1 1v3"/>
+                <path d="M20 16v3a1 1 0 0 1-1 1h-3"/><path d="M8 20H5a1 1 0 0 1-1-1v-3"/>
+              </svg>
+              <svg v-else viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 9h3a1 1 0 0 0 1-1V5"/><path d="M15 5v3a1 1 0 0 0 1 1h3"/>
+                <path d="M19 15h-3a1 1 0 0 0-1 1v3"/><path d="M9 19v-3a1 1 0 0 0-1-1H5"/>
+              </svg>
+            </button>
+            <button
+              class="preview-header-btn preview-close-btn"
               :title="showMindmap ? $t('@EDITOR:关闭思维导图') : $t('@EDITOR:关闭预览')"
-              @click="showMindmap ? (showMindmap = false) : (showPreview = false)"
+              @click="closePreviewPane"
             >
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
                 <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
@@ -3792,6 +3838,25 @@ function stopPreviewResize() {
   min-width: 200px;
 }
 
+/*
+  预览全屏：面板从右侧分栏里脱出来，absolute 铺满整个编辑区（左栏文件树照旧可点，
+  途中换文件不用先退出全屏）。跟 g ai 对话面板的全屏同一套做法 —— 改 flex-basis
+  会触发 Monaco 重排，absolute 只是盖上去，编辑器状态不重建。
+  - 底色换成不透明的 --bg-container：常态那份 --bg-panel 在深色主题下是半透明 rgba，
+    直接盖在 Monaco 上会透出下面的代码。
+  - 全屏时模板不再传 rightPaneStyle（那套 flex-basis / maxWidth 是给分栏用的），
+    右侧分隔条也按 v-if 隐藏 —— 铺满之后已经无可拖的边。
+*/
+.preview-panel--fullscreen {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  flex: none;
+  min-width: 0;
+  max-width: none;
+  background: var(--bg-container);
+}
+
 .preview-header {
   display: flex;
   align-items: center;
@@ -3825,7 +3890,8 @@ function stopPreviewResize() {
   flex: 1;
 }
 
-.preview-close-btn {
+/* 面板 header 里的小图标按钮（全屏 / 关闭）：外观共用一套，语义色各自加 */
+.preview-header-btn {
   background: none;
   border: none;
   padding: 3px;
@@ -3835,6 +3901,17 @@ function stopPreviewResize() {
   display: flex;
   align-items: center;
   transition: color var(--transition-fast), background var(--transition-fast);
+}
+
+.preview-header-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+/* 全屏中：按钮高亮，提示"再点一次退出" */
+.preview-fullscreen-btn.active {
+  color: var(--color-primary);
+  background: var(--tint-primary-08);
 }
 
 .preview-close-btn:hover {
