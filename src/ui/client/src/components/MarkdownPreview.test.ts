@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { mount } from '@vue/test-utils'
 import MarkdownPreview from './MarkdownPreview.vue'
+import MermaidDiagram from './MermaidDiagram.vue'
 
 function mountPreview(content: string, allowHtml?: boolean, basePath?: string) {
   return mount(MarkdownPreview, {
@@ -124,5 +125,52 @@ describe('MarkdownPreview', () => {
       global: { stubs: { MindMap: true } }
     })
     expect(wrapper.classes().some((c) => c.startsWith('md-preview--scoped-'))).toBe(false)
+  })
+
+  test('renders fenced mermaid blocks as diagrams instead of source code', () => {
+    const wrapper = mount(MarkdownPreview, {
+      props: {
+        content: '前文\n\n```mermaid\nflowchart LR\n  A["客户端"] --> B["网关"]\n```\n\n后文'
+      },
+      global: { stubs: { MindMap: true, MermaidDiagram: true } }
+    })
+
+    const diagram = wrapper.findComponent(MermaidDiagram)
+    expect(diagram.exists()).toBe(true)
+    expect(diagram.props('code')).toContain('flowchart LR')
+    // 围栏本身不能再被 markdown-it 渲染成代码块
+    expect(wrapper.find('pre').exists()).toBe(false)
+    expect(wrapper.text()).toContain('前文')
+    expect(wrapper.text()).toContain('后文')
+  })
+
+  test('handles CRLF fences, ```mmd alias and multiple diagram blocks', () => {
+    const content = [
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '```mindmap',
+      'root',
+      '```',
+      '',
+      '```mmd',
+      'sequenceDiagram',
+      '  A->>B: hi',
+      '```'
+    ].join('\r\n')
+    const wrapper = mount(MarkdownPreview, {
+      props: { content },
+      global: { stubs: { MindMap: true, MermaidDiagram: true } }
+    })
+
+    const diagrams = wrapper.findAllComponents(MermaidDiagram)
+    expect(diagrams).toHaveLength(2)
+    expect(diagrams[0].props('code')).toContain('flowchart LR')
+    expect(diagrams[1].props('code')).toContain('sequenceDiagram')
+    // 思维导图围栏不受影响，仍走 MindMap 分支
+    expect(wrapper.findAll('.md-mindmap')).toHaveLength(1)
+    expect(wrapper.find('pre').exists()).toBe(false)
   })
 })

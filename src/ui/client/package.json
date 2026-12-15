@@ -41,6 +41,7 @@
     "local-file-picker": "^0.2.4",
     "marked": "^18.0.3",
     "markstream-vue": "1.0.3-beta.2",
+    "mermaid": "^11.17.2",
     "monaco-editor": "^0.55.1",
     "pinia": "^3.0.2",
     "socket.io-client": "^4.8.1",

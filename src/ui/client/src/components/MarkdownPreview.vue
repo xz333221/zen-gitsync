@@ -17,14 +17,16 @@
 /**
  * Markdown 预览组件
  * - 渲染交给 flowdash-md-preview（markdown-it + highlight.js），不再自带 marked
- * - 解析结果拆分为 [html 片段 | mindmap 块] 列表，普通片段 v-html 渲染
+ * - 解析结果拆分为 [html 片段 | mindmap 块 | mermaid 块] 列表，普通片段 v-html 渲染
  * - ```mindmap 围栏 → <MindMap> 组件渲染（来自 flow-mindmap）
+ * - ```mermaid / ```mmd 围栏 → <MermaidDiagram> 画成 SVG（懒加载 mermaid）
  * - 排版与配色统一由 flowdash-md-preview 的主题提供（见 utils/markdownTheme.ts，
  *   全应用只注入一套），本组件不再自带排版样式，避免与主题打架
  */
 import { computed, ref, watchEffect } from 'vue'
 import { render as renderMarkdown } from 'flowdash-md-preview'
 import { MindMap, markdownToMindMap } from 'flow-mindmap'
+import MermaidDiagram from '@/components/MermaidDiagram.vue'
 import { getRawFileUrl } from '@/utils/fileKind'
 import { ensureScopedMarkdownTheme, scopedMarkdownClass } from '@/utils/markdownTheme'
 import 'flow-mindmap/style.css'
@@ -58,9 +60,12 @@ watchEffect(() => {
   if (scopedClass.value) ensureScopedMarkdownTheme(props.theme)
 })
 
+type Block = { kind: 'mindmap' | 'mermaid'; body: string }
+
 type Segment =
   | { type: 'html'; html: string }
   | { type: 'mindmap'; id: number; md: string; data: ReturnType<typeof markdownToMindMap> }
+  | { type: 'mermaid'; id: number; code: string }
 
 function sanitizeRenderedHtml(value: string): string {
   if (typeof document === 'undefined') return value
@@ -128,23 +133,23 @@ function rewriteLocalAssetUrls(html: string, basePath: string): string {
 
 /**
  * 拆分 markdown:
- * 1. 抽出所有 ```mindmap 围栏块,记录 id 和内容
+ * 1. 抽出所有 ```mindmap / ```mermaid 围栏块,记录 id 和内容
  * 2. 把围栏替换为占位符(markdown-it 会把 \u0000 规范化成 U+FFFD,
  *    所以占位符只能是不含 markdown 语法字符的纯 ASCII)
  * 3. 走 flowdash-md-preview 的 render → HTML
- * 4. 沿占位符切分 HTML 字符串,得到 [html | mindmap | html | ...] 列表
+ * 4. 沿占位符切分 HTML 字符串,得到 [html | mindmap | mermaid | ...] 列表
  */
 const segments = computed<Segment[]>(() => {
   const src = props.content || ''
-  const fences: { id: number; md: string }[] = []
-  const placeholderPrefix = '@@FLOWDASH_MINDMAP_BLOCK_'
+  const fences: Block[] = []
+  const placeholderPrefix = '@@FLOWDASH_BLOCK_'
   const placeholderSuffix = '@@'
 
-  // 匹配 ```mindmap ... ``` 围栏;语言名忽略大小写、允许空白
-  const fenceRe = /```[ \t]*mindmap[ \t]*\n([\s\S]*?)```/gi
-  const replaced = src.replace(fenceRe, (_m, body: string) => {
+  // 匹配 ```mindmap / ```mermaid / ```mmd 围栏;语言名忽略大小写、允许空白,兼容 CRLF
+  const fenceRe = /```[ \t]*(mindmap|mermaid|mmd)[ \t]*\r?\n([\s\S]*?)```/gi
+  const replaced = src.replace(fenceRe, (_m, lang: string, body: string) => {
     const id = fences.length
-    fences.push({ id, md: body })
+    fences.push({ kind: lang.toLowerCase() === 'mindmap' ? 'mindmap' : 'mermaid', body })
     return `${placeholderPrefix}${id}${placeholderSuffix}`
   })
 
@@ -170,7 +175,12 @@ const segments = computed<Segment[]>(() => {
       result.push({ type: 'html', html: html.slice(lastIndex, match.index) })
     }
     const id = Number(match[1])
-    result.push({ type: 'mindmap', id, md: fences[id].md, data: markdownToMindMap(fences[id].md) })
+    const fence = fences[id]
+    if (fence.kind === 'mindmap') {
+      result.push({ type: 'mindmap', id, md: fence.body, data: markdownToMindMap(fence.body) })
+    } else {
+      result.push({ type: 'mermaid', id, code: fence.body })
+    }
     lastIndex = match.index + match[0].length
   }
   if (lastIndex < html.length) {
@@ -198,6 +208,11 @@ defineExpose({ getRenderedElement: () => rootRef.value })
         v-if="seg.type === 'html'"
         class="md-segment"
         v-html="seg.html"
+      />
+      <MermaidDiagram
+        v-else-if="seg.type === 'mermaid'"
+        class="md-mermaid"
+        :code="seg.code"
       />
       <div v-else class="md-mindmap">
         <div class="md-mindmap-title">四维导图</div>
