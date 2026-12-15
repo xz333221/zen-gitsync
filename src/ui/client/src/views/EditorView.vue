@@ -367,7 +367,9 @@ const RECENT_FILES_LIMIT = 20
 const RECENT_FILES_STALE_MS = 20000
 const recentFiles = ref<RecentFile[]>([])
 const recentFilesLoading = ref(false)
-const recentFilesCollapsed = ref(false)
+// 默认收起：左栏那块地方留给文件树。最近修改榜是"偶尔扫一眼"的东西，
+// 常开只会一直占着文件树下方的空间；收起期间树轮询也不会再刷这张榜（见 startTreePolling）。
+const recentFilesCollapsed = ref(true)
 let recentFilesLoadedAt = 0
 let recentFilesLoadedRoot = ''
 let recentFilesSeq = 0
