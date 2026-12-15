@@ -25,6 +25,45 @@
 import { stripThinkingBlocks, extractFirstJsonObject } from './jsonParse.js';
 import { buildAiChatRequest, describeAiHttpError } from '../../../../utils/aiEndpoint.js';
 
+/**
+ * 推理模型的 `max_tokens` 是「思考 + 正文」**共用**的（见 callLlmStream 的注释）：
+ * 预算给小了，思考把额度写满 → HTTP 200、`finish_reason='length'`、`content` 为空
+ * （实测默认模型 deepseek-v4.1-flash 在「AI 启动建议」这份 prompt 上：
+ * max_tokens=2000 时 reasoning_tokens=2000、正文 0 字节；加到 4000 就正常返回 JSON）。
+ * 所以 callLlmJson 碰到「被截断 + 正文为空」时加预算重试一次。
+ */
+export const EMPTY_RETRY_MIN_TOKENS = 8000;
+/** 重试预算上限：再截断就认命，别把一个失败请求滚成无底洞 */
+export const EMPTY_RETRY_MAX_TOKENS = 16000;
+
+/** 被截断且正文为空时，下一次重试给多少预算（翻倍，且不低于 8000、不高于上限） */
+export function nextRetryBudget(current) {
+  const base = Number.isFinite(current) && current > 0 ? current : 0;
+  return Math.min(Math.max(base * 2, EMPTY_RETRY_MIN_TOKENS), EMPTY_RETRY_MAX_TOKENS);
+}
+
+/**
+ * 把 fetch 的 `TypeError: fetch failed` 拆开：真正的原因藏在 err.cause 里
+ * （ConnectTimeoutError / ENOTFOUND / CERT_* …）。不拆的话界面上只有一句
+ * "fetch failed"，完全看不出是域名连不上、证书不对还是被限流。
+ */
+export function describeFetchError(err) {
+  const message = String(err?.message || '');
+  if (!/fetch failed/i.test(message)) return err;
+  const cause = err?.cause;
+  const causeCode = cause && typeof cause === 'object' ? cause.code : '';
+  const code = causeCode || (err && typeof err === 'object' ? err.code : '') || '';
+  const causeMsg = cause && typeof cause === 'object' && cause.message ? String(cause.message) : '';
+  const detail = [
+    causeMsg,
+    code && !causeMsg.includes(String(code)) ? String(code) : '',
+  ].filter(Boolean).join(' / ');
+  const wrapped = new Error(detail ? `${message}: ${detail}` : message);
+  wrapped.cause = err;
+  if (code) wrapped.code = code;
+  return wrapped;
+}
+
 // 非流式调用 LLM，要求返回 JSON 对象。
 // 失败时抛错；成功时返回已 parse 的对象。
 //
@@ -61,37 +100,70 @@ export async function callLlmJson(model, prompt, opts = {}) {
   if (systemPrompt) messages.push({ role: 'system', content: String(systemPrompt) });
   messages.push({ role: 'user', content: userContent });
 
-  const payload = {
-    model: model.model,
-    messages,
-    temperature: 0.4,
-    response_format: { type: 'json_object' },
-    stream: false,
-  };
-  // 只在调用方真给了正整数时才写进 body：传 undefined 会序列化成 `"max_tokens": null`，
-  // 有的网关把它当 0 处理 → 直接返回空正文
-  if (Number.isFinite(maxTokens) && maxTokens > 0) payload.max_tokens = Math.floor(maxTokens);
-  const body = JSON.stringify(payload);
+  /** 单次尝试：发请求 + 解析 JSON。失败一律 throw，由外层决定要不要加预算重试 */
+  async function attempt(budget) {
+    const payload = {
+      model: model.model,
+      messages,
+      temperature: 0.4,
+      response_format: { type: 'json_object' },
+      stream: false,
+    };
+    // 只在调用方真给了正整数时才写进 body：传 undefined 会序列化成 `"max_tokens": null`，
+    // 有的网关把它当 0 处理 → 直接返回空正文
+    if (Number.isFinite(budget) && budget > 0) payload.max_tokens = Math.floor(budget);
+    const body = JSON.stringify(payload);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const resp = await fetch(url, { method: 'POST', headers, body, signal: controller.signal });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) throw new Error(data?.error?.message || `HTTP ${resp.status}`);
-    const content = data?.choices?.[0]?.message?.content || '';
-    if (!content.trim()) {
-      throw new Error('LLM 返回内容为空');
-    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const cleaned = stripThinkingBlocks(content);
-      return JSON.parse(extractFirstJsonObject(cleaned));
-    } catch (err) {
-      const snippet = content.length > 500 ? content.slice(0, 500) + '…' : content;
-      throw new Error(`LLM 返回非 JSON 或被截断：${err.message}；原始内容片段：${snippet}`);
+      let resp;
+      try {
+        resp = await fetch(url, { method: 'POST', headers, body, signal: controller.signal });
+      } catch (err) {
+        // 超时是 controller.abort() 触发的，不是用户取消：转成普通错误，让上层
+        // （runWithModelFallback）按一次失败去换下一个模型，而不是当成取消直接收手
+        if (controller.signal.aborted) {
+          const timeoutErr = new Error(`LLM 请求超时（${Math.round(timeoutMs / 1000)}s）`);
+          timeoutErr.code = 'LLM_TIMEOUT';
+          timeoutErr.cause = err;
+          throw timeoutErr;
+        }
+        throw describeFetchError(err);
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data?.error?.message || `HTTP ${resp.status}`);
+      const choice = data?.choices?.[0];
+      const content = choice?.message?.content || '';
+      if (!content.trim()) {
+        const finishReason = String(choice?.finish_reason || '');
+        if (finishReason === 'length') {
+          const budgetNote = Number.isFinite(budget) && budget > 0 ? `，max_tokens=${Math.floor(budget)}` : '';
+          const err = new Error(`LLM 输出预算被思考耗尽，正文为空（finish_reason=length${budgetNote}）`);
+          err.code = 'LLM_EMPTY_TRUNCATED';
+          err.finishReason = finishReason;
+          throw err;
+        }
+        throw new Error('LLM 返回内容为空');
+      }
+      try {
+        const cleaned = stripThinkingBlocks(content);
+        return JSON.parse(extractFirstJsonObject(cleaned));
+      } catch (err) {
+        const snippet = content.length > 500 ? content.slice(0, 500) + '…' : content;
+        throw new Error(`LLM 返回非 JSON 或被截断：${err.message}；原始内容片段：${snippet}`);
+      }
+    } finally {
+      clearTimeout(timer);
     }
-  } finally {
-    clearTimeout(timer);
+  }
+
+  try {
+    return await attempt(maxTokens);
+  } catch (err) {
+    // 只有「被截断 + 正文为空」才加预算重试一次（推理模型这次想得多，不是接口坏了）
+    if (err?.code !== 'LLM_EMPTY_TRUNCATED') throw err;
+    return await attempt(nextRetryBudget(maxTokens));
   }
 }
 

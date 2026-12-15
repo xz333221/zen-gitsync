@@ -577,7 +577,10 @@ export function registerProjectStartupAiRoutes({ app, configManager, getCurrentP
         chain,
         (candidate) => callLlmJson(candidate, prompt, {
           timeoutMs: 120000,
-          maxTokens: 2000,
+          // 推理模型的 max_tokens 是「思考 + 正文」共用的：实测默认模型在这份 prompt 上
+          // 2000 会被思考全部吃光（finish_reason=length、正文为空），4000 才留得下正文。
+          // 真再被截断时 callLlmJson 还会加预算重试一次，这里不能再给刚好卡线的数。
+          maxTokens: 4000,
           systemPrompt: zh ? SYSTEM_PROMPT_ZH : SYSTEM_PROMPT_EN,
         }),
         {
