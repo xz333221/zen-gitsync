@@ -2153,7 +2153,7 @@ function startPreviewResize(e: MouseEvent) {
   previewResizeMaxW = Math.max(PREVIEW_MIN_WIDTH, bodyRect.width - EDITOR_MIN_WIDTH)
   document.addEventListener('mousemove', onPreviewResize)
   document.addEventListener('mouseup', stopPreviewResize)
-  document.body.style.cursor = 'col-resize'
+  document.body.style.cursor = 'var(--cursor-col-resize)'
   document.body.style.userSelect = 'none'
   e.preventDefault()
 }
@@ -3564,7 +3564,7 @@ function stopPreviewResize() {
 .editor-resizer {
   width: 6px;
   flex-shrink: 0;
-  cursor: col-resize;
+  cursor: var(--cursor-col-resize);
   position: relative;
   background: transparent;
   transition: background var(--transition-fast);
@@ -3754,7 +3754,7 @@ function stopPreviewResize() {
 .preview-resizer {
   width: 7px;
   flex-shrink: 0;
-  cursor: col-resize;
+  cursor: var(--cursor-col-resize);
   position: relative;
   background: transparent;
   z-index: 2;

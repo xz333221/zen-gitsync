@@ -899,7 +899,7 @@ defineExpose({
 .sidebar-resizer {
   width: 4px;
   flex-shrink: 0;
-  cursor: col-resize;
+  cursor: var(--cursor-col-resize);
   background: transparent;
   transition: background var(--transition-fast) ease;
 

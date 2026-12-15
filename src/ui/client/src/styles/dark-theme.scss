@@ -13,6 +13,10 @@ html[data-theme="dark"] {
   /* 原生控件（滚动条 / <select> 弹层 / 日期控件）跟随深色渲染 */
   color-scheme: dark;
 
+  /* 拖拽光标换反色版：浅灰箭头 + 深色描边（见 variables.scss 注释） */
+  --cursor-col-resize: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g fill='none' stroke='%230f172a' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'><path d='M3 12h18M6.5 8.5 3 12l3.5 3.5M17.5 8.5 21 12l-3.5 3.5M12 5v14'/></g><g fill='none' stroke='%23f1f5f9' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'><path d='M3 12h18M6.5 8.5 3 12l3.5 3.5M17.5 8.5 21 12l-3.5 3.5M12 5v14'/></g></svg>") 12 12, col-resize;
+  --cursor-row-resize: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g fill='none' stroke='%230f172a' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v18M8.5 6.5 12 3l3.5 3.5M8.5 17.5 12 21l3.5-3.5M5 12h14'/></g><g fill='none' stroke='%23f1f5f9' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v18M8.5 6.5 12 3l3.5 3.5M8.5 17.5 12 21l3.5-3.5M5 12h14'/></g></svg>") 12 12, row-resize;
+
   /* Element Plus深色主题CSS变量 */
   --el-bg-color: var(--bg-container-dark);
   --el-bg-color-page: var(--bg-page-dark);

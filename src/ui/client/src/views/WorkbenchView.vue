@@ -105,7 +105,7 @@ function onSidebarSplitterMouseDown(e: MouseEvent) {
   const startX = e.clientX
   const startW = sidebarWidth.value
   document.body.style.userSelect = 'none'
-  document.body.style.cursor = 'col-resize'
+  document.body.style.cursor = 'var(--cursor-col-resize)'
   const onMove = (ev: MouseEvent) => {
     sidebarWidth.value = Math.min(SIDEBAR_MAX_W, Math.max(SIDEBAR_MIN_W, startW + ev.clientX - startX))
   }
@@ -2164,7 +2164,7 @@ function onEditQueuedChat(taskId: string, queuedId: string) {
 .wb-splitter {
   flex: 0 0 5px;
   margin-right: -5px;
-  cursor: col-resize;
+  cursor: var(--cursor-col-resize);
   position: relative;
   z-index: 5;
 }

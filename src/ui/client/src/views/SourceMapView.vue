@@ -1098,12 +1098,12 @@ onBeforeUnmount(() => {
 
 .sm-resizer-v {
   width: 6px;
-  cursor: col-resize;
+  cursor: var(--cursor-col-resize);
 }
 
 .sm-resizer-h {
   height: 6px;
-  cursor: row-resize;
+  cursor: var(--cursor-row-resize);
 }
 
 .sm-resizer::after {

@@ -693,7 +693,7 @@ async function runCommand(cmd: any) {
   left: 0;
   right: 0;
   height: 8px;
-  cursor: ns-resize;
+  cursor: var(--cursor-row-resize);
   z-index: 10;
   transition: background var(--transition-base) ease;
   /* OPT-4: padding 提命中区,背景只画在 content-box 不影响视觉 */

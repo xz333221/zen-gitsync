@@ -2578,7 +2578,7 @@ onMounted(() => {
 
 .preview-vertical-resizer {
   flex: 0 0 6px;
-  cursor: row-resize;
+  cursor: var(--cursor-row-resize);
   background: var(--border-color-light, transparent);
   position: relative;
   user-select: none;

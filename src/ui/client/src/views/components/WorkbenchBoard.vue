@@ -483,7 +483,7 @@ function onSplitterMouseDown(side: 'left' | 'right', e: MouseEvent) {
   const startW = start.getBoundingClientRect().width
   dragging.value = side
   document.body.style.userSelect = 'none'
-  document.body.style.cursor = 'col-resize'
+  document.body.style.cursor = 'var(--cursor-col-resize)'
   const onMove = (ev: MouseEvent) => {
     // 右栏在分隔条右边：鼠标往左拖才是变宽，方向要反过来
     const dx = (ev.clientX - startX) * (side === 'left' ? 1 : -1)
@@ -1221,7 +1221,7 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
   flex: 0 0 5px;
   position: relative;
   z-index: 5;
-  cursor: col-resize;
+  cursor: var(--cursor-col-resize);
   touch-action: none;
 }
 .board__splitter::after {

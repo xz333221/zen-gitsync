@@ -2296,7 +2296,7 @@ h1 {
 /* 垂直分隔条样式 —— 默认 4px 透明细列(不挤压两侧),hover 时整列变浅蓝高亮 */
 .vertical-resizer {
   grid-area: v-resizer;
-  cursor: col-resize;
+  cursor: var(--cursor-col-resize);
   position: relative;
   z-index: 10;
   background-color: transparent;
