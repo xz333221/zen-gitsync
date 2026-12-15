@@ -421,7 +421,9 @@ function toggleMoreTools() {
   moreToolsVisible.value = !moreToolsVisible.value
 }
 
-/** 检测未完成前全部按 checking 态显示，不做分组，避免首屏按钮跳来跳去 */
+/** 检测未完成前按「一个都还没确认」处理：顶栏不渲染任何执行器按钮。
+ *  以前这里把固定工具先按 checking 态全铺出来，加载那几秒会挂出一整排本机没装的
+ *  执行器（用户反馈「加载时上边不该展示那么多没装的」）；改成检测完成后再按结果渲染。 */
 const toolsDetected = computed(() => toolsStore.lastCheckedAt !== null)
 
 /** 该工具是否被设置在顶栏固定显示（设置里取消勾选的会进隐藏名单） */
@@ -429,10 +431,10 @@ function isToolPinned(id: ToolId): boolean {
   return !configStore.ui.headerToolsHidden.includes(id)
 }
 
-/** 常驻显示：配置里勾选，且（检测完成后）本机已安装 */
+/** 常驻显示：检测已完成、配置里勾选、且本机已安装 */
 const visibleTools = computed(() =>
   simpleTools.filter(
-    (t) => isToolPinned(t.id) && (!toolsDetected.value || toolsStore.isToolAvailable(t.id))
+    (t) => toolsDetected.value && isToolPinned(t.id) && toolsStore.isToolAvailable(t.id)
   )
 )
 
@@ -474,9 +476,9 @@ function runMoreTool(tool: { id: ToolId }) {
   if (found) runOrInstall(found.id, found.action)
 }
 
-/** 勾选了 + 已安装（或还没检测完）才把 claude 常驻渲染，其余走「更多」菜单 */
+/** 检测完成 + 勾选了 + 已安装才把 claude 常驻渲染，其余走「更多」菜单 */
 const claudePinned = computed(
-  () => isToolPinned('claude') && (!toolsDetected.value || toolsStore.claudeAvailable)
+  () => toolsDetected.value && isToolPinned('claude') && toolsStore.claudeAvailable
 )
 
 // 定义emits
@@ -1045,8 +1047,8 @@ function onBrowserSelect(path: string) {
         <img v-if="hasCustomAvatar" class="g-ai-launch-avatar" :src="agentAvatar" :alt="$t('@ACTBAR:智能体')" />
       </IconButton>
       <!--
-        编辑器 / AI 工具：已安装的常驻显示，未安装的收进右侧"更多"菜单。
-        检测未完成时全部按 checking 态显示，避免首屏按钮位置跳来跳去。
+        编辑器 / AI 工具：检测完成后只常驻显示「已安装」的，未安装的收进右侧"更多"菜单。
+        检测未完成时一个都不渲染 —— 避免加载阶段先把本机没装的一整排执行器挂出来。
         右键 = 工具操作菜单（当前只有"更新"）；与 claude 菜单同款 manual 模式。
       -->
       <template v-for="tool in visibleTools" :key="tool.id">
@@ -1067,7 +1069,6 @@ function onBrowserSelect(path: string) {
               <IconButton
                 :tooltip="toolTooltip(tool.id, $t(tool.tooltipKey))"
                 :aria-label="toolTooltip(tool.id, $t(tool.tooltipKey))"
-                :custom-class="toolsStore.lastCheckedAt === null ? 'tool-button--checking' : (toolsStore.isToolAvailable(tool.id) ? '' : 'tool-button--missing')"
                 size="large"
                 @click="runOrInstall(tool.id, tool.action)"
               >
@@ -1165,7 +1166,6 @@ function onBrowserSelect(path: string) {
             <IconButton
               :tooltip="toolTooltip('claude', $t('@67CE7:用 Claude Code 打开（完全批准）'))"
               :aria-label="toolTooltip('claude', $t('@67CE7:用 Claude Code 打开（完全批准）'))"
-              :custom-class="toolsStore.lastCheckedAt === null ? 'tool-button--checking' : (toolsStore.claudeAvailable ? '' : 'tool-button--missing')"
               size="large"
               @click="onClaudePrimaryClick"
             >
@@ -1978,40 +1978,6 @@ function onBrowserSelect(path: string) {
 }
 
 /* dialog-footer、footer-actions、dialog-cancel-btn、dialog-confirm-btn 基础样式已移至 @/styles/common.scss */
-
-/* 未安装的工具仍保持可点击，仅降低饱和度并用小圆点提示“需要安装”。 */
-:deep(.tool-button--missing) {
-  position: relative;
-  opacity: 0.52;
-  filter: grayscale(0.65);
-}
-
-:deep(.tool-button--missing::after) {
-  content: '';
-  position: absolute;
-  right: 5px;
-  bottom: 5px;
-  width: 5px;
-  height: 5px;
-  border: 1px solid var(--bg-container);
-  border-radius: 50%;
-  background: var(--el-color-warning);
-}
-
-:deep(.tool-button--missing:hover) {
-  opacity: 0.85;
-  filter: grayscale(0.2);
-}
-
-:deep(.tool-button--checking) {
-  opacity: 0.68;
-  animation: tool-checking-pulse 1.2s ease-in-out infinite alternate;
-}
-
-@keyframes tool-checking-pulse {
-  from { opacity: 0.45; }
-  to { opacity: 0.82; }
-}
 
 /* 加载动画 */
 .is-loading {

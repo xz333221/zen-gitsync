@@ -412,11 +412,9 @@ async function main() {
       if (!pinned) {
         // 可见性已由上面的 getConfig 拦截保证（不再要求用户先手动勾选），所以走到这里
         // 只可能是这个工具没装、或工具检测还没跑完。
+        // 2026-12：顶栏只常驻已安装的工具（未安装的收进「更多」菜单，检测完成前一个都不渲染），
+        // 所以以前靠 tool-button--missing 类名区分「没装」的那条分支已不可达，直接判红即可。
         check(`A0${tag} 后续断言`, false, '该工具没出现在顶栏：确认本机装了它，且工具检测已跑完')
-        continue
-      }
-      if (await btn.first().evaluate(el => el.className.includes('tool-button--missing'))) {
-        check(`A0${tag} 已安装`, false, '未安装，本次该组无意义')
         continue
       }
 

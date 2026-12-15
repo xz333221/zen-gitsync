@@ -185,6 +185,37 @@ function markToolsInstalled() {
   tools.kimiAvailable = true // 白名单外工具，用作反向对照
 }
 
+// ── 加载阶段（工具检测未完成）：顶栏不渲染任何执行器按钮 ──────────────
+// 回归：检测未完成时以前会把固定工具全部按 checking 态铺在顶栏，首屏「加载中…」
+// 那几秒挂出一整排本机没装的执行器（用户反馈「加载时不该展示那么多没装的」）。
+test('工具检测完成前顶栏不渲染任何执行器按钮', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true }) })))
+  const view = mountFull()
+  await flushPromises()
+
+  const tools = useToolsStore()
+  expect(tools.lastCheckedAt).toBeNull()
+  expect(view.findAll('.simple-tool-trigger')).toHaveLength(0)
+  expect(view.find('.claude-code-trigger').exists()).toBe(false)
+  expect(view.find('.tools-more-trigger').exists()).toBe(false)
+})
+
+test('工具检测完成后顶栏只常驻已安装的固定工具，未安装的收进「更多」', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ success: true }) })))
+  const view = mountFull()
+  const tools = useToolsStore()
+  tools.lastCheckedAt = Date.now()
+  tools.vscodeAvailable = true
+  await flushPromises()
+
+  const triggers = view.findAll('.simple-tool-trigger')
+  expect(triggers).toHaveLength(1)
+  expect(triggers[0].find('button').attributes('aria-label')).toContain('@67CE7:用 VSCode 打开')
+  // 没装的不在顶栏（claude 没装 → 不常驻；其余没装的在「更多」菜单里）
+  expect(view.find('.claude-code-trigger').exists()).toBe(false)
+  expect(view.find('.tools-more-trigger').exists()).toBe(true)
+})
+
 /** 桩掉 MCP 登记相关端点；返回记录到的 install 调用（{ target }） */
 function stubMcpFetch(targets: any[] = [], installResult: any = { success: true, changed: true, message: 'Codex CLI: 已写入 C:\\Users\\x\\.codex\\config.toml' }) {
   const installCalls: Array<{ target: string }> = []
