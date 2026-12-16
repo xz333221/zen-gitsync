@@ -55,11 +55,17 @@ describe('refreshAiContextForView', () => {
   })
 
   it('右下角 g ai dock 打开 = 全刷（空数组语义），因为用户在那儿可能问任何一块', () => {
-    // 智能体 tab 移除后，全刷由 AgentDock.open() 直接调 refreshAiContext 触发
+    // project 形态仍是 dock：全刷由 AgentDock.open() 直接调 refreshAiContext 触发
     refreshAiContext(ALL_AI_CONTEXT_SECTIONS)
     expect(calls).toHaveLength(1)
     expect(calls[0].body).toEqual({ sections: [], force: true })
     expect(ALL_AI_CONTEXT_SECTIONS).toEqual([])
+  })
+
+  it('hub / full 的 g ai 板块切过去 = 全刷（空数组语义）', () => {
+    refreshAiContextForView('agent', 'github')
+    expect(calls).toHaveLength(1)
+    expect(calls[0].body).toEqual({ sections: [], force: true })
   })
 
   it('与快照无关的面板一个请求都不发', () => {
@@ -105,13 +111,13 @@ describe('refreshAiContext 自身', () => {
 
 describe('两张映射表的完整性', () => {
   it('每个已知视图都有条目（null 也算条目，"明确不刷"不能靠漏写来表达）', () => {
-    for (const view of ['git', 'console', 'editor', 'source-map', 'workbench', 'remotes', 'monitor', 'mindmap']) {
+    for (const view of ['git', 'console', 'editor', 'source-map', 'workbench', 'agent', 'remotes', 'monitor', 'mindmap']) {
       expect(Object.keys(AI_CONTEXT_SECTIONS_BY_VIEW)).toContain(view)
     }
   })
 
-  it('已移除的「智能体」视图不该有条目（全刷改由 dock 打开时触发）', () => {
-    expect(Object.keys(AI_CONTEXT_SECTIONS_BY_VIEW)).not.toContain('agent')
+  it('g ai 板块是全刷（空数组），不是 null / 漏写', () => {
+    expect(AI_CONTEXT_SECTIONS_BY_VIEW.agent).toEqual([])
   })
 
   it('远程仓库两个子 Tab 全覆盖', () => {

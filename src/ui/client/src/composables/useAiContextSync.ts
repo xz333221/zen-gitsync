@@ -49,8 +49,9 @@ export const ALL_AI_CONTEXT_SECTIONS: string[] = []
  * 由下面那张表按子 Tab 决定。console / editor / source-map 与快照无关,一律 null ——
  * 切过去什么都不刷,别为了"整齐"给它们硬塞一个板块。
  *
- * 原「智能体」视图的条目(全刷)已随入口整合移除:g ai 对话现在住在右下角悬浮 dock,
- * 任何视图下都能打开,全刷改由 AgentDock 打开面板时触发(见 AgentDock.vue 的 open())。
+ * g ai 同时有两种承载形态:
+ *   · project 形态 —— 右下角悬浮 dock，打开面板时全刷(见 AgentDock.vue 的 open())
+ *   · hub / full 形态 —— 活动栏的独立 agent 板块，切过去就全刷(空数组 = 全部板块)
  */
 export const AI_CONTEXT_SECTIONS_BY_VIEW: Record<string, AiContextSections> = {
   git: ['git'],
@@ -58,6 +59,7 @@ export const AI_CONTEXT_SECTIONS_BY_VIEW: Record<string, AiContextSections> = {
   editor: null,
   'source-map': null,
   workbench: ['tasks'],
+  agent: ALL_AI_CONTEXT_SECTIONS,
   monitor: ['system'],
   mindmap: ['mindmap'],
   remotes: null,

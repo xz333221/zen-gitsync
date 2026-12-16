@@ -62,6 +62,8 @@ const asyncOpts = {
 const EditorView = defineAsyncComponent({ loader: () => import('@/views/EditorView.vue'), ...asyncOpts })
 const SourceMapView = defineAsyncComponent({ loader: () => import('@views/SourceMapView.vue'), ...asyncOpts })
 const WorkbenchView = defineAsyncComponent({ loader: () => import('@views/WorkbenchView.vue'), ...asyncOpts })
+// g ai 板块（hub / full 的独立 tab；project 形态仍走右下角悬浮 dock）
+const AgentView = defineAsyncComponent({ loader: () => import('@views/AgentView.vue'), ...asyncOpts })
 const ProjectManagerView = defineAsyncComponent({ loader: () => import('@views/ProjectManagerView.vue'), ...asyncOpts })
 const MonitorView = defineAsyncComponent({ loader: () => import('@views/MonitorView.vue'), ...asyncOpts })
 const MindmapView = defineAsyncComponent({ loader: () => import('@views/MindmapView.vue'), ...asyncOpts })
@@ -371,18 +373,18 @@ function handleBranchChanged() {
 }
 
 // 活动视图切换
-const activeView = ref<'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap'>('git')
+const activeView = ref<'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap' | 'agent'>('git')
 
 // 运行角色：hub（跨机器常驻节点）只挂公共板块。
 // 服务端在 hub 下不注册 exec / terminal / process 三条执行面路由，所以这里必须
-// 把 3 个项目级 tab 收起来 + 把默认视图挪到工作台 —— 否则一开机就停在 git 视图，
-// 而那个视图的数据全靠不存在的接口。
+// 把 3 个项目级 tab 收起来 + 把默认视图挪到 g ai（agent）—— 否则一开机就停在 git 视图，
+// 而那个视图的数据全靠不存在的接口。hub 的默认板块不再是工作台。
 // remotes（远程仓库）不在重定向名单里：账号级内容，hub 下本来就要用。
 const { role: appRole } = useAppRole()
 watch(appRole, (r) => {
   if (r !== 'hub') return
   if (['git', 'console', 'editor', 'source-map'].includes(activeView.value)) {
-    activeView.value = 'workbench'
+    activeView.value = 'agent'
   }
 }, { immediate: true })
 
@@ -1125,6 +1127,13 @@ function stopVResize() {
         </KeepAlive>
       </div>
 
+      <!-- g ai 智能体视图（hub / full 的独立板块，懒加载 + KeepAlive 缓存：会话/草稿/流式切走不丢） -->
+      <div v-show="activeView === 'agent'" class="view-pane agent-pane">
+        <KeepAlive>
+          <AgentView v-if="activeView === 'agent'" :view="activeView" />
+        </KeepAlive>
+      </div>
+
       <!-- 工作台视图（懒加载 + KeepAlive 缓存：任务进度/执行状态切走不丢） -->
       <div v-show="activeView === 'workbench'" class="view-pane workbench-pane">
         <KeepAlive>
@@ -1161,8 +1170,10 @@ function stopVResize() {
   </main>
 
   <!-- 右下角 g ai 悬浮 dock：fixed 覆盖层，不随 activeView 销毁。
-       编辑器视图激活时经 :context-file 带上当前文件（发送时请求级注入） -->
-  <AgentDock v-if="initCompleted" :context-file="dockContextFile" :context-note="dockContextNote" :view="activeView" />
+       编辑器视图激活时经 :context-file 带上当前文件（发送时请求级注入）。
+       hub / full 形态下 g ai 已是活动栏里的独立 tab（见上面的 agent-pane），
+       不再挂 dock —— 否则同一份会话会在页面上出现两套互不同步的 AgentView。 -->
+  <AgentDock v-if="initCompleted && appRole === 'project'" :context-file="dockContextFile" :context-note="dockContextNote" :view="activeView" />
 
   <footer class="main-footer app-footer">
     <div class="footer-left">

@@ -151,13 +151,13 @@ describe('ActivityBar Git 领先/落后徽标', () => {
 })
 
 // 运行角色决定挂哪几个 tab：
-//   project（默认）—— 项目窗口，只有 Git / 控制台 / 文件空间
-//   hub            —— 常驻节点，只有公共 4 个板块
-//   full           —— 旧行为，7 个都在
+//   project（默认）—— 项目窗口，只有 Git / 控制台 / 文件空间（g ai 走右下角 dock，不占 tab）
+//   hub            —— 常驻节点，只有公共板块（g ai / 工作台 / 远程仓库 / 项目管理 / 系统监控 / 思维导图）
+//   full           —— 旧行为，全部都在
 describe('ActivityBar 按运行角色收窄 tab', () => {
   const btn = (w: VueWrapper<any>, key: string) => w.find(`button[aria-label*="@ACTBAR:${key}"]`)
   const PROJECT_TABS = ['Git', '控制台', '编辑器']
-  const PUBLIC_TABS = ['工作台', '项目管理', '系统监控', '思维导图']
+  const PUBLIC_TABS = ['智能体', '工作台', '项目管理', '系统监控', '思维导图']
 
   it('默认（project）只留项目级 3 个', () => {
     const w = mountWithSetup(ActivityBar, { props: { activeView: 'git' } })
@@ -165,13 +165,13 @@ describe('ActivityBar 按运行角色收窄 tab', () => {
     for (const key of PUBLIC_TABS) expect(btn(w, key).exists(), `${key} 不该在项目窗口里`).toBe(false)
   })
 
-  it('hub 只留公共 4 个，项目级 3 个隐藏', () => {
-    const w = mountWithSetup(ActivityBar, { props: { activeView: 'workbench', role: 'hub' } })
+  it('hub 只留公共板块，项目级 3 个隐藏', () => {
+    const w = mountWithSetup(ActivityBar, { props: { activeView: 'agent', role: 'hub' } })
     for (const key of PROJECT_TABS) expect(btn(w, key).exists(), `${key} 不该出现在 hub 里`).toBe(false)
     for (const key of PUBLIC_TABS) expect(btn(w, key).exists(), `${key} 应该保留`).toBe(true)
   })
 
-  it('full 保留旧行为，7 个都在', () => {
+  it('full 保留旧行为，项目级与公共板块都在', () => {
     const w = mountWithSetup(ActivityBar, { props: { activeView: 'git', role: 'full' } })
     for (const key of [...PROJECT_TABS, ...PUBLIC_TABS]) {
       expect(btn(w, key).exists(), `${key} 应该存在`).toBe(true)

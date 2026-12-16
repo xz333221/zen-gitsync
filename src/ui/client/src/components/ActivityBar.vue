@@ -18,16 +18,17 @@ import { $t } from '@/lang/static'
 import { ElTooltip } from 'element-plus'
 import { computed } from 'vue'
 import { useWorkbenchStatusStore } from '@stores/workbenchStatus'
+import { useAgentActivityStore } from '@stores/agentActivity'
 import { useGitStore } from '@stores/gitStore'
 import { useEditorTabsStore } from '@stores/editorTabs'
 import { useTerminalSessionsStore } from '@stores/terminalSessions'
 
 const props = defineProps<{
-  activeView: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap'
+  activeView: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap' | 'agent'
   /**
    * 运行角色：
    *   project —— 项目窗口，只有 Git / 控制台 / 文件空间（公共板块在 hub 进程里）
-   *   hub     —— 常驻节点，只有工作台 / 远程仓库 / 项目管理 / 系统监控 / 思维导图
+   *   hub     —— 常驻节点，只有 g ai / 工作台 / 远程仓库 / 项目管理 / 系统监控 / 思维导图
    *   full    —— 旧行为，全部都在（`g ui --role=full`）
    * 不传时按 project 处理：默认值必须和"日常开一个项目窗口"一致。
    */
@@ -37,14 +38,15 @@ const props = defineProps<{
 /** 项目级 tab 是否显示（git / 控制台 / 文件空间）。 */
 const showProjectTabs = computed(() => props.role !== 'hub')
 
-/** 公共 tab 是否显示（工作台 / 远程仓库 / 项目管理 / 系统监控 / 思维导图）。缺省按 project 算。 */
+/** 公共 tab 是否显示（g ai / 工作台 / 远程仓库 / 项目管理 / 系统监控 / 思维导图）。缺省按 project 算。 */
 const showPublicTabs = computed(() => (props.role ?? 'project') !== 'project')
 
 const emit = defineEmits<{
-  'update:activeView': [view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap']
+  'update:activeView': [view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap' | 'agent']
 }>()
 
 const wbStatus = useWorkbenchStatusStore()
+const agentStatus = useAgentActivityStore()
 const gitStore = useGitStore()
 const editorTabsStore = useEditorTabsStore()
 const terminalSessionsStore = useTerminalSessionsStore()
@@ -120,7 +122,9 @@ const editorDirtyBadge = computed(() => {
   return n > 99 ? '99+' : String(n)
 })
 
-function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap') {
+const agentRunningBadge = computed(() => (agentStatus.runningCount > 99 ? '99+' : String(agentStatus.runningCount)))
+
+function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap' | 'agent') {
   emit('update:activeView', view)
 }
 </script>
@@ -233,6 +237,43 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
         <svg viewBox="0 0 1024 1024" width="20" height="20" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
           <path d="M961.5 700.5 889 700.5 889 512c0-24-19.5-43.5-43.5-43.5L541 468.5l0-145 72.5 0c24 0 43.5-19.5 43.5-43.5L657 77c0-24-19.5-43.5-43.5-43.5l-203 0C386.5 33.5 367 53 367 77l0 203c0 24 19.5 43.5 43.5 43.5L483 323.5l0 145L178.5 468.5c-24 0-43.5 19.5-43.5 43.5l0 188.5L62.5 700.5C38.5 700.5 19 720 19 744l0 203c0 24 19.5 43.5 43.5 43.5l203 0c24 0 43.5-19.5 43.5-43.5L309 744c0-24-19.5-43.5-43.5-43.5L193 700.5l0-174 290 0 0 174-72.5 0c-24 0-43.5 19.5-43.5 43.5l0 203c0 24 19.5 43.5 43.5 43.5l203 0c24 0 43.5-19.5 43.5-43.5L657 744c0-24-19.5-43.5-43.5-43.5L541 700.5l0-174 290 0 0 174-72.5 0c-24 0-43.5 19.5-43.5 43.5l0 203c0 24 19.5 43.5 43.5 43.5l203 0c24 0 43.5-19.5 43.5-43.5L1005 744C1005 720 985.5 700.5 961.5 700.5zM425 91.5l174 0 0 174L425 265.5 425 91.5zM251 758.5l0 174L77 932.5l0-174L251 758.5zM599 932.5 425 932.5l0-174 174 0L599 932.5zM947 932.5 773 932.5l0-174 174 0L947 932.5z"/>
         </svg>
+      </button>
+    </el-tooltip>
+
+    <!-- g ai 智能体：hub / full 的公共板块，排在最上面且是 hub 的默认板块。
+         项目窗口（project）仍走右下角悬浮 dock；有独立 tab 的形态下 App 不再渲染 dock，
+         避免同一份会话在页面上出现两套互不同步的 AgentView。 -->
+    <el-tooltip
+      v-if="showPublicTabs"
+      :content="agentStatus.hasRunning ? `${$t('@ACTBAR:智能体')} · ${agentStatus.runningCount} ${$t('@ACTBAR:个对话正在生成')}` : $t('@ACTBAR:智能体')"
+      placement="right"
+      :show-after="300"
+    >
+      <button
+        class="activity-btn"
+        :class="{ active: props.activeView === 'agent' }"
+        @click="select('agent')"
+        :aria-label="agentStatus.hasRunning ? `${$t('@ACTBAR:智能体')} · ${agentStatus.runningCount} ${$t('@ACTBAR:个对话正在生成')}` : $t('@ACTBAR:智能体')"
+        :aria-pressed="props.activeView === 'agent'"
+      >
+        <!-- robot.svg（Tabler icons，MIT）：智能体图标 -->
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+          <path d="M6 6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2l0-4" />
+          <path d="M12 2v2" />
+          <path d="M9 12v9" />
+          <path d="M15 12v9" />
+          <path d="M5 16l4-2" />
+          <path d="M15 14l4 2" />
+          <path d="M9 18h6" />
+          <path d="M10 8v.01" />
+          <path d="M14 8v.01" />
+        </svg>
+        <span
+          v-if="agentStatus.hasRunning"
+          class="agent-running-badge"
+          :title="`${agentStatus.runningCount} ${$t('@ACTBAR:个对话正在生成')}`"
+          aria-hidden="true"
+        >{{ agentRunningBadge }}</span>
       </button>
     </el-tooltip>
 
@@ -465,6 +506,29 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   z-index: 1;
 }
 
+/* 正在生成的对话数：从 dock mascot 没搬走的那套配色（紫，避开工作台绿 / 终端青 / Git 蓝 / 编辑器橙） */
+.agent-running-badge {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  background: color-mix(in srgb, var(--color-info-light) 55%, #000);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 2px var(--bg-container);
+  pointer-events: none;
+  animation: wb-badge-in var(--transition-base) var(--ease-spring);
+  z-index: 1;
+}
+
 @keyframes wb-badge-in {
   0%   { transform: scale(0.4); opacity: 0; }
   60%  { transform: scale(1.18); opacity: 1; }
@@ -616,6 +680,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 
 @media (prefers-reduced-motion: reduce) {
   .wb-running-badge,
+  .agent-running-badge,
   .git-uncommitted-badge,
   .git-sync-badge,
   .editor-dirty-badge,
