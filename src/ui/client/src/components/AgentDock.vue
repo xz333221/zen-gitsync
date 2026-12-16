@@ -37,7 +37,7 @@
     （4K 屏上不再是固定 560 的小块）。**默认就是两栏**（会话列表 | 对话）：
     面板恒 ≥860 宽，扣掉 280 的会话列仍有 ≥580 给聊天区，比旧版 560 单页还宽；
     只有视口窄到 max-width 把面板压到 680 以下（≈712px 视口）才自动退化成单页。
-    头部「最大化」仍是整窗铺开。最大化态是 ref，开关面板不重置。
+    头部「最大化」铺满主工作区（让出顶栏、左侧活动栏与底部状态栏）。最大化态是 ref，开关面板不重置。
   - 关闭四条路：Esc / 再点 mascot / 头部 ✕ / 点击面板外部（活动栏与 EP 弹层豁免 ——
     点视图按钮切视图时对话必须还在右下角）。
 -->
@@ -207,9 +207,10 @@ function onDocClick(e: MouseEvent) {
   // 「在不在 dock 里」，保守起见不关（真·外部点击的目标不会被自家渲染摘掉）
   if (!t.isConnected) return
   // Teleport 到 body 的 EP 弹层（引擎下拉 / 对话框 / toast）不算「外部」；
-  // 活动栏（切视图）也不算 —— 用户要求「切换视图时对话框仍在右下角」，
-  // 左侧那排视图按钮是常驻 shell 的一部分，点它不该把对话面板收走。
-  if (t.closest('.agent-dock, .activity-bar, .el-popper, .el-overlay, .el-dialog, .el-message, .el-notification, .el-message-box')) return
+  // 活动栏（切视图）与顶栏也不算 —— 用户要求「切换视图时对话框仍在右下角」，
+  // 左侧那排视图按钮和顶栏是常驻 shell 的一部分；最大化后它们露在面板外，
+  // 点它们（切视图 / 切目录）不该把对话面板收走。
+  if (t.closest('.agent-dock, .activity-bar, .main-header, .el-popper, .el-overlay, .el-dialog, .el-message, .el-notification, .el-message-box')) return
   close()
 }
 function onDocMouseUp() {
@@ -466,14 +467,18 @@ onBeforeUnmount(() => {
      最大化（fixed inset:0）时徽标就穿透面板挂到右下角了（2026-12-08 反馈）。 */
   z-index: 1;
 
-  /* 最大化：铺满整个窗口（含活动栏与顶栏），四边不留缝、不留圆角。
-     2026-10-29 用户要求「全屏就做成整个的全屏」—— 原先是 calc(100vw - 72px)
-     的"近满屏"，右侧留 dock 边距、左侧让出 48px 活动栏，看起来仍是一块浮窗。
-     用 fixed + inset:0 脱离 dock 的右/下锚点，宽度由视口决定（还原按钮仍在右上角）。
+  /* 最大化：铺满主工作区，让出顶栏（64px）、左侧活动栏（48px）与底部状态栏（32px）。
+     2026-12-16 用户反馈「全屏之后盖住了左侧 tab 切换和上方 header」——
+     原先 fixed inset:0 连 shell 一起盖掉，现在只占 .main-container 里活动栏右侧的内容区：
+     顶栏 / 活动栏 / footer 保持可见可点（点它们也不会关面板，见 onDocClick 的豁免）。
+     顶栏高度跟着 common.scss 的断点走：≤1280 → 60px，≤768 → 56px（见下方 media query）。
      宽度远大于 680，AgentView 自动进宽屏两栏（会话列表 + 对话并排） */
   &.is-maximized {
     position: fixed;
-    inset: 0;
+    top: 64px;
+    left: 48px;
+    right: 0;
+    bottom: 32px;
     width: auto;
     height: auto;
     max-width: none;
@@ -567,6 +572,19 @@ onBeforeUnmount(() => {
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+/* 顶栏在窄视口会变矮（与 common.scss 里 .main-header 的断点一致），最大化面板跟着让位 */
+@media (max-width: 1280px) {
+  .agent-dock__panel.is-maximized {
+    top: 60px;
+  }
+}
+
+@media (max-width: 768px) {
+  .agent-dock__panel.is-maximized {
+    top: 56px;
   }
 }
 
