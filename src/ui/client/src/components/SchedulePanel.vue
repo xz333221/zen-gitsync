@@ -589,7 +589,7 @@ async function submitForm() {
   text-align: center;
   line-height: 1.7;
   font-size: 12px;
-  color: var(--text-tertiary);
+  color: var(--text-meta);
 }
 
 .schedule-list {
@@ -674,7 +674,7 @@ async function submitForm() {
 }
 
 .schedule-sep {
-  color: var(--text-tertiary);
+  color: var(--text-meta);
 }
 
 .schedule-last {
@@ -684,7 +684,7 @@ async function submitForm() {
   &.is-ok { color: var(--text-success); }
   &.is-error { color: var(--text-danger); }
   &.is-skipped { color: var(--text-warning); }
-  &.is-muted { color: var(--text-tertiary); }
+  &.is-muted { color: var(--text-meta); }
 }
 
 .sch-link {
@@ -713,7 +713,7 @@ async function submitForm() {
   white-space: nowrap;
 
   &.is-muted {
-    color: var(--text-tertiary);
+    color: var(--text-meta);
   }
 }
 
@@ -873,7 +873,7 @@ async function submitForm() {
 
 .sch-hint {
   font-size: 11px;
-  color: var(--text-tertiary);
+  color: var(--text-meta);
 }
 
 .sch-radio-row {

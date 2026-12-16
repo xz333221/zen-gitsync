@@ -14,12 +14,11 @@
   /* ===== 基础颜色定义 ===== */
   
   /* 主色调 */
-  --color-primary: #3b82f6;
-  --color-primary-light: #60a5fa;
-  --color-primary-dark: #2563eb;
-  /* 设计感渐变：深蓝到青蓝，去掉 AI 紫蓝 slop 配色 */
-  --color-primary-gradient: linear-gradient(135deg, #1e3a5f 0%, #2563eb 60%, #0ea5e9 100%);
-  --color-primary-gradient-hover: linear-gradient(135deg, #1e3a5f 0%, #1d4ed8 60%, #0284c7 100%);
+  --color-primary: #087e76;
+  --color-primary-light: #15988a;
+  --color-primary-dark: #07655f;
+  --color-primary-gradient: linear-gradient(125deg, #105956, #087d72 60%, #168879);
+  --color-primary-gradient-hover: linear-gradient(125deg, #0e4f4c, #076961 60%, #117669);
   
   /* 语义颜色 */
   --color-success: #67c23a;
@@ -118,35 +117,35 @@
   /* ===== 背景颜色 ===== */
   
   /* 页面背景 */
-  --bg-page: #f0f2f5;
+  --bg-page: #edf3f3;
   /* 深色背景：深蓝炭黑，比纯灰更有质感 */
-  --bg-page-dark: #141820;
+  --bg-page-dark: #10181b;
   --bg-title: #eeeeee;
   --bg-title-dark: #474747;
   
   /* 容器背景 */
   --bg-container: var(--color-white);
-  --bg-container-hover: #f8fafc;
+  --bg-container-hover: #f5f9f9;
   --bg-container-hover-dark: rgba(255, 255, 255, 0.07);
   /* 深色容器：带轻微蓝调，与深色背景形成层次 */
-  --bg-container-dark: #1c2130;
+  --bg-container-dark: #182225;
   
   /* 表单和输入框背景 */
   --bg-input: white;
-  --bg-input-dark: #24292e;
-  --bg-input-hover: #f1f5f9;
-  --bg-input-hover-dark: rgba(255, 255, 255, 0.08);
+  --bg-input-dark: #101c20;
+  --bg-input-hover: #f1f6f5;
+  --bg-input-hover-dark: #243438;
   
   /* 面板和区域背景 */
-  --bg-panel: #f5f7fa;
-  --bg-panel-dark: rgba(255, 255, 255, 0.06);
-  --bg-panel-hover: #eef2f6;
-  --bg-panel-hover-dark: rgba(255, 255, 255, 0.06);
+  --bg-panel: #f3f7f7;
+  --bg-panel-dark: #1d2a2e;
+  --bg-panel-hover: #e8f0ef;
+  --bg-panel-hover-dark: #27383c;
   
   /* 文件路径背景 */
   --bg-file-path: var(--color-gray-100);
   --bg-file-path-dark: rgba(255, 255, 255, 0.08);
-  --bg-file-path-hover: #e0e7ff;
+  --bg-file-path-hover: #e2f1ef;
   --bg-file-path-hover-dark: rgba(99, 102, 241, 0.2);
   
   /* 图标和装饰背景 */
@@ -162,10 +161,10 @@
   --bg-subtle-hover-dark: rgba(255, 255, 255, 0.09);
 
   /* Header / Footer 毛玻璃背景 */
-  --bg-header: rgba(255, 255, 255, 0.82);
-  --bg-header-dark: rgba(18, 22, 32, 0.90);
-  --bg-footer: rgba(255, 255, 255, 0.82);
-  --bg-footer-dark: rgba(18, 22, 32, 0.90);
+  --bg-header: #ffffff;
+  --bg-header-dark: #131c1f;
+  --bg-footer: #f8fbfb;
+  --bg-footer-dark: #131c1f;
   
   /* 组件悬浮背景 */
   --bg-component-hover: #e9ecef;
@@ -185,8 +184,8 @@
   
   /* 卡片和面板背景 */
   --bg-card: var(--color-white);
-  --bg-card-dark: #1c2130;
-  --bg-card-hover: #f8fafc;
+  --bg-card-dark: #1d2a2e;
+  --bg-card-hover: #f4f9f8;
   --bg-card-hover-dark: rgba(255, 255, 255, 0.05);
   
   /* 操作区域背景 */
@@ -263,20 +262,20 @@
   /* ===== 边框颜色 ===== */
   
   /* 基础边框 */
-  --border-color: rgba(0, 0, 0, 0.06);
-  --border-color-light: rgba(0, 0, 0, 0.03);
-  --border-color-medium: #e1e4e8;
-  --border-color-dark: rgba(255, 255, 255, 0.15);
+  --border-color: #dce7e6;
+  --border-color-light: #e6eeed;
+  --border-color-medium: #cfdddc;
+  --border-color-dark: #314145;
   
   /* 输入框边框 */
-  --border-input: #e5e7eb;
-  --border-input-dark: rgba(255, 255, 255, 0.15);
-  --border-input-hover: #cbd5e1;
+  --border-input: #d6e2e1;
+  --border-input-dark: #364a4e;
+  --border-input-hover: #abbfbe;
   --border-input-hover-dark: rgba(255, 255, 255, 0.25);
   
   /* 卡片边框 */
-  --border-card: #e5e7eb;
-  --border-card-dark: rgba(255, 255, 255, 0.15);
+  --border-card: #dfe9e8;
+  --border-card-dark: #304146;
   --border-card-hover: #cbd5e1;
   --border-card-hover-dark: rgba(255, 255, 255, 0.25);
   
@@ -310,7 +309,7 @@
   /* 交互阴影 */
   --shadow-hover: 0 4px 16px rgba(30, 58, 95, 0.12);
   --shadow-active: 0 2px 6px rgba(30, 58, 95, 0.14);
-  --shadow-focus: 0 0 0 3px rgba(59, 130, 246, 0.22);
+  --shadow-focus: 0 0 0 3px var(--tint-primary-18);
 
   --shadow-dark: 0 2px 12px rgba(5, 10, 25, 0.36);
   --shadow-dark-lg: 0 6px 24px rgba(5, 10, 25, 0.48);
@@ -368,16 +367,16 @@
   /* ===== 文字颜色 ===== */
   
   /* 主要文字 */
-  --text-primary: #303133;
-  --text-primary-dark: #fff;
+  --text-primary: #182e30;
+  --text-primary-dark: #eaf3f2;
   
   /* 标题文字 */
-  --text-title: #374151;
-  --text-title-dark: #fff; /* 再次提升：原 #d1d5db */
+  --text-title: #172e30;
+  --text-title-dark: #f1f8f7; /* 再次提升：原 #d1d5db */
   
   /* 次要文字 */
-  --text-secondary: #606266;
-  --text-secondary-dark: #d8dce2; /* 再次提升：原 #bfc3c9 */
+  --text-secondary: #485e62;
+  --text-secondary-dark: #bfd0d1; /* 再次提升：原 #bfc3c9 */
   
   /* 辅助文字 */
   /* 装饰档。**只用于非 color 属性** —— border-color / background / 状态点。
@@ -397,10 +396,10 @@
      #686a6f 是按**新画布** #e7ebf2 反解出来的：画布上 4.50、面板 #f5f7fa 上 5.01、白底 5.38。
      取值刻意比 --text-secondary(#606266) 略亮一档，这样"列标题(secondary) / 列计数(meta)"
      这类上下级关系还能靠颜色分出来；再暗就与 secondary 撞车了。 */
-  --text-meta: #686a6f;
+  --text-meta: #5c7175;
   /* 暗色下反过来：越亮对比越高，所以 meta 必须**亮于** tertiary。
      三档梯次 primary #fff > secondary #d8dce2 > meta #cbd0d6 > tertiary #b4bac2。 */
-  --text-meta-dark: #cbd0d6;
+  --text-meta-dark: #9cb2b6;
 
   /* 占位符文字 */
   --text-placeholder: #c0c4cc;
@@ -636,7 +635,7 @@
      (#3b82f6) 实测只有 3.3:1，11px 等宽小字读不清（2026-10-16 对比度走查）；
      暗色由 dark-theme.scss 覆盖（#60a5fa on tint-18 ≈ 5.0:1）。 */
   --commit-hash-fg: var(--color-primary-dark);
-  --commit-hash-bg: #ecf5ff;
+  --commit-hash-bg: #e6f5f1;
   --commit-hash-fg-dark: var(--color-primary-light);
   --commit-hash-bg-dark: var(--tint-primary-18);
 
@@ -798,7 +797,7 @@
      canvas 比 --bg-panel(#f5f7fa) 深一档：两者明度比 1.114
      （原来 canvas=#f0f2f5 与面板只差 5/255≈2%，肉眼分辨不出，左中右三栏糊成一整块灰，
      只剩"灰底/白卡"一层；这条路径只有 WorkbenchBoard 的 .board__main 消费）。 */
-  --surface-canvas: #e7ebf2;
+  --surface-canvas: #e7efee;
   --surface-elevated: #ffffff;
 
   /* 卡片阴影：静息 / 悬浮抬升（冷蓝着色） */

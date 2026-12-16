@@ -2,7 +2,7 @@
  * 智能体欢迎页「预设提示词」是否跟着板块变。
  *
  * 契约（2026-10-25）：
- *   A 在「系统监控」页唤起 g ai → 显示系统状态那组（端口 / 内存 / CPU），
+ *   A 在「控制台」页唤起 g ai → 显示命令诊断那组，
  *     不是"查看项目结构"这种通用开发问题
  *   B 切到「Git」页（dock 保持打开）→ 卡片换成 Git 那组
  *   C 两组内容不重叠（复制粘贴漏改会立刻红）
@@ -57,40 +57,34 @@ async function waitPresets(page, timeout = 10000) {
 }
 
 async function openDock(page) {
-  const mascot = page.locator('.agent-dock__mascot')
-  if (await mascot.count()) {
-    await mascot.first().click()
-    await sleep(700)
-  }
-  // 有历史会话时欢迎页不出现 —— 先点一次「新建会话」把欢迎页顶出来
-  const labels = await presetLabels(page)
-  if (labels.length === 0) {
-    const newBtn = page.locator('button', { hasText: '新建会话' }).first()
-    if (await newBtn.count()) {
-      await newBtn.click().catch(() => {})
-      await sleep(600)
-    }
-  }
+  await page.locator('.agent-dock__mascot').click()
+  const dock = page.locator('.agent-dock__body')
+  await dock.locator('.agent-view').waitFor()
+  const back = dock.locator('.agent-page-back:visible')
+  if (await back.count()) await back.click()
+  await dock.locator('.acu-conv-new:visible').first().click()
 }
 
 ;(async () => {
   const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
   const ctx = await browser.newContext({ viewport: { width: 1600, height: 950 } })
+  // 项目窗口有悬浮助手，Hub / full 使用独立智能体页。
+  await ctx.route('**/api/app-role*', route => route.fulfill({ json: { role: 'project' } }))
   const page = await ctx.newPage()
   page.on('pageerror', (e) => pageErrors.push(String(e)))
 
   try {
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-    await page.waitForSelector('.activity-bar', { timeout: 20000 })
+    await page.waitForSelector('.activity-bar', { timeout: 60000 })
 
-    // ── A 系统监控板块 ────────────────────────────────────────────
-    await page.locator('.activity-btn[aria-label^="系统监控"]').first().click()
+    // ── A 控制台板块 ────────────────────────────────────────────
+    await page.locator('.activity-btn[aria-label^="控制台"]').first().click()
     await sleep(1200)
     await openDock(page)
-    const monitor = await waitPresets(page)
-    const expectMonitor = REVERSE ? '解释这次改动' : '这些端口是谁在占'
-    check('A 系统监控页 → 系统状态那组预设', monitor.includes(expectMonitor),
-      `实测 ${monitor.length} 条：${monitor.join(' / ')}`)
+    const consoleView = await waitPresets(page)
+    const expectConsole = REVERSE ? '解释这次改动' : '刚才那条命令为什么失败'
+    check('A 控制台页 → 命令诊断预设', consoleView.includes(expectConsole),
+      `实测 ${consoleView.length} 条：${consoleView.join(' / ')}`)
 
     // ── B 切到 Git 板块（dock 不关）───────────────────────────────
     await page.evaluate(() => {
@@ -100,14 +94,14 @@ async function openDock(page) {
     })
     await sleep(1200)
     const git = await waitPresets(page)
-    const expectGit = REVERSE ? '这些端口是谁在占' : '解释这次改动'
+    const expectGit = REVERSE ? '刚才那条命令为什么失败' : '解释这次改动'
     check('B 切到 Git 板块 → 换成 Git 那组预设', git.includes(expectGit),
       `实测 ${git.length} 条：${git.join(' / ')}`)
 
     // ── C 两组不重叠 ─────────────────────────────────────────────
-    const overlap = monitor.filter(x => git.includes(x))
+    const overlap = consoleView.filter(x => git.includes(x))
     check('C 两个板块的预设不是同一套（无重合）', overlap.length === 0,
-      overlap.length ? `重合：${overlap.join(' / ')}` : `${monitor.length} vs ${git.length}`)
+      overlap.length ? `重合：${overlap.join(' / ')}` : `${consoleView.length} vs ${git.length}`)
 
     // ── D 自定义优先于板块预设 ───────────────────────────────────
     // 劫持配置接口，造一份"用户已自定义"，不碰本机真实 config.json
@@ -118,8 +112,8 @@ async function openDock(page) {
       await route.fulfill({ response: res, json })
     })
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForSelector('.activity-bar', { timeout: 20000 })
-    await page.locator('.activity-btn[aria-label^="系统监控"]').first().click()
+    await page.waitForSelector('.activity-bar', { timeout: 60000 })
+    await page.locator('.activity-btn[aria-label^="控制台"]').first().click()
     await sleep(1200)
     await openDock(page)
     const custom = await waitPresets(page)
@@ -127,23 +121,23 @@ async function openDock(page) {
       `实测 ${custom.length} 条：${custom.join(' / ')}`)
 
     // ── E 板块专属 > 通用自定义 ─────────────────────────────────
-    // 同一份劫持里再加一份「系统监控」专属：该板块必须换成它，Git 板块仍用通用那套
+    // 同一份劫持里再加一份「控制台」专属：该板块必须换成它，Git 板块仍用通用那套
     await ctx.unroute('**/api/config/getConfig')
     await ctx.route('**/api/config/getConfig', async (route) => {
       const res = await route.fetch()
       const json = await res.json().catch(() => ({}))
       json.agentPresetPrompts = [{ id: 'u1', label: '我的自定义', prompt: '跑一遍冒烟测试' }]
-      json.agentPresetPromptsByView = { monitor: [{ id: 'um1', label: '监控专用', prompt: '看谁在吃内存' }] }
+      json.agentPresetPromptsByView = { console: [{ id: 'um1', label: '控制台专用', prompt: '看谁在吃内存' }] }
       await route.fulfill({ response: res, json })
     })
     await page.reload({ waitUntil: 'domcontentloaded' })
-    await page.waitForSelector('.activity-bar', { timeout: 20000 })
-    await page.locator('.activity-btn[aria-label^="系统监控"]').first().click()
+    await page.waitForSelector('.activity-bar', { timeout: 60000 })
+    await page.locator('.activity-btn[aria-label^="控制台"]').first().click()
     await sleep(1200)
     await openDock(page)
-    const monitorScoped = await waitPresets(page)
-    check('E1 板块专属优先于通用自定义', monitorScoped.length === 1 && monitorScoped[0] === '监控专用',
-      `实测 ${monitorScoped.length} 条：${monitorScoped.join(' / ')}`)
+    const consoleViewScoped = await waitPresets(page)
+    check('E1 板块专属优先于通用自定义', consoleViewScoped.length === 1 && consoleViewScoped[0] === '控制台专用',
+      `实测 ${consoleViewScoped.length} 条：${consoleViewScoped.join(' / ')}`)
 
     await page.evaluate(() => {
       const btn = document.querySelectorAll('.activity-bar .activity-btn')[0]

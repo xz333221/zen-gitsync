@@ -85,7 +85,7 @@ import { useTaskNotifier } from '@/composables/useTaskNotifier'
 import { notificationPermission, requestNotificationPermission } from '@/utils/taskNotify'
 import { useServerLifecycle } from '@/composables/useServerLifecycle'
 import { useAppRole } from '@/composables/useAppRole'
-import { providerLogoUrlForBaseURL, type ProviderTheme } from '@/utils/providerLogo'
+import { providerLogoUrlForBaseURL } from '@/utils/providerLogo'
 import { buildMindmapAiNote } from '@/utils/mindmapAiNote'
 
 const configInfo = ref('')
@@ -486,12 +486,13 @@ function openUserSettingsDialog(tab?: SettingsTab) {
 // 这是当前实际渲染态,覆盖 configStore.theme='auto' 时跟随系统的场景
 // useThemeObserver 集中处理 MutationObserver + onBeforeUnmount cleanup,
 // 与 SourceMapView / MonacoEditor 共用同一份实现
-const { theme: isDarkTheme } = useThemeObserver()
+const { theme: resolvedTheme } = useThemeObserver()
+const isDarkTheme = computed(() => resolvedTheme.value === 'dark')
 
 // 底栏「默认模型」前面的服务商 logo：按模型的 baseURL 认服务商，跟
 // 「设置 → AI 模型配置」里接口地址输入框左侧那颗是同一套图标（见 @/utils/providerLogo）
 const defaultModelLogo = computed(() =>
-  providerLogoUrlForBaseURL(defaultModel.value?.baseURL, isDarkTheme.value as ProviderTheme)
+  providerLogoUrlForBaseURL(defaultModel.value?.baseURL, resolvedTheme.value)
 )
 
 // CDN 上认不出的服务商（图 404）就把 img 藏掉，别留个破图图标
@@ -500,12 +501,7 @@ function hideBrokenLogo(e: Event) {
   if (el) el.style.display = 'none'
 }
 
-// 顶栏主题切换按钮「先不显示」（2026-10-06 用户要求）。
-// 这个位置让给了「命令历史 + Git 操作」——它们原先挂在提交区 header，
-// 而提交区在"无事可做"时会整块收起（`gitStore.commitAreaIdle`），
-// 那两个入口必须留在常驻的顶栏，否则工作区干净时连 pull/fetch/merge 都点不到。
-// 主题仍可在「设置 → 主题」里切；想恢复这个按钮：把下面的常量改回 true 即可
-// （按钮代码原样保留，没有删）。
+// 顶栏保留深浅色切换，便于在工作区内直接比对两套配色。
 const SHOW_THEME_TOGGLE = true
 
 // ── header 系统监控指示器辅助函数 ───────────────────────────────────────
@@ -745,7 +741,7 @@ function stopVResize() {
     <div class="header-left">
       <a href="https://zen-gitsync.flowdash.cn/" target="_blank" rel="noopener" class="header-brand-link" aria-label="Zen GitSync 官网">
         <img :src="logo" alt="Zen GitSync Logo" class="logo" width="32" height="32" />
-        <h1>Zen GitSync</h1>
+        <h1>Zen <span>GitSync</span></h1>
       </a>
     </div>
     <!-- hub（5599）没有"当前项目"这个概念：目录胶囊 + 「用工具打开这个目录」那一排按钮
@@ -776,7 +772,7 @@ function stopVResize() {
         <GitOperationsButton variant="icon" size="small" />
       </template>
       <!-- 主题切换快捷按钮（OPT-2：原本要进设置→通用→主题 4 次点击,现在 1 次）
-           2026-10-06 用户要求"先不显示"，见 SHOW_THEME_TOGGLE 的注释 -->
+           由 SHOW_THEME_TOGGLE 控制 -->
       <el-tooltip
         v-if="SHOW_THEME_TOGGLE"
         :content="isDarkTheme ? $t('@F13B4:切换到浅色主题') : $t('@F13B4:切换到深色主题')"
@@ -1259,7 +1255,7 @@ body {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  column-gap: var(--spacing-md);
+  gap: var(--spacing-md);
   padding: 0 var(--spacing-md);
 }
 
@@ -1623,12 +1619,8 @@ body {
 
 .header-center {
   min-width: 0;
-  /* 748 = 原来的 720 上限 + 目录胶囊里新增的图标位（20px 图标 + 7px 间距 ≈ 27，取整 28）。
-     上限原本就是为了「目录名和工具行挤不下时让目录名省略」——图标是后加进来的，
-     不把上限一起放大，它就会把那 27px 从目录名身上抠走（实测 1600px 下目录名从
-     完整变成只剩 65px 宽）。放大同样的量后，目录名的可见宽度与加图标之前一致；
-     上限本身仍是一个上限（短名字时两边照旧由 space-between 分摊空档，行为不变）。 */
-  max-width: min(748px, 100%);
+  /* 为当前目录和整排工具预留宽度，长项目名在目录按钮内省略。 */
+  max-width: min(920px, 100%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1672,11 +1664,11 @@ h1 {
   font-weight: 700;
   letter-spacing: -0.6px;
   font-family: var(--font-sans);
-  color: var(--color-primary-dark);
+  color: var(--text-title);
 }
 
-[data-theme="dark"] h1 {
-  color: var(--color-primary-light);
+.header-brand-link h1 span {
+  color: var(--color-primary);
 }
 
 .header-info {
@@ -1695,7 +1687,7 @@ h1 {
   align-items: center;
   padding: 6px var(--spacing-base);
   border-radius: var(--radius-lg);
-  border: 1px solid var(--border-component);
+  border: none;
   box-shadow: none;
   flex-shrink: 0;
   transition:
@@ -1703,19 +1695,17 @@ h1 {
     box-shadow var(--transition-base) var(--ease-custom),
     background-color var(--transition-base) var(--ease-custom),
     transform var(--transition-base) var(--ease-custom);
-  background: var(--bg-subtle);
+  background: var(--bg-panel);
   cursor: default;
 }
 
 #user-info:hover {
-  border-color: var(--color-primary);
   background: var(--tint-primary-10);
   box-shadow: var(--focus-ring-soft);
   transform: translateY(-0.5px);
 }
 
 #user-info:focus-within {
-  border-color: var(--color-primary);
   box-shadow: var(--focus-ring);
 }
 
@@ -1783,8 +1773,8 @@ h1 {
 }
 
 .header-monitor__bar {
-  width: 24px;
-  height: 3px;
+  width: 30px;
+  height: 4px;
   border-radius: var(--radius-xs);
   background: var(--border-color);
   overflow: hidden;
@@ -2250,21 +2240,19 @@ h1 {
    CPU·MEM/用户）。问题不在总宽，而在「1fr auto 1fr」把中列钉在视口正中：
    右区（≈330px）一旦比 1fr 轨道宽，就把中列顶过去。1280 下轨道只有 258px，
    工具行最后两三枚图标直接压在 CPU/MEM 上。
-   所以 ≤1440 把网格改成「左聚合 + 右聚合」——中列贴住 logo，空档留在右区前面，
-   不再按视口中心摆；1440 以上窗口够宽，保持原来的居中排布。
+   所以 ≤1680 把网格改成「左聚合 + 右聚合」——中列贴住 logo，空档留在右区前面，
+   不再按视口中心摆；1680 以上窗口够宽，保持原来的居中排布。
    再往下按「丢失代价从低到高」收，别把 CPU/MEM 也收掉 ——
    它们有 verify-header-monitor 的常驻契约（用户明确要求过"任何时候都在"）。
      1. ≤1360：品牌文字收掉，只留 logo（无障碍名字挂在链接的 aria-label 上）
      2. ≤1200：目录胶囊后的工具行整排收掉（左聚合后 1280 的笔记本刚好放得下，
         阈值按 1300 收会让顶栏中间空掉一大块、编辑器/终端入口也一起消失）
    收掉工具行后这一列的最小内容宽度 ≈ 180px，768 宽仍能一行放下三个区块。 */
-@media (max-width: 1440px) {
+@media (max-width: 1680px) {
   .main-header {
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
-  /* 中列靠左：748 是「工具行 + 目录名」的设计上限，左聚合后多出来的横向空间
-     本来就该给目录名，所以这里把 max-width 一起放开。 */
   .header-center {
     justify-self: start;
     justify-content: flex-start;
@@ -2276,6 +2264,14 @@ h1 {
   .header-brand-link h1 {
     display: none;
   }
+}
+
+@media (max-width: 720px) {
+  .header-info .header-monitor { padding-inline: 4px; }
+  .header-info .header-monitor__bar { width: 16px; }
+  .main-header .header-info { gap: 0; }
+  .header-info #user-info { padding: 4px; }
+  .header-info .user-name { display: none; }
 }
 
 @media (max-width: 1300px) {

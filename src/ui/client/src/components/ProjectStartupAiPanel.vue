@@ -443,8 +443,8 @@ onMounted(() => {
 
 .suggestion-item.is-next .suggestion-order {
   color: #fff;
-  background: var(--color-primary);
-  border-color: var(--color-primary);
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
 }
 
 .suggestion-item.is-launched .suggestion-order {

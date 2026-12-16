@@ -380,7 +380,7 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 
 .dps__add-btn:hover {
   color: var(--text-primary);
-  border-color: var(--border-color-strong, var(--border-color));
+  border-color: var(--border-color-medium);
 }
 
 .dps__add-item {

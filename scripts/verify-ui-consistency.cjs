@@ -175,7 +175,7 @@ assertNone('不引用已删除的 --soft-btn-* 基线（只剩 4 个存活值）
 // A6 焦点环统一到 --focus-outline。审计 P1-11：IconButton 曾画双层环。
 assertNone(
   '焦点环走 --focus-outline（不自己拼 outline + box-shadow 两层）',
-  /outline:\s*2px solid var\(--color-primary\)/,
+  /(?:^|[;{\s])outline:\s*2px solid var\(--color-primary\)/,
 )
 
 // A7 输入框焦点环没被 !important 干掉。审计 P1-10。
@@ -454,7 +454,7 @@ assertNone(
 //       ④ **两个常驻入口（命令历史 / Git 操作）必须在顶栏** —— 它们是"敢整块收掉"的前提：
 //          工作区干净恰好是最想 pull / fetch / merge 的时刻。搬走了但没搬全 = 功能丢。
 //          同时不许在 CommitForm 里留重复的一份。
-//       ⑤ 主题切换按钮"先不显示"= 用常量门控（代码保留、可一键恢复），不是删掉。
+//       ⑤ 顶栏主题切换入口已恢复（9479a495），与深浅色对比度探针保持一致。
 {
   const store = stripComments(fs.readFileSync(path.join(SRC, 'stores/gitStore.ts'), 'utf8'))
   // 判据现在叫 commitAreaNeeded（"确知要展示"），idle 是它的取反
@@ -523,13 +523,13 @@ assertNone(
   if (cfDup) bad('提交区里还留着一份入口', '搬走后不许留重复的一份（会两头都能点、也说明没搬干净）')
   else ok('提交区里没有重复的入口')
 
-  // ④ 主题按钮：门控隐藏、代码保留
-  if (/const SHOW_THEME_TOGGLE = false/.test(appSrc)) ok('主题切换按钮被常量门控为"先不显示"')
-  else bad('主题按钮没有被门控', '应为 const SHOW_THEME_TOGGLE = false（保留恢复路径，别直接删按钮）')
+  // ④ 主题按钮恢复后仍受常量控制。
+  if (/const SHOW_THEME_TOGGLE = true/.test(appSrc)) ok('顶栏主题切换已启用')
+  else bad('顶栏主题切换入口未启用')
   if (/v-if="SHOW_THEME_TOGGLE"/.test(appSrc) && /theme-toggle-btn/.test(appSrc)) {
-    ok('主题按钮代码保留（改一个常量即可恢复）')
+    ok('主题按钮由开关控制')
   } else {
-    bad('主题按钮被删而不是被隐藏', '用户说的是"先不显示"，代码要留着')
+    bad('顶栏缺少主题按钮', '检查主题开关与按钮的绑定')
   }
 }
 

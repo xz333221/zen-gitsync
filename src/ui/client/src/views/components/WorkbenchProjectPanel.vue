@@ -479,16 +479,13 @@ async function confirmRemove(p: ProjectSummary) {
           </span>
 
           <div class="proj-item__row1">
-            <span class="proj-item__name">{{ p.name }}</span>
+            <span class="proj-item__name" :title="p.name">{{ p.name }}</span>
             <!-- 运行中 / 当前 这两个信号与 hover 才出现的操作按钮锚在同一个右端点：
                  hover 时整组淡出让位给按钮，而不是让图标压在徽标上 -->
             <span class="proj-item__signals">
               <span v-if="p.stats.runningJobs > 0" class="proj-item__running" aria-hidden="true" />
               <span v-if="p.isCurrent" class="proj-item__badge">{{ $t('@WORKBENCH:当前') }}</span>
             </span>
-            <!-- 时间从 row2 搬到 row1（2026-11-20）：收起态只剩「图标 + 项目名 + 时间」
-                 一行，hover 展开分支 / 完成数时它跟 signals 一起淡出，让位给两颗按钮。
-                 放在最后 = 各行的相对时间在同一列上（tabular-nums），扫一眼就能比新旧。 -->
             <span class="proj-item__time">{{ relativeTimeFromIso(p.stats.lastActiveAt) }}</span>
           </div>
 
@@ -858,18 +855,9 @@ async function confirmRemove(p: ProjectSummary) {
   outline: none;
 }
 .proj-item:hover { background: var(--bg-container-hover); }
-/* 选中行。2026-10-13 加强：原来只有一道 10%→4% 的主色渐变 + 1px 14% 内描边，
-   十几个项目排在一起时和"旁边那行稍微亮一点"分不出来（用户：「选中状态不是很明显」）。
-   现在三件事一起说同一句话，且信号强度递进：
-     1. 左缘一道 3px 实心主色竖条 —— 一屏扫过去不用逐行比对就能认出选中项；
-     2. 底色加深到 18%→6%（原来 10%→4%）；
-     3. 内描边抬到 30%（原来 14%），给浅色主题下一个明确的边界。
-   ⚠️ 竖条走 ::before 而不是 border-left：border 会挤进内容盒、把 32px 图标槽与项目名
-   整体右移 3px，有图标与没图标的行就对不齐了 —— K5b「项目名左边缘对齐」守的就是这条。
-   ⚠️ top/bottom 各留 8px：行有 8px 圆角，竖条铺到两角会从圆角外露出来。 */
+/* 选中条绝对定位，项目名与图标保持对齐。 */
 .proj-item.is-active {
-  background: linear-gradient(90deg, var(--tint-primary-18), var(--tint-primary-06));
-  box-shadow: inset 0 0 0 1px var(--tint-primary-30);
+  background: var(--tint-primary-12);
 }
 .proj-item.is-active::before {
   content: '';
@@ -948,16 +936,19 @@ async function confirmRemove(p: ProjectSummary) {
   align-items: center;
   gap: 6px;
 }
-/* 收起态整行只剩这一行字，而行高由 32px 的图标撑着 —— 不给 min-height 的话，
-   图标那 32px 会被 grid 按内容比例摊到 row1 / row2 两条轨道上（实测 25+7），
-   项目名就比图标中心高 3px。钉成 32 后两条轨道是 32 + 0，名字正对图标中心。
-   「全部项目」不参与：它本来就有 row2 / row3 两行，钉 32 只会把顶部那行撑出
-   一段空档（87px vs 73px），而且它的图标是给整块当标记的，不需要和单行对齐。 */
+/* 名称独占第一行，第二行放时间与状态，操作按钮只替换状态。 */
 .proj-item:not(.proj-item--all) .proj-item__row1 {
-  min-height: 32px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(44px, auto);
+  gap: 2px 6px;
+  min-height: 36px;
 }
-/* 文件夹兜底：槽有 32px，字形只占 20px —— 没有图标的行看起来比有图标的行轻，
-   这正是"这儿没有图标"该有的样子；槽的尺寸不变，项目名的左边缘因此两种形态完全对齐。 */
+
+.proj-item:not(.proj-item--all) .proj-item__name {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
 .proj-item__icon {
   font-size: var(--font-size-xl);
   color: var(--text-meta);
@@ -998,13 +989,11 @@ async function confirmRemove(p: ProjectSummary) {
   flex: 1;
   min-width: 0;
   line-height: 1.4;
-  /* 不再给 hover 才出现的两个操作按钮留 44px：这几位现在是「相对时间」的，
-     时间自己带 min-width: 44px（见 .proj-item__time），按钮淡入时正好盖在它上面。
-     两处都留的话，窄栏里项目名会被这 99px 挤成省略号。 */
 }
-/* 运行中 / 当前：与操作按钮共用 row1 右端这个锚点，hover 时整组淡出让位 */
 .proj-item__signals {
-  flex-shrink: 0;
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1016,9 +1005,7 @@ async function confirmRemove(p: ProjectSummary) {
    目录不存在的行也在内 —— 它现在也有按钮了（就是「从清单移除」），
    信号组同样要让位，否则那颗运行中的小圆点会被按钮压在底下。 */
 .proj-item:hover .proj-item__signals,
-.proj-item:hover .proj-item__time,
-.proj-item:has(.proj-item__action:focus-visible) .proj-item__signals,
-.proj-item:has(.proj-item__action:focus-visible) .proj-item__time {
+.proj-item:has(.proj-item__action:focus-visible, .proj-item__action.is-open) .proj-item__signals {
   opacity: 0;
 }
 .proj-item__running {
@@ -1058,7 +1045,7 @@ async function confirmRemove(p: ProjectSummary) {
 .proj-item__actions {
   position: absolute;
   right: 8px;
-  top: 6px;
+  top: 28px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1154,13 +1141,11 @@ async function confirmRemove(p: ProjectSummary) {
   color: currentColor;
 }
 .proj-item__time {
-  /* 收起态它是行右端唯一的时间列（各行对齐，便于比较新旧）；
-     hover 展开时跟 signals 一起淡出，把这块让给两颗操作按钮。 */
-  flex-shrink: 0;
-  /* = .proj-item__actions 的宽度（2×20 + 间距 2）：按钮淡入时正好盖住它，
-     项目名不会有一瞬间伸到按钮底下。 */
-  min-width: 44px;
-  text-align: right;
+  grid-column: 1;
+  grid-row: 2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--font-size-xs);
   color: var(--text-meta);
   font-variant-numeric: tabular-nums;

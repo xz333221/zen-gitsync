@@ -424,7 +424,7 @@ async function confirmRemove() {
   margin-top: 3px;
   font-size: var(--font-size-xs);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-  color: var(--text-tertiary);
+  color: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -475,7 +475,7 @@ async function confirmRemove() {
   color: var(--color-danger-dark);
   background: color-mix(in srgb, var(--color-danger) 14%, transparent);
 }
-.pm-item__action:disabled { cursor: default; opacity: 0.55; }
+.pm-item__action:disabled { cursor: default; opacity: var(--disabled-opacity); }
 
 /* 时间：卡片右上角（与项目名同一行），不占第二行 */
 .pm-item__time {

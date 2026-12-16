@@ -1329,8 +1329,6 @@ function toggleFullscreen() {
           <el-table
             ref="tableRef"
             :data="filteredLogs"
-            stripe
-            border
             size="small"
             v-loading="isLoading"
             class="log-table compact-table"
@@ -1580,6 +1578,26 @@ function toggleFullscreen() {
   display: flex;
   align-items: center;
   gap: var(--spacing-lg);
+}
+
+.card .log-header {
+  padding-inline: var(--spacing-lg);
+}
+
+.card .log-header h2 {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.card .log-header h2::before {
+  content: '';
+  width: 4px;
+  height: 14px;
+  border-radius: var(--radius-xs);
+  background: var(--color-primary);
 }
 
 .log-actions {
@@ -2039,6 +2057,10 @@ function toggleFullscreen() {
 }
 
 .log-table {
+  --el-table-border-color: var(--border-color-light);
+  --el-table-header-bg-color: var(--bg-panel);
+  --el-table-row-hover-bg-color: var(--tint-primary-06);
+  --el-table-header-text-color: var(--text-secondary);
   flex: 1;
   width: 100%;
 }
@@ -2068,7 +2090,15 @@ function toggleFullscreen() {
   width: 100%;
 }
 
+.log-table :deep(.commit-date-cell .cell),
+.log-table .author-name {
+  color: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
 .message-text {
+  font-size: var(--font-size-mid);
+  font-weight: 400;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

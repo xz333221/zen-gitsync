@@ -1252,9 +1252,10 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 11px 16px;
   flex-shrink: 0;
   min-width: 0;
+  background: var(--bg-container);
 }
 /* ── 头部那枚项目图标 ─────────────────────────────────────────────────
    24px 槽：这一行只有一行字（项目名 + 路径 + 计数），槽跨不了两行，
@@ -1293,8 +1294,8 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
 }
 .board__project-name {
   margin: 0;
-  font-size: var(--font-size-base);
-  font-weight: 500;
+  font-size: var(--font-size-md);
+  font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
   flex-shrink: 0;
@@ -1323,28 +1324,23 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
   flex-shrink: 0;
   min-width: 0;
 }
-/* 新建任务：24px 一枚图标，与 .board__view-btn / .board__search-btn 同槽同高，
-   这样标题行这一排读起来是一族按钮，不会因为"它是主操作"就高出一截。
-   静息不上底色（标题行不是操作台，常驻一块色只会跟项目名抢），
-   hover 才给主色 + 淡底 —— 与 .board__icon-btn 同一套反馈。
-   flex-shrink:0：搜索展开时被压缩的该是项目路径，不是这排按钮。 */
 .board__new-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  border-radius: var(--radius-base);
+  background: var(--btn-primary-bg);
+  color: var(--color-white);
+  border-radius: var(--radius-lg);
   cursor: pointer;
   flex-shrink: 0;
   transition: color var(--transition-fast) var(--ease-custom),
               background var(--transition-fast) var(--ease-custom);
 }
 .board__new-btn .el-icon { font-size: var(--font-size-base); }
-.board__new-btn:hover { color: var(--color-primary); background: var(--bg-subtle-hover); }
+.board__new-btn:hover { background: var(--btn-primary-hover-bg); }
 .board__new-btn:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 .board__view-switch {
   display: inline-flex;

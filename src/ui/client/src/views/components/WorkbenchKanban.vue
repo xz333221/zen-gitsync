@@ -1262,7 +1262,7 @@ function coverTitle(img: BoardImage): string {
   padding: 8px 12px;
   flex-shrink: 0;
   background: var(--col-band);
-  border-bottom: 1px solid var(--col-edge);
+  box-shadow: inset 0 -1px var(--col-edge);
 }
 .kb-col__dot {
   width: 8px;
@@ -1867,30 +1867,19 @@ function coverTitle(img: BoardImage): string {
 }
 .kb-card__live-toggle:hover { color: var(--color-primary); background: var(--bg-subtle-hover); }
 
-/* ── 跑完之后留下的「最后说了什么」（只在没有 job 在跑时出现） ──
-   与 .kb-card__live 的分工：那个答"现在在干嘛"（实时，跑完就消失），这个答"它最后
-   交代了什么"（跑完才出现）。分隔线与引用竖线都沿用 live 那一套（虚线分区块、
-   竖线标"这是它说的原话"），两处看起来该是一回事。
-   截 3 行：摘录长度是按这 3 行的容量定的（服务端 MAX_REPLY_CHARS = 100），
-   宽一点的窗口整段看得见，窄窗口会从尾巴切掉几个字 —— 切到的是收尾那句话的末几个字，
-   不是它整句话；完整摘录在悬停提示里。竖线不算在 clamp 内，但它只有 2px。 */
+/* 完成后的回复摘录最多三行，完整内容保留在悬停提示里。 */
 .kb-card__reply {
-  /* 「执行器图标 + 正文」的 flex 行：图标是第一个 flex item、正文占满剩余宽度 */
   display: flex;
   align-items: flex-start;
-  margin: 6px 0 0;
-  /* 左侧缩进只留那根 2px 竖线，**不留 padding-left**：引文是 flex 行，
-     padding-left 会把图标一起往右推（实测正好推到正文上）。竖线本身已经是引文的视觉缩进。 */
-  padding: 6px 0 0;
-  border-top: 1px dashed var(--border-color-light);
-  border-left: 2px solid var(--border-color-light);
-  font-size: var(--font-size-xs);
-  line-height: 1.5;
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
   color: var(--text-secondary);
   word-break: break-word;
 }
-/* 截 3 行的活儿落在这块正文上，不在引文容器上 —— 引文是 flex 行，
-   line-clamp 要的 display:-webkit-box 和 flex 互斥（谁写在后面谁赢，很容易看着像没生效） */
 .kb-card__reply-text {
   display: -webkit-box;
   -webkit-line-clamp: 3;

@@ -362,11 +362,15 @@ watch(showContextCard, (show) => {
 // 否则用「通用」那套自定义，再否则按当前板块取一组贴题的（utils/agentPresets 的
 // VIEW_PRESETS），最后才用通用内置 5 条。优先级只在 resolveAgentPresets 里实现。
 // computed 依赖两个 store ref 与 props.view：改完设置 / 切 Tab 回来看欢迎页即时生效。
+// 只给内置提示词补图标，自定义提示词保留组件库的通用图标。
+const presetIcons: Record<string, string> = {
+  p1: 'layers', p2: 'code', p3: 'edit', p4: 'plan', p5: 'tools'
+}
 const presetQuestions = computed(() => resolveAgentPresets(
   configStore.agentPresetPrompts,
   props.view,
   configStore.agentPresetPromptsByView
-))
+).map(q => ({ ...q, icon: presetIcons[q.id] })))
 
 // ── 发送消息 ──────────────────────────────────────────────
 // 编辑器视图激活时把「当前打开的文档」一起发给服务端（请求级注入，不落会话历史，
@@ -886,7 +890,7 @@ defineExpose({
 .agent-conversations {
   flex: 1;
   min-height: 0;
-  padding: 10px 6px 8px 12px;
+  padding: 16px 12px 10px;
 }
 
 /* 收起态：40px 的收纳条 —— 常态那份「左 12 右 6」的内边距得让开，
@@ -912,6 +916,7 @@ defineExpose({
 
 /* ── 右侧对话区 ─────────────────────────────────── */
 .agent-chat-area {
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -926,54 +931,49 @@ defineExpose({
    （按钮自身样式收口在 AgentEngineSelector，这里只管它在 Tab 行里的位置） */
 .agent-engine {
   margin-left: auto;
-  margin-bottom: 7px;
 }
 
-/* 复制会话：紧跟在引擎选择器右边（margin-left:auto 在它身上，所以这两个一起被推到 Tab 行右端）。
-   7px 是让它与 Tab 的文字中线平齐 —— Tab 自己有 9px 下内边距。 */
-.agent-copy {
-  margin-left: 2px;
-  margin-bottom: 7px;
-}
-/* 静默提示：复制按钮右边。同样吃 7px 的下外边距，与引擎 / 复制站在同一条中线上 */
-.agent-silence {
-  margin-left: 10px;
-  margin-bottom: 7px;
-}
-
+.agent-copy { margin-left: 2px; }
+.agent-silence { margin-left: 6px; }
 
 .agent-tabs {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 8px 12px 0;
+  padding: 9px 14px;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-panel);
+  flex-wrap: wrap;
+  background: var(--acu-bg);
+  box-shadow: inset 0 -1px var(--border-color-light);
 }
 
 .agent-tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 14px 9px;
-  border: none;
-  border-bottom: 2px solid transparent;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-lg);
   background: transparent;
-  color: var(--text-meta);
+  color: var(--text-secondary);
   font-size: var(--font-size-mid);
   font-family: inherit;
+  white-space: nowrap;
   cursor: pointer;
-  transition: color var(--transition-fast) ease, border-color var(--transition-fast) ease, background var(--transition-fast) ease;
-  border-radius: var(--radius-base) var(--radius-base) 0 0;
+  transition: var(--transition-ui-fast);
 
-  &:hover { color: var(--text-secondary); background: var(--bg-hover); }
-
+  &:hover { background: var(--bg-hover); }
+  &:focus-visible { outline: var(--focus-outline); }
   &.active {
-    color: var(--color-primary);
-    border-bottom-color: var(--color-primary);
+    color: var(--acu-primary);
+    background: var(--acu-primary-soft);
     font-weight: 600;
   }
+}
+
+@container (max-width: 620px) {
+  .agent-tabs { gap: 2px; padding: 6px 8px; }
+  .agent-tab { padding: 7px 8px; gap: 4px; }
 }
 
 .agent-tab-body {
@@ -1096,7 +1096,9 @@ defineExpose({
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 4px 12px 8px;
+  padding: 6px 16px 10px;
+  background: var(--acu-bg);
+  justify-content: center;
   font-size: var(--font-size-xs);
   line-height: 1.5;
   color: var(--text-meta);
@@ -1151,20 +1153,18 @@ defineExpose({
   --acu-queue-wash: var(--role-pending-wash);
 }
 
-/* ── 欢迎区大图标：换成 g ai 标识 ────────────────────────────────
-   zen-ai-chat-ui 的 WelcomeScreen 把 logo 写死成一串内联 SVG（三颗闪光星），
-   没有 prop / 插槽可换（dist 里 slots 出现 0 次），所以只能盖样式：
-   藏掉它自带的 <svg>，把 div 本身当图片盒子，背景图走 useAgentIdentity 给的地址
-   （与消息气泡里的助手头像同一张，模板上用 --welcome-avatar 传进来）。
-   同样因为图标自带底色，那层 primary-soft 圆底 + 描边要去掉，不然会露出灰圈。 */
+/* 欢迎页沿用用户设置的智能体头像，裁掉方形图片的底角。 */
 .agent-chat-host :deep(.acu-welcome-logo) {
-  width: 56px;
-  height: 56px;
-  background: var(--welcome-avatar) center / 46px 46px no-repeat;
-  box-shadow: none;
+  width: 54px;
+  height: 54px;
+  border-radius: var(--radius-full);
+  background: var(--welcome-avatar) center / cover no-repeat;
+  box-shadow: 0 0 0 4px var(--acu-card-bg), var(--shadow-md);
 }
-.agent-chat-host :deep(.acu-welcome-logo > svg) {
-  display: none;
+.agent-chat-host :deep(.acu-welcome-logo > svg) { display: none; }
+.agent-chat-host :deep(.acu-welcome-desc) {
+  max-width: min(90%, 42em);
+  text-wrap: pretty;
 }
 
 /* ── 欢迎区预设卡片：末行自动铺满，不留孤零零的一张 ────────────────
@@ -1183,9 +1183,6 @@ defineExpose({
 .agent-chat-host :deep(.acu-welcome-grid > .acu-preset-q) {
   flex: 1 1 260px;
   min-width: 0;
-  /* 这里只剩布局。卡片外观（平铺、去底去描边、6/10 内边距、hover 中性底）
-     2026-10-25 已改到组件库的默认样式里（zen-ai-chat-ui 的 WelcomeScreen），
-     宿主不再重复覆盖 —— 两边各写一套必然会分叉。 */
 }
 
 /* ── 暗色主题适配 ───────────────────────────────── */

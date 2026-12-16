@@ -1010,8 +1010,20 @@ git config --global user.email "your.email@example.com"</pre
   position: relative;
 }
 
+.card.app-card {
+  --input-bg: var(--bg-panel);
+  --input-border: transparent;
+  --input-border-hover: var(--border-input-hover);
+  --input-border-focus: var(--color-primary);
+  box-shadow: none;
+}
+
+.card .card-header {
+  padding: 12px var(--spacing-lg) 6px;
+}
+
 .card-content {
-  padding: var(--spacing-base);
+  padding: 6px var(--spacing-lg) 0;
   overflow-y: auto;
   flex: 1;
 }
@@ -1262,29 +1274,21 @@ git config --global user.email "your.email@example.com"</pre
 }
 
 .advanced-options-toggle {
-  /* button 重置:视觉保持原 <div> 不变 */
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
   border: none;
   background: transparent;
+  padding: 4px 0;
   font: inherit;
-  color: inherit;
-  width: 100%;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 7px 0 6px;
-  background-color: var(--bg-panel);
-  border-radius: var(--radius-base);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
   cursor: pointer;
-  transition: var(--transition-ui-slow);
-  user-select: none;
-  
+  transition: color var(--transition-fast);
 }
 
-.advanced-options-toggle:hover {
-  background-color: var(--border-card);
-  color: var(--color-primary);
-}
+.advanced-options-toggle:hover { color: var(--color-primary); }
 
 .toggle-icon {
   margin-left: var(--spacing-base);

@@ -398,23 +398,25 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 10px 0;
-  gap: 6px;
-  background: var(--bg-panel);
-  border-radius: 0;
-  box-shadow: var(--shadow-sm);
+  padding: 12px 0;
+  gap: var(--spacing-base);
+  background: var(--bg-header);
+  box-shadow: inset -1px 0 var(--border-color-light);
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 /* ── 单个活动按钮 ─────────────────────────────────────────────── */
 .activity-btn {
   width: 36px;
   height: 36px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
   background: transparent;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   color: var(--text-meta);
   cursor: pointer;
   padding: 0;
@@ -429,8 +431,8 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 
 /* hover：图标变深灰 */
 .activity-btn:hover {
-  color: var(--text-secondary);
-  background: var(--bg-hover);
+  color: var(--color-primary);
+  background: var(--tint-primary-06);
 }
 
 /* 键盘聚焦：可见焦点环 */
@@ -441,7 +443,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 /* ── 选中态：品牌色图标 + 淡色背景填充 ─────────────────────────── */
 .activity-btn.active {
   color: var(--color-primary);
-  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  background: var(--tint-primary-14);
 }
 
 /* 左侧高亮指示条（VS Code 风格）

@@ -151,7 +151,7 @@ function onCommand(cmd: string | number | object) {
   color: var(--text-secondary);
 }
 .csb__btn.is-flash {
-  color: var(--color-success);
+  color: var(--color-success-dark);
 }
 /* 箭头比主按钮窄一点：它只是主按钮的附属，等宽会显得是两个并列动作 */
 .csb__caret {

@@ -1704,7 +1704,8 @@ defineExpose({
 
 <style scoped>
 
-.status-header {
+.card .status-header {
+  padding: 10px 8px 6px;
   display: flex;
   flex-direction: column;
 }
@@ -1714,8 +1715,9 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: var(--spacing-xs) var(--spacing-sm);
+  padding: 4px 6px;
   background: var(--bg-panel);
+  border-radius: var(--radius-lg);
 }
 
 .status-header h2 {
@@ -1832,10 +1834,10 @@ defineExpose({
   
   .file-count {
     font-size: var(--font-size-xs);
-    color: var(--text-secondary);
-    font-weight: var(--font-weight-medium);
+    color: var(--color-primary);
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
-    background: var(--bg-panel);
+    background: var(--tint-primary-10);
     padding: var(--spacing-xs) var(--spacing-sm);
     border-radius: var(--radius-full);
   }

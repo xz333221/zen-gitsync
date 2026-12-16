@@ -664,14 +664,24 @@ async function openClonedInGuiUi(dirPath: string) {
 //
 // 关闭用整层透明遮罩的 mousedown，而不是 window 的 click —— 菜单正是被一次 click
 // 打开的，那次事件还会继续冒泡到 window，用 window click 会把它开了就关。
-interface CloneChoiceMenu { paths: string[]; x: number; y: number }
+interface CloneChoiceMenu {
+  paths: string[]
+  x: number
+  y: number
+  list: HTMLElement | null
+  scrollTop: number
+}
 const cloneChoiceMenu = ref<CloneChoiceMenu | null>(null)
 
 function openCloneChoiceMenu(paths: string[], event: MouseEvent) {
   // 贴着光标，但不许溢出屏幕右边 / 下边（菜单本身高度随条数变，这里按上限估）
   const MENU_W = 420
   const MENU_H = 60 + paths.length * 34 + 16
+  const card = event.currentTarget as HTMLElement
+  const list = card.closest<HTMLElement>('.repo-list__items')
   cloneChoiceMenu.value = {
+    list,
+    scrollTop: list?.scrollTop ?? 0,
     paths,
     x: Math.max(8, Math.min(event.clientX, window.innerWidth - MENU_W - 8)),
     y: Math.max(8, Math.min(event.clientY, window.innerHeight - MENU_H - 8)),
@@ -679,6 +689,11 @@ function openCloneChoiceMenu(paths: string[], event: MouseEvent) {
 }
 function closeCloneChoiceMenu() {
   if (cloneChoiceMenu.value) cloneChoiceMenu.value = null
+}
+// Ctrl+点击前浏览器可能先将卡片滚入视口，scroll 事件会在点击后才送达。
+function onCloneListScroll() {
+  const menu = cloneChoiceMenu.value
+  if (menu?.list && menu.scrollTop !== menu.list.scrollTop) closeCloneChoiceMenu()
 }
 function pickCloneLocation(dirPath: string) {
   closeCloneChoiceMenu()
@@ -691,7 +706,6 @@ function onCloneMenuKeydown(event: KeyboardEvent) {
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('keydown', onCloneMenuKeydown)
-  window.addEventListener('scroll', closeCloneChoiceMenu, true)
   window.addEventListener('resize', closeCloneChoiceMenu)
 }
 
@@ -914,7 +928,6 @@ onBeforeUnmount(() => {
   closeCloneChoiceMenu()
   if (typeof window !== 'undefined') {
     window.removeEventListener('keydown', onCloneMenuKeydown)
-    window.removeEventListener('scroll', closeCloneChoiceMenu, true)
     window.removeEventListener('resize', closeCloneChoiceMenu)
   }
 })
@@ -1147,7 +1160,7 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
-      <div v-else class="repo-list__items" :style="{ '--repo-card-min': CARD_MIN_WIDTH }" :aria-label="title">
+      <div v-else class="repo-list__items" @scroll="onCloneListScroll" :style="{ '--repo-card-min': CARD_MIN_WIDTH }" :aria-label="title">
         <section v-for="group in groups" :key="group.key" class="repo-group" :aria-label="group.owner || title">
           <!-- 组头:空间名 + 该空间下的仓库数。只有一个组(含"不分组")时整块不渲染 ——
                那时它只是把每张卡片的前缀重复一遍。 -->
@@ -1336,20 +1349,15 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-base);
-  /* 父级(App.vue 的 .remotes-pane__body)是列方向 flex:用 flex 撑满而不是 height:100%,
-     否则自带的 margin 会把总高顶成 100%+2*margin,底部被父级 overflow 切掉。
-     height:100% 只作为"父级不是 flex 容器"时的兜底。 */
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;
-  margin: var(--spacing-md);
+  margin: 0;
   padding: var(--spacing-xl);
-  border: 1px solid var(--border-card);
-  border-radius: var(--radius-xl);
-  background: var(--bg-container);
-  box-shadow: var(--shadow-sm);
+  background: var(--bg-page);
   text-align: left;
   line-height: var(--line-height-normal);
+  container-type: inline-size;
 }
 
 .repo-list__head {
@@ -1357,7 +1365,8 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--spacing-sm) var(--spacing-base);
+  gap: var(--spacing-base);
+  margin-bottom: 4px;
 }
 .repo-list__title {
   font-size: var(--font-size-lg);
@@ -1369,7 +1378,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--spacing-sm) var(--spacing-base);
+  gap: var(--spacing-base);
 }
 .repo-list__status,
 .repo-list__hint {
@@ -1647,6 +1656,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--spacing-base);
+  margin-bottom: 10px;
 }
 /* 搜索框吃掉剩余宽度,排序固定宽 —— 窗口变窄时先压搜索框(它是可选的),
    不让排序被挤出去。 */
@@ -1711,7 +1721,7 @@ onBeforeUnmount(() => {
   /* 与同一行右侧两个下拉严格同底（都是 --input-bg = --bg-container，白）。
      原来写的是 --bg-panel（#f5f7fa），在白底工具条上这一行里只有它是灰的 ——
      与 2026-10-05 第七轮看板搜索框是同一类问题，口径也照那条来。 */
-  background: var(--input-bg);
+  background: var(--bg-container);
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 .repo-list__search:focus-within {
@@ -1856,22 +1866,17 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--spacing-base);
-  /* 上下比原来(4px)宽:三行文字贴着上下边框会显得很挤,卡片本身却看不出原因 */
-  padding: 10px var(--spacing-md);
-  border: 1px solid var(--border-color-light);
-  border-radius: var(--radius-lg);
-  background: var(--bg-panel);
+  padding: 16px;
+  border-radius: var(--radius-xl);
+  background: var(--surface-elevated);
   /* 静止时一层极浅的投影:让"这是张卡"在一屏灰底里自己成立,不靠描边硬撑 */
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-card-rest);
   font-size: var(--font-size-md);
   color: var(--text-primary);
-  transition: background var(--transition-fast), border-color var(--transition-fast),
-    box-shadow var(--transition-fast), transform var(--transition-fast);
+  transition: background var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
 }
 .repo-card:hover {
-  background: var(--bg-component-hover);
-  border-color: var(--tint-primary-45);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-card-lift);
   /* 抬 1px:和「最近项目」的卡片一样,状态变化只动背景与描边 ——
      位移仅 1px,不引起重排,但鼠标扫过一排卡时能明确"现在指着哪张" */
   transform: translateY(-1px);
@@ -1917,9 +1922,9 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-xs);
 }
 .repo-card__btn {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-base);
+  display: grid;
+  align-items: start;
+  gap: 10px 12px;
   flex: 1;
   min-width: 0;
   padding: 0;
@@ -1929,6 +1934,7 @@ onBeforeUnmount(() => {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  grid-template-columns: 38px minmax(0, 1fr);
 }
 .repo-card__btn:focus-visible {
   outline: var(--focus-outline);
@@ -1944,7 +1950,7 @@ onBeforeUnmount(() => {
 }
 /* 第一行仓库名:短、必须能读全,不缩 */
 .repo-card__name-base {
-  font-weight: var(--font-weight-medium, 500);
+  font-weight: 600;
   font-size: var(--font-size-md);
   color: var(--text-primary);
   overflow: hidden;
@@ -1968,10 +1974,13 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .repo-card__tags {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+  grid-column: 2;
+  flex-wrap: wrap;
+  min-height: 24px;
 }
 .repo-card__tag {
   flex-shrink: 0;
@@ -1998,7 +2007,7 @@ onBeforeUnmount(() => {
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08);
 }
 .repo-card__tag--plain {
-  background: var(--bg-component-hover);
+  background: var(--bg-subtle);
   color: var(--text-secondary);
 }
 .repo-card__tag--star {
@@ -2010,7 +2019,7 @@ onBeforeUnmount(() => {
    不该和星标抢同一块的注意力。 */
 .repo-card__tag--cloned {
   background: var(--tint-success-14);
-  color: var(--text-success);
+  color: var(--color-success-dark);
 }
 /* 操作按钮:静止时不占位,hover 卡片时与徽标交叉淡入 —— 与「最近项目」卡片同一套做法。
    ⚠️ 用 `:has(操作按钮:focus-visible)` 而不是 `.repo-card:focus-within`:
@@ -2019,16 +2028,15 @@ onBeforeUnmount(() => {
    才需要让位。这个坑「最近项目」面板先踩过一遍,那边是同一个写法。 */
 .repo-card__actions {
   position: absolute;
-  right: var(--spacing-base);
-  top: 50%;
+  right: 14px;
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  transform: translateY(-50%);
   opacity: 0;
   /* 隐藏时不可点,否则会在徽标位置吞掉本该落到卡片的点击 */
   pointer-events: none;
   transition: opacity var(--transition-fast);
+  bottom: 15px;
 }
 .repo-card:hover .repo-card__actions,
 .repo-card:has(.repo-card__action:focus-visible) .repo-card__actions {
@@ -2039,6 +2047,18 @@ onBeforeUnmount(() => {
 .repo-card:has(.repo-card__action:focus-visible) .repo-card__tags {
   opacity: 0;
 }
+@media (hover: none) {
+  .repo-card { padding-bottom: 46px; }
+  .repo-card .repo-card__actions { opacity: 1; pointer-events: auto; bottom: 8px; }
+  .repo-card:hover .repo-card__tags { opacity: 1; }
+}
+
+@container (max-width: 620px) {
+  .repo-list__toolbar { flex-wrap: wrap; }
+  .repo-list__toolbar .repo-list__search { flex-basis: 100%; }
+  .repo-list__head-actions { flex-wrap: wrap; }
+}
+
 .repo-card__action {
   display: inline-flex;
   align-items: center;

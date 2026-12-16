@@ -169,7 +169,7 @@ function onPick(p: ProjectSummary) {
     margin: 0;
     padding: 6px 10px 4px;
     font-size: var(--font-size-mid);
-    color: var(--text-tertiary);
+    color: var(--text-meta);
   }
 
   /* 项目多的时候（本机 38 个）菜单不能高过屏幕：列表自己滚，标题不动 */
@@ -207,14 +207,14 @@ function onPick(p: ProjectSummary) {
   &__warn {
     flex-shrink: 0;
     font-size: var(--font-size-sm);
-    color: var(--color-warning);
+    color: var(--color-warning-dark);
   }
 
   &__empty {
     margin: 0;
     padding: 6px 10px;
     font-size: var(--font-size-mid);
-    color: var(--text-tertiary);
+    color: var(--text-meta);
   }
 }
 </style>
