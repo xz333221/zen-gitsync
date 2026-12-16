@@ -2596,6 +2596,7 @@ export default {
   '@WORKBENCH:未检测到本地 claude,无法执行任务': 'Local claude not detected — tasks cannot run',
   '@WORKBENCH:未检测到本地 claude / opencode,无法执行任务': 'No local claude / opencode detected — tasks cannot run',
   '@WORKBENCH:未检测到本地可用的 CLI 执行器，无法执行任务': 'No local CLI executor detected — tasks cannot run',
+  '@WORKBENCH:未检测到本地可用的 CLI 执行器，无法派发任务': 'No local CLI executor detected — tasks cannot be dispatched',
   '@WORKBENCH:查看安装指引': 'View install guide',
   // @WORKBENCH: file path: views/components/WorkbenchBoard.vue, WorkbenchProjectPanel.vue, WorkbenchAgentPanel.vue, WorkbenchKanban.vue, OrchestratorConsole.vue, WorkbenchDefaultPromptDialog.vue, composables/useWorkbenchProjects.ts, composables/useOrchestrator.ts, utils/relativeTime.ts
   '@WORKBENCH:项目': 'Projects',

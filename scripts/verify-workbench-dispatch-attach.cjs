@@ -106,6 +106,19 @@ async function main() {
     await route.fulfill({ response: resp })
   })
 
+  // 执行器可用性钉成「claude 已安装」：一个执行器都没有时派发按钮是禁用的，
+  // 本脚本验的是派发 / 附件链路，不该取决于跑探针的机器装没装 CLI。
+  await page.route('**/api/check-tools', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      success: true, claude: true, opencode: false, codex: false, codebuddy: false,
+      pi: false, codearts: false, qoder: false, mcode: false,
+      kimi: false, zcode: false, dsh: false, vscode: true,
+      platform: 'win32', installers: {}, versions: {},
+    }),
+  }))
+
   await page.route('**/api/workbench/orchestrator/dispatch', async (route) => {
     dispatchBody = route.request().postDataJSON()
     const resp = await route.fetch()

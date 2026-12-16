@@ -121,6 +121,19 @@ async function main() {
     await post('/api/workbench/orchestrator/default-prompt', { prompt: '' })
     await post('/api/workbench/orchestrator/project-prompt', { projectPath: target.path, prompt: '' })
 
+    // 执行器可用性钉成「claude 已安装」：一个执行器都没有时派发按钮是禁用的，
+    // 本脚本验的是预设提示词随派发请求带的形状，不该取决于跑探针的机器装没装 CLI。
+    await page.route('**/api/check-tools', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true, claude: true, opencode: false, codex: false, codebuddy: false,
+        pi: false, codearts: false, qoder: false, mcode: false,
+        kimi: false, zcode: false, dsh: false, vscode: true,
+        platform: 'win32', installers: {}, versions: {},
+      }),
+    }))
+
     // 派发一律拦下来看 body，绝不真发（真派发留给 E 组走 API，autoRun=false）
     await page.route('**/api/workbench/orchestrator/dispatch', async (route) => {
       try { lastDispatch = JSON.parse(route.request().postData() || '{}') } catch { lastDispatch = {} }

@@ -95,6 +95,19 @@ async function main() {
   const createdTaskIds = []
 
   try {
+    // 执行器可用性钉成「claude 已安装」：一个执行器都没有时派发按钮是禁用的，
+    // 本脚本验的是落点链路，不该取决于跑探针的机器装没装 CLI。
+    await page.route('**/api/check-tools', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        success: true, claude: true, opencode: false, codex: false, codebuddy: false,
+        pi: false, codearts: false, qoder: false, mcode: false,
+        kimi: false, zcode: false, dsh: false, vscode: true,
+        platform: 'win32', installers: {}, versions: {},
+      }),
+    }))
+
     // 派发只拦下来看 body，绝不真建任务（真派发留给下面 F 组走 API，autoRun=false）
     await page.route('**/api/workbench/orchestrator/dispatch', async (route) => {
       try { lastDispatch = JSON.parse(route.request().postData() || '{}') } catch { lastDispatch = {} }

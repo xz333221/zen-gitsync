@@ -29,7 +29,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { $t } from '@/lang/static'
-import { Promotion, Expand, Fold, Refresh, ArrowDown, ArrowRight, LocationInformation } from '@element-plus/icons-vue'
+import { Promotion, Expand, Fold, Refresh, ArrowDown, ArrowRight, LocationInformation, Warning } from '@element-plus/icons-vue'
 import type {
   Attachment,
   ProgressReport,
@@ -157,7 +157,7 @@ const useDefaultPrompt = ref(true)
 // 这里只读当前值，派发 / 对话时随 payload 交给服务端。
 // 与工作台执行按钮、看板卡片「执行」共用同一份选择（config.json 的 ui.lastTaskExecutor），
 // 任何一处切了另外两处立刻跟手 —— 连"换个端口重开还在"也一起做到了（见 composable 头注释）。
-const { active: selectedExecutor } = useTaskExecutorSelection()
+const { active: selectedExecutor, hasAnyExecutor } = useTaskExecutorSelection()
 
 // ── 附件 ────────────────────────────────────────────────────────────────
 // 派发这一刻任务还不存在，没有 task/sub 可挂 → 先落服务端的暂存区
@@ -287,9 +287,13 @@ const nearLimit = computed(
 )
 
 // 落点由服务端判断，前端不为"能不能派发"前置任何目标检查 ——
-// 判断不出目标时服务端会退到默认项目，真没有可用项目才回 400 并给出说明
+// 判断不出目标时服务端会退到默认项目，真没有可用项目才回 400 并给出说明。
+//
+// 但「一个执行器都没装」是硬前置：派出去也只能 spawn ENOENT，按钮直接禁用，
+// 上方那行提示说清原因（与工作台「执行任务」旁的 .wb-no-claude-hint 同一口径）。
 const canSend = computed(
-  () => draft.value.trim().length > 0 && !props.dispatching && !attachBusy.value && !overLimit.value
+  () => hasAnyExecutor.value && draft.value.trim().length > 0
+    && !props.dispatching && !attachBusy.value && !overLimit.value
 )
 function send() {
   if (!canSend.value) return
@@ -1077,6 +1081,11 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
         <span v-if="overLimit">{{ $t('@WORKBENCH:超出上限 {max} 字，请精简后再派发（超出的部分不会被发出）', { max: charLimit }) }}</span>
         <span v-else>{{ draftChars }} / {{ charLimit }}</span>
       </p>
+      <!-- 所有执行器都没装：按钮灰着的同时必须说清为什么，否则用户只会以为是网络 / 权限问题 -->
+      <p v-if="!hasAnyExecutor" class="oc__no-executor" role="status">
+        <el-icon class="oc__no-executor-icon"><Warning /></el-icon>
+        <span>{{ $t('@WORKBENCH:未检测到本地可用的 CLI 执行器，无法派发任务') }}</span>
+      </p>
       <div class="oc__compose-foot">
         <div class="oc__tools">
           <button
@@ -1814,6 +1823,22 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 }
 .oc__count.is-warn { color: var(--color-warning-dark); }
 .oc__count.is-over { color: var(--color-danger-dark); }
+/* 「一个执行器都没装」提示条：与 WorkbenchView 的 .wb-no-claude-hint 同一套警示配色，
+   但这里是在窄栏里单占一行，所以用 flex + 圆角块而不是 inline-flex 胶囊 */
+.oc__no-executor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 6px 9px;
+  border: 1px solid color-mix(in srgb, var(--color-warning, var(--color-warning-light)) 32%, transparent);
+  background: color-mix(in srgb, var(--color-warning, var(--color-warning-light)) 8%, transparent);
+  color: color-mix(in srgb, var(--color-warning, var(--color-warning-light)) 75%, var(--text-primary));
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+}
+.oc__no-executor-icon { font-size: var(--font-size-sm); flex: none; }
 .oc__compose-foot {
   display: flex;
   align-items: center;
