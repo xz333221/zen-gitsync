@@ -2042,6 +2042,7 @@ const rightPaneStyle = computed(() => {
 // ── Markdown 预览复制（导出到公众号 / 富文本编辑器）─────────────────────
 const mdPreviewRef = ref<InstanceType<typeof MarkdownPreview> | null>(null)
 const mdCopyBusy = ref(false)
+const mdCopyMenuOpen = ref(false)
 const mdCopiedType = ref<'' | 'md' | 'html' | 'rich'>('')
 /** 复制时是否把同源图片转成 Base64（默认开：本机图不内嵌，粘到外部平台就是裂图）。 */
 const mdCopyInlineImages = ref(true)
@@ -2071,6 +2072,7 @@ function mdCopyFeedback(ok: boolean, leftover: number, type: 'md' | 'html' | 'ri
 }
 
 async function copyMarkdownSource() {
+  mdCopyMenuOpen.value = false
   const ok = await copyTextToClipboard(mdSourceText())
   mdCopyFeedback(ok, 0, 'md')
 }
@@ -2078,6 +2080,7 @@ async function copyMarkdownSource() {
 async function copyRenderedHtml() {
   const root = mdPreviewRef.value?.getRenderedElement()
   if (!root) return
+  mdCopyMenuOpen.value = false
   mdCopyBusy.value = true
   try {
     const { html, leftover } = await prepareHtml(root, mdCopyInlineImages.value)
@@ -2113,6 +2116,7 @@ function copyRichTextBySelection(html: string): boolean {
 async function copyRichTextToClipboard() {
   const root = mdPreviewRef.value?.getRenderedElement()
   if (!root) return
+  mdCopyMenuOpen.value = false
   mdCopyBusy.value = true
   try {
     const { html, leftover } = await prepareRichText(root, {
@@ -2702,6 +2706,65 @@ function stopPreviewResize() {
             <span class="preview-title">{{ showMindmap ? $t('@EDITOR:思维导图') : $t('@EDITOR:预览') }}</span>
             <span class="preview-ext-badge">{{ activeExt.toUpperCase() }}</span>
             <div class="preview-header-spacer" />
+            <!-- Markdown 复制菜单：收进 header 的悬浮弹层，不再常驻占一行 -->
+            <el-popover
+              v-if="mdCopyAvailable"
+              v-model:visible="mdCopyMenuOpen"
+              trigger="click"
+              placement="bottom-end"
+              :width="248"
+              :show-arrow="false"
+              popper-class="md-copy-popover"
+            >
+              <template #reference>
+                <button
+                  class="preview-header-btn preview-copy-trigger"
+                  :class="{ active: mdCopyMenuOpen, done: !!mdCopiedType && !mdCopyBusy }"
+                  :disabled="mdCopyBusy"
+                  :title="$t('@EDITOR:复制')"
+                >
+                  <!-- copy（Tabler icons，MIT） -->
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M7 7m0 2.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z" />
+                    <path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1" />
+                  </svg>
+                  <span>{{ mdCopyBusy ? $t('@EDITOR:转换图片中…') : (mdCopiedType ? $t('@EDITOR:已复制') : $t('@EDITOR:复制')) }}</span>
+                  <!-- chevron-down（Tabler icons，MIT） -->
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 9l6 6l6 -6" />
+                  </svg>
+                </button>
+              </template>
+              <div class="md-copy-menu">
+                <button class="md-copy-item" :disabled="mdCopyBusy" @click="copyMarkdownSource">
+                  <span class="md-copy-item-icon">{ }</span>
+                  <span class="md-copy-item-text">
+                    <span class="md-copy-item-title">{{ $t('@EDITOR:复制 Markdown 源码') }}</span>
+                  </span>
+                </button>
+                <button class="md-copy-item" :disabled="mdCopyBusy" @click="copyRenderedHtml">
+                  <span class="md-copy-item-icon">&lt;/&gt;</span>
+                  <span class="md-copy-item-text">
+                    <span class="md-copy-item-title">{{ $t('@EDITOR:复制渲染后的 HTML（图片按开关内嵌）') }}</span>
+                  </span>
+                </button>
+                <button class="md-copy-item md-copy-item--primary" :disabled="mdCopyBusy" @click="copyRichTextToClipboard">
+                  <span class="md-copy-item-icon">⊞</span>
+                  <span class="md-copy-item-text">
+                    <span class="md-copy-item-title">{{ $t('@EDITOR:复制富文本') }}</span>
+                    <span class="md-copy-item-desc">{{ $t('@EDITOR:复制为富文本，可直接粘贴到公众号编辑器') }}</span>
+                  </span>
+                </button>
+                <div class="md-copy-sep" />
+                <label
+                  class="md-copy-embed"
+                  :title="$t('@EDITOR:复制时把本地图片转成 Base64 内嵌，关闭后保留原图地址')"
+                >
+                  <input v-model="mdCopyInlineImages" type="checkbox" />
+                  <span>{{ $t('@EDITOR:图片转 Base64') }}</span>
+                </label>
+              </div>
+            </el-popover>
             <!-- 全屏：面板铺满整个编辑区（左栏照旧可点，Esc 也能退出） -->
             <button
               class="preview-header-btn preview-fullscreen-btn"
@@ -2730,46 +2793,6 @@ function stopPreviewResize() {
             </button>
           </div>
           <div class="preview-body">
-            <!-- 复制栏：Markdown 预览导出到公众号 / 其它富文本编辑器 -->
-            <div v-if="mdCopyAvailable" class="preview-copybar">
-              <button
-                class="preview-copy-btn"
-                :class="{ done: mdCopiedType === 'md' }"
-                :disabled="mdCopyBusy"
-                :title="$t('@EDITOR:复制 Markdown 源码')"
-                @click="copyMarkdownSource"
-              >
-                <span class="preview-copy-btn-icon">{ }</span>
-                <span>{{ mdCopiedType === 'md' ? $t('@EDITOR:已复制') : 'Markdown' }}</span>
-              </button>
-              <button
-                class="preview-copy-btn"
-                :class="{ done: mdCopiedType === 'html' }"
-                :disabled="mdCopyBusy"
-                :title="$t('@EDITOR:复制渲染后的 HTML（图片按开关内嵌）')"
-                @click="copyRenderedHtml"
-              >
-                <span class="preview-copy-btn-icon">&lt;/&gt;</span>
-                <span>{{ mdCopiedType === 'html' ? $t('@EDITOR:已复制') : 'HTML' }}</span>
-              </button>
-              <button
-                class="preview-copy-btn preview-copy-btn--primary"
-                :class="{ done: mdCopiedType === 'rich' }"
-                :disabled="mdCopyBusy"
-                :title="$t('@EDITOR:复制为富文本，可直接粘贴到公众号编辑器')"
-                @click="copyRichTextToClipboard"
-              >
-                <span class="preview-copy-btn-icon">⊞</span>
-                <span>{{ mdCopyBusy ? $t('@EDITOR:转换图片中…') : (mdCopiedType === 'rich' ? $t('@EDITOR:已复制') : $t('@EDITOR:复制富文本')) }}</span>
-              </button>
-              <label
-                class="preview-copy-embed"
-                :title="$t('@EDITOR:复制时把本地图片转成 Base64 内嵌，关闭后保留原图地址')"
-              >
-                <input v-model="mdCopyInlineImages" type="checkbox" />
-                <span>{{ $t('@EDITOR:图片转 Base64') }}</span>
-              </label>
-            </div>
             <!-- 思维导图:整篇 markdown → 一张大导图 -->
             <MindmapPreview
               v-if="showMindmap && activeExt === 'md' && activeTabRef"
@@ -3928,85 +3951,122 @@ function stopPreviewResize() {
   flex-direction: column;
 }
 
-/* 预览顶部复制栏（仅 markdown 预览）*/
-.preview-copybar {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-panel);
-}
-
-.preview-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-base);
-  background: var(--bg-panel);
-  color: var(--text-secondary);
+/* header 里的「复制 ▾」触发器 + 悬浮菜单（仅 markdown 预览） */
+.preview-copy-trigger {
+  gap: 4px;
+  padding: 3px 6px;
   font-size: var(--font-size-xs);
   font-weight: 600;
-  cursor: pointer;
   white-space: nowrap;
-  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
 }
 
-.preview-copy-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+.preview-copy-trigger.active,
+.preview-copy-trigger.done {
+  color: var(--color-primary);
+  background: var(--tint-primary-08);
 }
 
-.preview-copy-btn:disabled {
+.preview-copy-trigger:disabled {
   opacity: 0.6;
   cursor: default;
 }
 
-.preview-copy-btn.done {
-  border-color: var(--color-primary);
-  color: var(--color-primary);
-  background: var(--tint-primary-12);
+.preview-copy-trigger svg {
+  flex-shrink: 0;
 }
 
-.preview-copy-btn--primary {
-  border-color: transparent;
-  background: var(--color-primary);
-  color: #fff;
+.md-copy-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.preview-copy-btn--primary:hover:not(:disabled) {
-  background: var(--color-primary-dark, var(--color-primary));
-  color: #fff;
+.md-copy-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-base);
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-primary);
+  transition: background var(--transition-fast);
 }
 
-.preview-copy-btn--primary.done {
-  border-color: transparent;
-  background: var(--color-primary);
-  color: #fff;
+.md-copy-item:hover:not(:disabled) {
+  background: var(--bg-hover);
 }
 
-.preview-copy-btn-icon {
+.md-copy-item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.md-copy-item-icon {
+  width: 24px;
+  flex-shrink: 0;
+  padding-top: 1px;
   font-family: monospace;
   font-size: 11px;
-  opacity: 0.75;
+  font-weight: 700;
+  text-align: center;
+  color: var(--text-meta);
 }
 
-.preview-copy-embed {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-left: auto;
+.md-copy-item--primary .md-copy-item-icon {
+  color: var(--color-primary);
+}
+
+.md-copy-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.md-copy-item-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.md-copy-item--primary .md-copy-item-title {
+  color: var(--color-primary);
+}
+
+.md-copy-item-desc {
+  font-size: var(--font-size-xs);
+  line-height: 1.35;
   color: var(--text-meta);
+}
+
+.md-copy-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border-color);
+}
+
+.md-copy-embed {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: var(--radius-base);
+  color: var(--text-secondary);
   font-size: var(--font-size-xs);
   cursor: pointer;
   user-select: none;
+  transition: background var(--transition-fast);
 }
 
-.preview-copy-embed input {
+.md-copy-embed:hover {
+  background: var(--bg-hover);
+}
+
+.md-copy-embed input {
   margin: 0;
   accent-color: var(--color-primary);
 }
@@ -4189,5 +4249,16 @@ function stopPreviewResize() {
   height: 1px;
   background: var(--border-color);
   margin: 4px 2px;
+}
+</style>
+
+<style>
+/* el-popover 弹层 teleport 到 body，scoped 选择器命不中 popper 外层 */
+.md-copy-popover {
+  padding: 4px !important;
+  border-radius: var(--radius-md) !important;
+  border: 1px solid var(--border-color) !important;
+  background: var(--bg-container) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
 }
 </style>

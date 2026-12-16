@@ -2282,6 +2282,7 @@ export default {
   '@EDITOR:点击跳到该行': 'Jump to this line',
   '@EDITOR:清除搜索': 'Clear search',
   '@EDITOR:未找到匹配文件': 'No matching files',
+  '@EDITOR:复制': 'Copy',
   '@EDITOR:复制 Markdown 源码': 'Copy Markdown source',
   '@EDITOR:复制渲染后的 HTML（图片按开关内嵌）': 'Copy rendered HTML (images inlined per toggle)',
   '@EDITOR:复制为富文本，可直接粘贴到公众号编辑器': 'Copy as rich text, ready to paste into a CMS editor',

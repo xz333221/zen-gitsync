@@ -2290,6 +2290,7 @@ export default {
   '@EDITOR:点击跳到该行': '点击跳到该行',
   '@EDITOR:清除搜索': '清除搜索',
   '@EDITOR:未找到匹配文件': '未找到匹配文件',
+  '@EDITOR:复制': '复制',
   '@EDITOR:复制 Markdown 源码': '复制 Markdown 源码',
   '@EDITOR:复制渲染后的 HTML（图片按开关内嵌）': '复制渲染后的 HTML（图片按开关内嵌）',
   '@EDITOR:复制为富文本，可直接粘贴到公众号编辑器': '复制为富文本，可直接粘贴到公众号编辑器',
@@ -2601,6 +2602,7 @@ export default {
   '@WORKBENCH:未检测到本地 claude,无法执行任务': '未检测到本地 claude,无法执行任务',
   '@WORKBENCH:未检测到本地 claude / opencode,无法执行任务': '未检测到本地 claude / opencode,无法执行任务',
   '@WORKBENCH:未检测到本地可用的 CLI 执行器，无法执行任务': '未检测到本地可用的 CLI 执行器，无法执行任务',
+  '@WORKBENCH:未检测到本地可用的 CLI 执行器，无法派发任务': '未检测到本地可用的 CLI 执行器，无法派发任务',
   '@WORKBENCH:查看安装指引': '查看安装指引',
   // @WORKBENCH: file path: views/components/WorkbenchBoard.vue, WorkbenchProjectPanel.vue, WorkbenchAgentPanel.vue, WorkbenchKanban.vue, OrchestratorConsole.vue, WorkbenchDefaultPromptDialog.vue, composables/useWorkbenchProjects.ts, composables/useOrchestrator.ts, utils/relativeTime.ts
   '@WORKBENCH:项目': '项目',
@@ -3497,6 +3499,4 @@ export default {
   '@PROJM:粘贴项目目录的绝对路径': '粘贴项目目录的绝对路径',
   '@PROJM:浏览': '浏览',
   '@PROJM:浏览目录': '浏览目录',
-  '@PROJM:目录必须已经存在（克隆、创建完之后再来添加）': '目录必须已经存在（克隆、创建完之后再来添加）',
-  // @PROJM: file end
-}
+  '@PROJM:目录必须已经
