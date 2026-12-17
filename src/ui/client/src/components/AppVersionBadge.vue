@@ -58,6 +58,8 @@ function readCache(): AppVersionInfo | null {
     if (!raw) return null
     const { at, data } = JSON.parse(raw)
     if (Date.now() - at > CACHE_TTL_MS) return null
+    // 旧版本把失败结果也写进了缓存；命中它会让升级入口凭空消失一小时，直接丢弃
+    if (!data || data.success === false || !data.latest) return null
     return data
   } catch {
     return null
@@ -70,7 +72,12 @@ function writeCache(data: AppVersionInfo) {
   } catch {}
 }
 
+// 最近一次发起检查的时间：页面常驻时回到前台按间隔补查，不靠手动刷新
+let lastCheckAt = 0
+const RECHECK_INTERVAL_MS = 5 * 60 * 1000
+
 async function checkUpdate(silent = false) {
+  lastCheckAt = Date.now()
   const cached = readCache()
   if (cached) {
     latestInfo.value = cached
@@ -78,7 +85,10 @@ async function checkUpdate(silent = false) {
   try {
     const info = await fetchAppVersion()
     latestInfo.value = info
-    writeCache(info)
+    // 失败结果不落缓存：网络抖动一次就藏掉升级入口一小时，恢复后也看不到
+    if (info.success && info.latest) {
+      writeCache(info)
+    }
     // 把后端读到的真实版本覆盖到 footer，让用户立即看到当前版本
     if (info.current) {
       runtimeVersion.value = info.current
@@ -216,13 +226,21 @@ async function handleRestart() {
   }
 }
 
+function handleVisibilityChange() {
+  if (document.visibilityState !== 'visible') return
+  if (Date.now() - lastCheckAt < RECHECK_INTERVAL_MS) return
+  checkUpdate(true)
+}
+
 onBeforeUnmount(() => {
   cancelAutoRefreshCountdown()
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onMounted(() => {
   // 静默检查（1 小时内的结果走缓存，命中时不打扰用户）
   checkUpdate(true)
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 

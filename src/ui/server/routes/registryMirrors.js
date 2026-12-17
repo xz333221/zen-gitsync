@@ -89,12 +89,24 @@ export function formatSpeed(bps) {
   return `${Math.round(bps / 1024)} KB/s`
 }
 
-/** 带超时的 fetch：超时即 abort，AbortError 由调用方归类为 TIMEOUT */
-async function fetchWithTimeout(url, { timeoutMs, fetchImpl, ...init }) {
+/**
+ * 带超时的 GET JSON：超时覆盖「建连 + 响应头 + 读完 body」整条链路。
+ * 之前只把 fetch 包在超时里、拿到响应头就清掉定时器，随后的 res.json() 没有上限——
+ * 某个源发完响应头后卡住时，日志里 /api/app-version 会被拖到 16s+（实测）。
+ * 定时器现在要等 body 解析完才清，abort 会同时中断还在读的响应流。
+ */
+async function fetchJsonWithTimeout(url, { timeoutMs, fetchImpl, headers = {} }) {
   const ac = new AbortController()
   const timer = setTimeout(() => ac.abort(), timeoutMs)
   try {
-    return await fetchImpl(url, { ...init, signal: ac.signal, redirect: 'follow' })
+    const res = await fetchImpl(url, { headers, signal: ac.signal, redirect: 'follow' })
+    if (!res.ok) {
+      // 丢弃 body，避免慢源继续占着连接
+      try { await res.body?.cancel() } catch { /* 已结束/无 body，忽略 */ }
+      return { ok: false, status: res.status, json: null }
+    }
+    const json = await res.json()
+    return { ok: true, status: res.status, json }
   } finally {
     clearTimeout(timer)
   }
@@ -161,19 +173,19 @@ export async function probeMirror(mirror, {
   let meta
   let metaMs
   try {
-    const res = await fetchWithTimeout(metaUrl, {
+    const resp = await fetchJsonWithTimeout(metaUrl, {
       timeoutMs,
       fetchImpl,
       headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
     })
     metaMs = Date.now() - t0
-    if (res.status === 404) {
+    if (resp.status === 404) {
       return { ...base, ok: false, reason: 'MISS', metaMs, detail: '无此版本' }
     }
-    if (!res.ok) {
-      return { ...base, ok: false, reason: 'HTTP', metaMs, detail: `HTTP ${res.status}` }
+    if (!resp.ok) {
+      return { ...base, ok: false, reason: 'HTTP', metaMs, detail: `HTTP ${resp.status}` }
     }
-    meta = await res.json()
+    meta = resp.json
   } catch (err) {
     const metaMs2 = Date.now() - t0
     const isTimeout = err?.name === 'AbortError' || err?.name === 'TimeoutError'
@@ -294,13 +306,13 @@ export async function resolveLatestVersion(mirrors, {
   const settled = await Promise.allSettled(
     mirrors.map(async (m) => {
       const url = joinRegistryUrl(m.registry, `${pkg}/latest`)
-      const res = await fetchWithTimeout(url, {
+      const resp = await fetchJsonWithTimeout(url, {
         timeoutMs,
         fetchImpl,
         headers: { Accept: 'application/json', 'User-Agent': USER_AGENT },
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const j = await res.json()
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+      const j = resp.json
       if (!j || !j.version) throw new Error('响应缺少 version')
       return { id: m.id, label: m.label, version: j.version }
     })

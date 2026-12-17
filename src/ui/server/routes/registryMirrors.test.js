@@ -130,6 +130,28 @@ test('probeMirror: 超时 → TIMEOUT，不抛异常', async () => {
   assert.equal(r.reason, 'TIMEOUT')
 })
 
+test('probeMirror: 响应头已返回但 body 卡住 → 仍受总超时约束，判 TIMEOUT', async () => {
+  const stalledFetch = (_url, init) => Promise.resolve({
+    ok: true,
+    status: 200,
+    json: () => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+      })
+    }),
+  })
+  const t0 = Date.now()
+  const r = await probeMirror(mirror('npmjs', 'https://registry.npmjs.org/'), {
+    pkg: PKG,
+    version: VER,
+    fetchImpl: stalledFetch,
+    timeoutMs: 30,
+  })
+  assert.equal(r.ok, false)
+  assert.equal(r.reason, 'TIMEOUT')
+  assert.ok(Date.now() - t0 < 1000, '超时必须覆盖读 body，不能等它自然结束')
+})
+
 test('probeMirror: metadata 缺 dist.tarball → NO_TARBALL', async () => {
   const r = await probeMirror(mirror('x', 'https://x.example.com/'), {
     pkg: PKG,
@@ -309,6 +331,25 @@ test('resolveLatestVersion: 官方源不可达 → 镜像兜底取最高版，�
   assert.equal(r.version, '2.19.28', '应取镜像里最高的版本')
   assert.equal(r.source, 'tencent')
   assert.equal(r.authoritative, false, '镜像版本可能滞后，必须标注非权威')
+})
+
+test('resolveLatestVersion: 官方源 body 卡住也能被超时切断，不拖住镜像兜底', async () => {
+  const fetchImpl = (url, init) => {
+    if (url.includes('npmjs.org')) {
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+        })
+      })
+    }
+    if (url.includes('npmmirror')) return Promise.resolve(jsonResponse({ version: '2.19.28' }))
+    return Promise.reject(new Error('down'))
+  }
+  const t0 = Date.now()
+  const r = await resolveLatestVersion(MIRROR_CANDIDATES, { pkg: PKG, fetchImpl, timeoutMs: 50 })
+  assert.ok(Date.now() - t0 < 1000, `总耗时应受 timeoutMs 约束，实际 ${Date.now() - t0}ms`)
+  assert.equal(r.version, '2.19.28')
+  assert.equal(r.authoritative, false)
 })
 
 test('resolveLatestVersion: 全部失败 → version 为 null，不抛异常', async () => {
