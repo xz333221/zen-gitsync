@@ -33,6 +33,7 @@ import DirectorySelector from '@components/DirectorySelector.vue'
 import UserSettingsDialog from '@/components/GitGlobalSettingsDialog.vue'
 import type { SettingsTab } from '@/components/GitGlobalSettingsDialog.vue'
 import ActivityBar from '@/components/ActivityBar.vue'
+import AppearanceMenu from '@/components/AppearanceMenu.vue'
 import InstanceSwitcher from '@/components/InstanceSwitcher.vue'
 import AppErrorBanner from '@/components/AppErrorBanner.vue'
 import ServerClosedOverlay from '@/components/ServerClosedOverlay.vue'
@@ -482,12 +483,8 @@ function openUserSettingsDialog(tab?: SettingsTab) {
   userSettingsDialogVisible.value = true
 }
 
-// 主题切换快捷按钮:跟踪 documentElement 的 data-theme,
-// 这是当前实际渲染态,覆盖 configStore.theme='auto' 时跟随系统的场景
-// useThemeObserver 集中处理 MutationObserver + onBeforeUnmount cleanup,
-// 与 SourceMapView / MonacoEditor 共用同一份实现
+// 底栏服务商标志按实际生效的明暗主题选择。
 const { theme: resolvedTheme } = useThemeObserver()
-const isDarkTheme = computed(() => resolvedTheme.value === 'dark')
 
 // 底栏「默认模型」前面的服务商 logo：按模型的 baseURL 认服务商，跟
 // 「设置 → AI 模型配置」里接口地址输入框左侧那颗是同一套图标（见 @/utils/providerLogo）
@@ -500,9 +497,6 @@ function hideBrokenLogo(e: Event) {
   const el = e.target as HTMLImageElement | null
   if (el) el.style.display = 'none'
 }
-
-// 顶栏保留深浅色切换，便于在工作区内直接比对两套配色。
-const SHOW_THEME_TOGGLE = true
 
 // ── header 系统监控指示器辅助函数 ───────────────────────────────────────
 function formatBytes(bytes: number): string {
@@ -758,10 +752,10 @@ function stopVResize() {
       </div>
       <!-- 实例切换器：显示所有运行中的 GUI 项目 -->
       <InstanceSwitcher />
-      <!-- 命令历史 + Git 操作：2026-10-06 从提交区 header 搬到这里（原主题按钮的位置）。
+      <!-- 命令历史 + Git 操作：2026-10-06 从提交区 header 搬到这里。
            提交区在"无事可做"时会整块收起，这两个入口必须常驻 —— 否则工作区干净时
            连 pull / fetch / merge 都没有入口。尺寸取 medium：顶栏邻居是 32px 的图标按钮
-           （本行下面那个主题按钮就是），large(40) 会明显偏大。
+           （外观菜单包含主题切换），large(40) 会明显偏大。
            2026-10-06：非 Git 仓库目录下这两个入口整组隐藏（用户反馈"不是 git 仓库的
            就不用设置这两个按钮了"）—— 命令历史里只有 git 命令有意义，Git 操作抽屉
            在非仓库里打开也无事可做，留着只是噪音。 -->
@@ -771,36 +765,7 @@ function stopVResize() {
         <CommandHistory size="small" />
         <GitOperationsButton variant="icon" size="small" />
       </template>
-      <!-- 主题切换快捷按钮（OPT-2：原本要进设置→通用→主题 4 次点击,现在 1 次）
-           由 SHOW_THEME_TOGGLE 控制 -->
-      <el-tooltip
-        v-if="SHOW_THEME_TOGGLE"
-        :content="isDarkTheme ? $t('@F13B4:切换到浅色主题') : $t('@F13B4:切换到深色主题')"
-        placement="bottom"
-        effect="dark"
-        :show-after="200"
-      >
-        <button
-          class="modern-btn btn-icon-32 theme-toggle-btn"
-          :aria-label="isDarkTheme ? $t('@F13B4:切换到浅色主题') : $t('@F13B4:切换到深色主题')"
-          :aria-pressed="isDarkTheme ? 'true' : 'false'"
-          @click="configStore.toggleTheme()"
-        >
-          <el-icon class="btn-icon" aria-hidden="true">
-            <!-- 显示「下一步动作」对应的图标,贴合主流操作系统托盘的直觉:
-                 当前 dark → 太阳(点了变亮);当前 light → 月亮(点了变暗)。
-                 之前 v-if/v-else 是「显示当前主题」,容易让人误点不下去。
-                 2026-10-16 换 Tabler（MIT）：sun / moon -->
-            <svg v-if="isDarkTheme" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-              <path d="M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0" />
-              <path d="M3 12h1m8-9v1m8 8h1m-9 8v1m-6.4-15.4l.7.7m12.1-.7l-.7.7m0 11.4l.7.7m-12.1-.7l-.7.7" />
-            </svg>
-            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-              <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1-8.313-12.454l0 .008" />
-            </svg>
-          </el-icon>
-        </button>
-      </el-tooltip>
+      <AppearanceMenu />
       <!-- 系统监控指示器：header 右侧常驻展示 CPU/内存 -->
       <div v-if="monitorStore.overview" class="header-monitor">
         <el-tooltip placement="bottom" effect="dark" :show-after="200">
@@ -2274,6 +2239,18 @@ h1 {
   .header-info .user-name { display: none; }
 }
 
+/* 窄窗通过调色板切换明暗，给目录和右侧操作留出空间。 */
+@media (max-width: 440px) {
+  .main-header.app-header { column-gap: 2px; }
+  .header-center .directory-selector--header { padding-inline: 0; }
+  .header-center .directory-selector--header .directory-display { min-width: 0; padding-inline: 2px; }
+  .header-info .header-monitor__item { gap: 2px; }
+}
+
+@media (max-width: 375px) {
+  .header-center .directory-display__name { display: none; }
+}
+
 @media (max-width: 1300px) {
   .main-header {
     gap: var(--spacing-sm);
@@ -2384,46 +2361,6 @@ h1 {
   overflow-y: auto;
 }
 
-/* 主题切换快捷按钮：无边框图标按钮（悬停才浮出底面）
-   之前和实例切换器/用户卡一样带描边，顶栏右侧出现三个并排的方盒 */
-.theme-toggle-btn {
-  flex-shrink: 0;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--radius-lg);
-  padding: 0;
-  color: var(--text-meta);
-  box-shadow: none;
-  transition:
-    background-color var(--transition-base) var(--ease-custom),
-    border-color var(--transition-base) var(--ease-custom),
-    color var(--transition-base) var(--ease-custom),
-    transform var(--transition-fast) var(--ease-custom);
-}
-
-.theme-toggle-btn:hover {
-  background: var(--bg-hover);
-  border-color: transparent;
-  color: var(--text-primary);
-}
-
-.theme-toggle-btn:active {
-  transform: scale(0.96);
-}
-
-.theme-toggle-btn:focus-visible {
-  outline: none;
-  border-color: transparent;
-  box-shadow: var(--focus-ring);
-}
-
-.theme-toggle-btn .btn-icon {
-  transition: transform var(--transition-slow) var(--ease-enter);
-}
-
-.theme-toggle-btn:hover .btn-icon {
-  transform: rotate(-18deg) scale(1.08);
-}
 
 </style>
 

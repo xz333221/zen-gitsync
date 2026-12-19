@@ -36,12 +36,7 @@ const configStore = useConfigStore()
 const { currentLocale } = storeToRefs(useLocaleStore())
 
 // local-file-picker 主题跟随系统配置
-const isDark = computed(() => {
-  const t = configStore.theme
-  if (t === 'dark') return true
-  if (t === 'light') return false
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
-})
+const isDark = computed(() => configStore.resolvedTheme === 'dark')
 
 // MindMap 组件 ref — 用 expose 方法做 exportData / getMarkdown 等
 const mmRef = ref<InstanceType<typeof MindMap> | null>(null)

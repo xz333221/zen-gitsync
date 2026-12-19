@@ -109,6 +109,10 @@
                   <el-option :label="$t('@42BB9:跟随系统')" value="auto" />
                 </el-select>
               </div>
+              <div class="setting-row setting-row--span">
+                <span class="setting-label">{{ $t('@42BB9:主题色') }}</span>
+                <ColorThemePicker v-model="tempColorTheme" />
+              </div>
             </div>
           </div>
 
@@ -535,7 +539,7 @@
                 :key="editingModelId ?? '__new__'"
                 api-base="/api/ai-model"
                 :initial="editingModelInitial"
-                :theme="currentThemeForForm"
+                :theme="settingsTheme"
                 :locale="localeStore.currentLocale"
                 @save="handleAddModelSave"
                 @cancel="cancelEditModel"
@@ -1073,6 +1077,8 @@ import { createPreview, type PreviewInstance } from 'flowdash-md-preview'
 import CommonDialog from './CommonDialog.vue'
 import { useGitStore } from '@/stores/gitStore'
 import { useLocaleStore } from '@/stores/localeStore'
+import ColorThemePicker from './ColorThemePicker.vue'
+import type { ColorTheme } from '@/utils/colorTheme'
 import { useConfigStore, type ModelInfo } from '@/stores/configStore'
 import { useToolsStore, type ToolId } from '@/stores/toolsStore'
 import { TASK_EXECUTOR_OPTIONS, type TaskExecutorId } from '@/utils/taskExecutor'
@@ -1169,6 +1175,7 @@ const isLoading = ref(false)
 const activeTab = ref<SettingsTab>('general')
 
 // 通用设置
+const tempColorTheme = ref<ColorTheme>(configStore.ui.colorTheme)
 const tempTheme = ref<'light' | 'dark' | 'auto'>('light')
 const tempLocale = ref<SupportLocale>('zh-CN')
 // 任务执行器（全局默认值；工作台执行按钮旁的临时切换不归这里管）
@@ -1494,9 +1501,6 @@ async function handleResetPresets() {
   ElMessage.success($t('@42BB9:已恢复为内置预设'))
 }
 
-const currentThemeForForm = computed(() =>
-  configStore.theme === 'light' ? 'light' : 'dark'
-)
 const currentProjectName = computed(() => {
   const path = configStore.currentDirectory.replace(/[\\/]+$/, '')
   return path.split(/[\\/]/).pop() || path
@@ -1516,7 +1520,7 @@ const editingModelInitial = computed(() => {
 const hasChanges = computed(() => {
   if (activeTab.value === 'config') return true
   if (activeTab.value === 'general') {
-    return tempTheme.value !== initTheme || tempLocale.value !== initLocale || tempTaskExecutor.value !== initTaskExecutor || tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone || tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone || tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone || editingModelId.value !== undefined
+    return tempColorTheme.value !== initColorTheme || tempTheme.value !== initTheme || tempLocale.value !== initLocale || tempTaskExecutor.value !== initTaskExecutor || tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone || tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone || tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone || editingModelId.value !== undefined
   }
   if (activeTab.value === 'git') {
     return (
@@ -1627,6 +1631,7 @@ let initPullRebase: 'false' | 'true' | 'merges' = 'false'
 let initFetchPrune = false
 let initCoreAutoCrlf: 'true' | 'input' | 'false' = 'true'
 let initInitDefaultBranch = 'main'
+let initColorTheme = tempColorTheme.value
 let initTheme: 'light' | 'dark' | 'auto' = 'light'
 let initLocale: SupportLocale = 'zh-CN'
 let initTaskExecutor: TaskExecutorId = 'claude'
@@ -1655,6 +1660,7 @@ watch(() => props.modelValue, async (val) => {
 
     // 加载通用设置
     tempTheme.value = configStore.theme
+    tempColorTheme.value = configStore.ui.colorTheme
     tempLocale.value = configStore.locale
     tempTaskExecutor.value = configStore.taskExecutor
     tempNotifyPageOnTaskDone.value = configStore.notifyPageOnTaskDone
@@ -1701,6 +1707,7 @@ watch(() => props.modelValue, async (val) => {
     initFetchPrune = cfgFetchPrune.value
     initCoreAutoCrlf = cfgCoreAutoCrlf.value
     initInitDefaultBranch = cfgInitDefaultBranch.value
+    initColorTheme = tempColorTheme.value
     initTheme = tempTheme.value
     initLocale = tempLocale.value
     initTaskExecutor = tempTaskExecutor.value
@@ -1920,13 +1927,10 @@ async function saveGlobalGitConfigs() {
 
 // 保存通用设置
 async function saveGeneralSettings() {
-  const settings: { theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean } = {}
+  const settings: { colorTheme?: ColorTheme, theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean } = {}
 
-  // 保存主题设置（如果与初始值不同或需要强制保存）
-  if (tempTheme.value !== initTheme) {
-    settings.theme = tempTheme.value
-    initTheme = tempTheme.value
-  }
+  if (tempTheme.value !== initTheme) settings.theme = tempTheme.value
+  if (tempColorTheme.value !== initColorTheme) settings.colorTheme = tempColorTheme.value
 
   // 保存语言设置（如果与初始值不同）
   if (tempLocale.value !== initLocale) {
@@ -1962,9 +1966,11 @@ async function saveGeneralSettings() {
   }
 
   // 只要有设置项就保存（包括主题或语言）
-  if (settings.theme !== undefined || settings.locale !== undefined || settings.taskExecutor !== undefined || settings.notifyPageOnTaskDone !== undefined || settings.notifyBrowserOnTaskDone !== undefined || settings.notifySoundOnTaskDone !== undefined || settings.worktreeIsolation !== undefined) {
+  if (Object.keys(settings).length) {
     const saved = await configStore.saveGeneralSettings(settings)
     if (saved) {
+      initTheme = tempTheme.value
+      initColorTheme = tempColorTheme.value
       ElMessage.success($t('@42BB9:通用设置已保存'))
     }
     return saved

@@ -33,8 +33,7 @@ async function openUserSettings(page: import('@playwright/test').Page) {
  * 所以不能假定开局是浅色 —— 先读状态,不一致才改,保证用例幂等;
  * 结束时用它恢复浅色,避免污染其它 spec。
  *
- * 2026-10-06：顶栏的 `.theme-toggle-btn` 按用户要求先不显示了（那个位置让给了
- * 命令历史 + Git 操作），这里改走它背后**同一条持久化链路**：主题由
+ * 主题通过顶栏「外观」菜单设置，也从通用设置读取配置。这里改走**同一条持久化链路**：主题由
  * `configStore.saveGeneralSettings()` 发到 `/api/config/save-general-settings`
  * （注意不是 save-ui-settings —— 本文件原来那句注释写错了），改完 reload 让 App
  * 按新配置重新应用。比去操作「设置 → 主题」那个 el-select 稳得多（少两次点击、

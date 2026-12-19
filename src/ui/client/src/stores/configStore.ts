@@ -14,7 +14,8 @@
 //
 import { $t } from '@/lang/static'
 import { defineStore } from 'pinia'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onScopeDispose } from 'vue'
+import { DEFAULT_COLOR_THEME, normalizeColorTheme, type ColorTheme } from '@/utils/colorTheme'
 import { ElMessage } from 'element-plus'
 import type { SupportLocale } from '@/locales'
 import { setLocale } from '@/locales'
@@ -355,6 +356,7 @@ export const useConfigStore = defineStore('config', () => {
     /** Markdown 预览主题：flowdash-md-preview 的预设名(如 github / vuepress / phycat-forest)。
      *  全局唯一一份 —— 文件预览、差异预览、AI 差异说明共用同一套配色。 */
     markdownTheme: string
+    colorTheme: ColorTheme
     /** 文件空间工作区快照，key = 项目绝对路径(cwd)：树展开态 + 打开的标签页 + 激活标签。
      *  和 layoutsByProject 同一个套路 —— 按项目隔离，切项目各记各的。 */
     editorWorkspaceByProject: Record<string, UiEditorWorkspace>
@@ -389,6 +391,7 @@ export const useConfigStore = defineStore('config', () => {
     agentProactiveDispatch: true,
     pickerGlobalSearch: false,
     markdownTheme: DEFAULT_MARKDOWN_THEME,
+    colorTheme: DEFAULT_COLOR_THEME,
     editorWorkspaceByProject: {},
   }
 
@@ -431,41 +434,69 @@ export const useConfigStore = defineStore('config', () => {
     // 不主动再写,避免触发不必要的 layout watch。
   }
 
-  // 应用主题
-  function applyTheme(themeValue: 'light' | 'dark' | 'auto') {
-    const html = document.documentElement
-    if (themeValue === 'dark') {
-      html.setAttribute('data-theme', 'dark')
-    } else if (themeValue === 'light') {
-      html.removeAttribute('data-theme')
-    } else {
-      // 跟随系统
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-      if (prefersDark) {
-        html.setAttribute('data-theme', 'dark')
-      } else {
-        html.removeAttribute('data-theme')
+  const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+  const systemDark = ref(systemTheme?.matches ?? false)
+  const resolvedTheme = computed(() => theme.value === 'auto'
+    ? (systemDark.value ? 'dark' : 'light')
+    : theme.value)
+
+  function onSystemThemeChange(event: MediaQueryListEvent) {
+    systemDark.value = event.matches
+  }
+
+  systemTheme?.addEventListener?.('change', onSystemThemeChange)
+  onScopeDispose(() => systemTheme?.removeEventListener?.('change', onSystemThemeChange))
+
+  function applyTheme(mode: 'light' | 'dark' | 'auto') {
+    const dark = mode === 'dark' || (mode === 'auto' && systemDark.value)
+    if (dark) document.documentElement.setAttribute('data-theme', 'dark')
+    else document.documentElement.removeAttribute('data-theme')
+  }
+
+  watch(resolvedTheme, applyTheme, { immediate: true, flush: 'sync' })
+  watch(() => ui.value.colorTheme, value => {
+    document.documentElement.dataset.palette = value
+  }, { immediate: true, flush: 'sync' })
+
+  // 快速连选时只保存最近一次选择。外观即时预览，写入失败回到最近成功的值。
+  type Appearance = { theme?: typeof theme.value; colorTheme?: ColorTheme }
+  let pendingAppearance: Appearance = {}
+  let savingAppearance = false
+
+  async function changeAppearance(change: Appearance) {
+    if (!isUiLoaded.value) return
+    let savedTheme = theme.value
+    let savedColor = ui.value.colorTheme
+    if (change.theme) theme.value = change.theme
+    if (change.colorTheme) ui.value.colorTheme = change.colorTheme
+    Object.assign(pendingAppearance, change)
+    if (savingAppearance) return
+
+    savingAppearance = true
+    try {
+      while (pendingAppearance.theme || pendingAppearance.colorTheme) {
+        const current = pendingAppearance
+        pendingAppearance = {}
+        if (await saveGeneralSettings(current, false)) {
+          savedTheme = current.theme ?? savedTheme
+          savedColor = current.colorTheme ?? savedColor
+        } else {
+          if (current.theme && !pendingAppearance.theme) theme.value = savedTheme
+          if (current.colorTheme && !pendingAppearance.colorTheme) ui.value.colorTheme = savedColor
+        }
       }
+    } finally {
+      savingAppearance = false
     }
   }
 
-  // 一键切换 light ↔ dark（不进入 auto 模式；auto 模式下视当前实际渲染决定目标）
-  // 用于 header 主题切换按钮,避免在设置里改完之后又被 auto 覆盖。
-  function toggleTheme() {
-    const html = document.documentElement
-    const currentlyDark = html.getAttribute('data-theme') === 'dark'
-    const next: 'light' | 'dark' = currentlyDark ? 'light' : 'dark'
-    theme.value = next
-    applyTheme(next)
-    // 同步落盘到文件配置,失败也不阻塞 UI
-    saveGeneralSettings({ theme: next }).catch((e) => {
-      console.error('保存主题切换结果失败:', e)
-    })
-    return next
+  function setThemeMode(mode: typeof theme.value) {
+    return changeAppearance({ theme: mode })
   }
 
-  // 初始化时应用主题
-  applyTheme(theme.value)
+  function setColorTheme(color: ColorTheme) {
+    return changeAppearance({ colorTheme: color })
+  }
 
   // 添加 computed 属性返回完整配置
   const config = computed(() => {
@@ -670,7 +701,6 @@ export const useConfigStore = defineStore('config', () => {
       // 加载通用设置
       if (configData.theme && ['light', 'dark', 'auto'].includes(configData.theme)) {
         theme.value = configData.theme
-        applyTheme(configData.theme)
       }
       if (configData.locale && ['zh-CN', 'en-US'].includes(configData.locale)) {
         locale.value = configData.locale
@@ -848,6 +878,7 @@ export const useConfigStore = defineStore('config', () => {
 
         ui.value = {
           layout: globalLayout,
+          colorTheme: normalizeColorTheme(configData.ui.colorTheme),
           layoutsByProject: sanitizedLayoutsByProject,
           aiDiffSummaryByProject,
           fileListViewMode: configData.ui.fileListViewMode === 'tree' ? 'tree' : 'list',
@@ -1853,7 +1884,7 @@ export const useConfigStore = defineStore('config', () => {
   }
 
   // 保存通用设置
-  async function saveGeneralSettings(settings: { theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean }) {
+  async function saveGeneralSettings(settings: { colorTheme?: ColorTheme, theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean }, applyAppearance = true) {
     try {
       const response = await fetch('/api/config/save-general-settings', {
         method: 'POST',
@@ -1865,10 +1896,8 @@ export const useConfigStore = defineStore('config', () => {
 
       const result = await response.json()
       if (result.success) {
-        if (settings.theme) {
-          theme.value = settings.theme
-          applyTheme(settings.theme)
-        }
+        if (applyAppearance && settings.theme) theme.value = settings.theme
+        if (applyAppearance && settings.colorTheme) ui.value.colorTheme = settings.colorTheme
         if (settings.locale) {
           locale.value = settings.locale
           // 同步更新 i18n 和 localeStore
@@ -1970,7 +1999,9 @@ export const useConfigStore = defineStore('config', () => {
     setMarkdownTheme,
     resetUiLayout,
     applyTheme,
-    toggleTheme,
+    resolvedTheme,
+    setColorTheme,
+    setThemeMode,
     saveDefaultMessage,
     deleteTemplate,
     updateTemplate,

@@ -523,14 +523,11 @@ assertNone(
   if (cfDup) bad('提交区里还留着一份入口', '搬走后不许留重复的一份（会两头都能点、也说明没搬干净）')
   else ok('提交区里没有重复的入口')
 
-  // ④ 主题按钮恢复后仍受常量控制。
-  if (/const SHOW_THEME_TOGGLE = true/.test(appSrc)) ok('顶栏主题切换已启用')
-  else bad('顶栏主题切换入口未启用')
-  if (/v-if="SHOW_THEME_TOGGLE"/.test(appSrc) && /theme-toggle-btn/.test(appSrc)) {
-    ok('主题按钮由开关控制')
-  } else {
-    bad('顶栏缺少主题按钮', '检查主题开关与按钮的绑定')
-  }
+  // ④ 深浅模式与配色统一收在顶栏外观菜单里。
+  if (appRaw.includes('<AppearanceMenu />')) ok('顶栏外观菜单统一提供主题与配色')
+  else bad('顶栏缺少外观菜单', '检查 App.vue 的 AppearanceMenu 入口')
+  if (appRaw.includes('theme-toggle-btn')) bad('顶栏还有独立的明暗切换按钮')
+  else ok('主题入口集中在外观菜单')
 }
 
 // A16 顶栏目录胶囊：静止态不画边界，边界交给 hover（2026-10-06 用户提）

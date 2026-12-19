@@ -80,12 +80,7 @@ const { isIconBroken, markIconFailed } = useIconFallback();
 const currentFolderName = computed(() => getFolderNameFromPath(currentDirectory.value));
 
 // 当前是否为深色主题
-const isDark = computed(() => {
-  const t = configStore.theme
-  if (t === 'dark') return true
-  if (t === 'light') return false
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
-})
+const isDark = computed(() => configStore.resolvedTheme === 'dark')
 
 // 右键复制目录路径
 async function onCopyDirectory() {

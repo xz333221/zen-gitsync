@@ -789,12 +789,7 @@ const configStore = useConfigStore()
 const { currentLocale } = storeToRefs(useLocaleStore())
 
 /** 文件选择器的主题跟随界面主题(与 DirectorySelector / MindmapView 同一套判断) */
-const isDark = computed(() => {
-  const t = configStore.theme
-  if (t === 'dark') return true
-  if (t === 'light') return false
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
-})
+const isDark = computed(() => configStore.resolvedTheme === 'dark')
 
 // ── 克隆到文件夹 ────────────────────────────────────────────────────────
 // 交互:点卡片上的「克隆到文件夹」→ 选一个父目录 → 在它下面建出以仓库名命名的

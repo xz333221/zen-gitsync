@@ -35,16 +35,22 @@ const check = (name, ok, extra = '') => {
   console.log(`${ok ? '  PASS' : '  FAIL'}  ${name}${extra ? '  :: ' + extra : ''}`)
 }
 
-// 浅色档 --role-done-bar = color-mix(hue 70%, ink)，落在 color(srgb 0.04x 0.6x 0.4x)
-const GREEN = /^color\(srgb 0\.0[0-9]+ 0\.6[0-9]+ 0\.4[0-9]+/
-const AMBER = /^color\(srgb 0\.8[0-9]+ 0\.5[0-9]+ 0\.1[0-9]+/
-const isGray = (c) => {
-  const [r, g, b] = (c?.match(/\d+/g) ?? []).map(Number)
-  return [r, g, b].every((n) => Number.isFinite(n)) && Math.max(r, g, b) - Math.min(r, g, b) <= 8
-}
-
+// 主题会改变中性文字和进度条的实际色值，按当前主题的语义色逐项比对。
 const readHeader = (page) =>
   page.evaluate(() => {
+    const sample = document.createElement('span')
+    document.body.appendChild(sample)
+    const resolveColor = (token) => {
+      sample.style.color = 'var(' + token + ')'
+      return getComputedStyle(sample).color
+    }
+    const colors = {
+      normal: resolveColor('--text-primary'),
+      green: resolveColor('--role-done-bar'),
+      amber: resolveColor('--role-active-bar'),
+      red: resolveColor('--role-error-bar'),
+    }
+    sample.remove()
     const items = [...document.querySelectorAll('.header-monitor__item')]
     return items.map((it) => {
       const bar = it.querySelector('.header-monitor__bar')
@@ -56,6 +62,7 @@ const readHeader = (page) =>
         label: it.querySelector('.header-monitor__label')?.textContent,
         value: value?.textContent?.trim(),
         percent: parseFloat(value?.textContent ?? ''),
+        colors,
         valueColor: value ? getComputedStyle(value).color : null,
         hasBar: !!bar,
         barWidth: bar ? bar.getBoundingClientRect().width : 0,
@@ -92,7 +99,7 @@ const assertGeometry = (data, tag) => {
   // ── 场景 1：真实读数（可能是任意一档）──
   const page = await browser.newPage({ viewport: { width: 1440, height: 300 } })
   await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-  await page.waitForSelector('.header-monitor__fill', { timeout: 60000 })
+  await page.waitForSelector('.main-header:has(.appearance-trigger:enabled) .header-monitor__fill', { timeout: 60000 })
   await page.waitForTimeout(1500)
   const real = await readHeader(page)
   console.log('── 场景 1：真实读数 ──')
@@ -116,7 +123,7 @@ const assertGeometry = (data, tag) => {
     }),
   )
   await page2.goto(BASE, { waitUntil: 'domcontentloaded' })
-  await page2.waitForSelector('.header-monitor__fill', { timeout: 60000 })
+  await page2.waitForSelector('.main-header:has(.appearance-trigger:enabled) .header-monitor__fill', { timeout: 60000 })
   await page2.waitForTimeout(1200)
   const low = await readHeader(page2)
   console.log('── 场景 2：stub 复现用户截图那一帧（8% / 61%）──')
@@ -124,11 +131,11 @@ const assertGeometry = (data, tag) => {
   check('low · CPU 读数就是 8%', low[0]?.percent === 8, `got ${low[0]?.percent}`)
   check('low · MEM 读数就是 61%', low[1]?.percent === 61, `got ${low[1]?.percent}`)
   for (const d of low) {
-    check(`low · ${d.label} 低于阈值走绿档不是琥珀（H3）`, GREEN.test(d.fillBg), d.fillBg)
+    check(`low · ${d.label} 低于阈值走绿档不是琥珀（H3）`, d.fillBg === d.colors.green, d.fillBg)
   }
   check(
     'low · 数字低于阈值不上色（H3）',
-    low.every((d) => isGray(d.valueColor)) && low[0].valueColor === low[1].valueColor,
+    low.every((d) => d.valueColor === d.colors.normal) && low[0].valueColor === low[1].valueColor,
     low.map((d) => `${d.label}=${d.valueColor}`).join(' '),
   )
   await page2.screenshot({ path: path.join(SHOT_DIR, 'low.png'), clip: { x: 900, y: 0, width: 540, height: 60 } })
@@ -149,18 +156,18 @@ const assertGeometry = (data, tag) => {
     }),
   )
   await page3.goto(BASE, { waitUntil: 'domcontentloaded' })
-  await page3.waitForSelector('.header-monitor__fill', { timeout: 60000 })
+  await page3.waitForSelector('.main-header:has(.appearance-trigger:enabled) .header-monitor__fill', { timeout: 60000 })
   await page3.waitForTimeout(1200)
   const high = await readHeader(page3)
   console.log('── 场景 3：stub 越阈值（77% / 95%）──')
   assertGeometry(high, 'high')
-  check('high · CPU 77% 走琥珀档', AMBER.test(high[0]?.fillBg), high[0]?.fillBg)
-  check('high · MEM 95% 不再是绿/琥珀', !GREEN.test(high[1]?.fillBg), high[1]?.fillBg)
-  // 数字上色以场景 2 的灰为基线比，不硬写 rgb：要守的是"越阈值才变色"
+  check('high · CPU 77% 走琥珀档', high[0]?.fillBg === high[0]?.colors.amber, high[0]?.fillBg)
+  check('high · MEM 95% 走红档', high[1]?.fillBg === high[1]?.colors.red, high[1]?.fillBg)
+  // 分别对比各页面已载入主题的常规文字色。
   check(
     'high · 数字越过阈值才上色（H3）',
-    high.every((d) => d.valueColor !== low[0].valueColor),
-    `neutral=${low[0].valueColor} → ${high.map((d) => `${d.label}=${d.valueColor}`).join(' ')}`,
+    high.every((d) => d.valueColor !== d.colors.normal),
+    `neutral=${high[0].colors.normal} → ${high.map((d) => `${d.label}=${d.valueColor}`).join(' ')}`,
   )
   await page3.screenshot({ path: path.join(SHOT_DIR, 'high.png'), clip: { x: 900, y: 0, width: 540, height: 60 } })
 

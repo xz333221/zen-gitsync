@@ -1756,7 +1756,7 @@ function onEditQueuedChat(taskId: string, queuedId: string) {
                       :assistant-name="simpleAssistantLabel"
                       :assistant-avatar="simpleAssistantAvatar"
                       :show-avatar="true"
-                      :theme="configStore.theme"
+                      :theme="configStore.resolvedTheme"
                       :tool-calls-config="{ group: true, collapseThreshold: 2 }"
                       :plan-config="{ labels: { title: $t('@AGENT:计划'), raw: $t('@AGENT:原始参数') } }"
                       :file-changes-labels="fileChangeLabels"

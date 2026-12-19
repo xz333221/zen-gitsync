@@ -94,8 +94,13 @@ async function main() {
 
   const getTheme = () => page.evaluate(() => (document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'))
   const setTheme = async (t) => {
-    await page.waitForSelector('.theme-toggle-btn', { timeout: 15000 })
-    for (let i = 0; i < 4; i++) { if ((await getTheme()) === t) return true; await page.locator('.theme-toggle-btn').first().click(); await sleep(700) }
+    await page.waitForSelector('.appearance-trigger:enabled', { timeout: 15000 })
+    if ((await getTheme()) === t) return true
+    await page.locator('.appearance-trigger').click()
+    await page.locator('.appearance-menu:visible [data-mode="' + t + '"]').click()
+    await page.waitForFunction((expected) =>
+      (document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light') === expected, t,
+    )
     return (await getTheme()) === t
   }
 

@@ -1,0 +1,170 @@
+// 色样和应用使用同一组颜色。亮色图标、正文链接、白字按钮分别控制明度。
+@mixin palette($swatch, $ink, $button, $night, $selection, $night-selection, $art-filter) {
+  --palette-swatch: #{$swatch};
+  --palette-ink: #{$ink};
+  --palette-button: #{$button};
+  --palette-night: #{$night};
+  --palette-selection: #{$selection};
+  --palette-night-selection: #{$night-selection};
+  --palette-filter: #{$art-filter};
+}
+
+:root, [data-palette='sky'] {
+  @include palette(#0ea5e9, #036eaa, #0376b4, #38bdf8, #e0f2fe, #173249, none);
+  --palette-welcome-day: url('../assets/sky-day.webp');
+  --palette-welcome-night: url('../assets/sky-night.webp');
+}
+
+[data-palette='jade'] {
+  @include palette(#10b981, #067367, #087d72, #61d7be, #def5ed, #1c403d, none);
+  --palette-welcome-day: url('../assets/jade-day.webp');
+  --palette-welcome-night: url('../assets/jade-night.webp');
+}
+
+[data-palette='lavender'] {
+  @include palette(#9673ef, #7043c6, #7851ca, #bea5ff, #eee9ff, #35294e, none);
+  --palette-welcome-day: url('../assets/lavender-day.webp');
+  --palette-welcome-night: url('../assets/lavender-night.webp');
+}
+
+[data-palette='amber'] {
+  @include palette(#f59e0b, #9a4c08, #b45309, #ffbc63, #ffefd6, #442f1d, none);
+  --palette-welcome-day: url('../assets/amber-day.webp');
+  --palette-welcome-night: url('../assets/amber-night.webp');
+}
+
+[data-palette='rose'] {
+  @include palette(#f472a5, #b12d63, #c23870, #ff9fc6, #ffe5f0, #482638, none);
+  --palette-welcome-day: url('../assets/rose-day.webp');
+  --palette-welcome-night: url('../assets/rose-night.webp');
+}
+
+[data-palette='mono'] {
+  @include palette(#52525b, #202124, #27272a, #f4f4f5, #e9e9eb, #353539, grayscale(1));
+  --palette-welcome-day: url('../assets/mono-day.webp');
+  --palette-welcome-night: url('../assets/mono-night.webp');
+}
+
+:root {
+  --color-primary: var(--palette-ink);
+  --color-primary-light: var(--palette-swatch);
+  --color-primary-dark: color-mix(in srgb, var(--palette-ink) 86%, black);
+  --color-primary-gradient: linear-gradient(125deg, var(--color-primary-dark), var(--btn-primary-bg));
+  --color-primary-gradient-hover: linear-gradient(125deg, var(--color-primary-dark), var(--btn-primary-hover-bg));
+  --btn-primary-bg: var(--palette-button);
+  --btn-primary-hover-bg: color-mix(in srgb, var(--palette-button) 89%, black);
+  --btn-primary-active-bg: color-mix(in srgb, var(--palette-button) 78%, black);
+  --gradient-progress: linear-gradient(90deg, var(--palette-button), var(--palette-swatch));
+}
+
+html[data-theme='dark'] {
+  --color-primary: var(--palette-night);
+  --color-primary-light: color-mix(in srgb, var(--palette-night) 78%, white);
+  --color-primary-dark: var(--palette-button);
+  --gradient-progress: linear-gradient(90deg, var(--palette-swatch), var(--palette-night));
+}
+
+html[data-palette='mono'] {
+  --bg-page: #f5f5f5;
+  --bg-panel: #f6f6f7;
+  --bg-panel-hover: #ededee;
+  --bg-footer: #fafafa;
+  --surface-canvas: #ececee;
+  --text-primary: #202124;
+  --text-title: #18181b;
+  --text-secondary: #52525b;
+  --text-meta: #64646c;
+
+  &[data-theme='dark'] {
+    --bg-page: #111113;
+    --bg-panel: #202023;
+    --bg-panel-hover: #303034;
+    --bg-container-dark: #19191b;
+    --bg-header-dark: #141416;
+    --bg-header: var(--bg-header-dark);
+    --bg-footer: var(--bg-header-dark);
+    --surface-canvas: #101012;
+    --surface-elevated: #222225;
+    --text-primary: #fafafa;
+    --text-title: #fafafa;
+    --text-secondary: #d4d4d8;
+    --text-meta: #a1a1aa;
+    --palette-button: #52525b;
+  }
+}
+
+html[data-palette='mono'] .acu-preset-q-icon {
+  filter: grayscale(1);
+}
+
+// zen-ai-chat-ui 在每个 data-theme 节点重设变量，独立输入框、侧栏和弹层也需同步。
+html[data-palette],
+html[data-palette] [data-theme] {
+  --acu-primary: var(--color-primary);
+  --acu-primary-hover: var(--btn-primary-hover-bg);
+  --acu-primary-active: var(--btn-primary-active-bg);
+  --acu-primary-soft: var(--tint-primary-10);
+  --acu-primary-soft-hover: var(--tint-primary-16);
+  --acu-primary-contrast: #fff;
+  --acu-bg: var(--bg-container);
+  --acu-card-bg: var(--bg-container);
+  --acu-surface: var(--bg-panel);
+  --acu-surface-2: var(--bg-panel-hover);
+  --acu-surface-hover: var(--bg-hover);
+  --acu-border: var(--border-color);
+  --acu-border-strong: var(--border-color-medium);
+  --acu-card-border: var(--border-input);
+  --acu-card-border-hover: var(--border-input-hover);
+  --acu-text: var(--text-primary);
+  --acu-text-secondary: var(--text-secondary);
+  --acu-text-muted: var(--text-meta);
+  --acu-bubble-user-bg: var(--palette-selection);
+  --acu-bubble-user-text: var(--text-primary);
+  --acu-bubble-assistant-text: var(--text-primary);
+  --acu-code-inline-bg: var(--bg-panel-hover);
+  --acu-thinking-bg: var(--role-ai-surface);
+  --acu-thinking-icon: var(--role-ai-ink);
+  --acu-thinking-border: var(--role-ai-edge);
+  --acu-welcome-art: var(--palette-welcome-day);
+}
+
+html[data-palette][data-theme='dark'],
+html[data-palette][data-theme='dark'] [data-theme='dark'] {
+  --acu-bubble-user-bg: var(--palette-night-selection);
+  --acu-card-bg: var(--surface-elevated);
+  --acu-primary-contrast: #10141c;
+  --acu-primary-hover: var(--color-primary-light);
+  --acu-primary-active: color-mix(in srgb, var(--color-primary) 88%, black);
+  --acu-welcome-art: var(--palette-welcome-night);
+}
+
+// 夜景已经绘制好月光和湖面，覆盖组件库针对单张日景的反色处理。
+html[data-palette] .acu-welcome .acu-welcome-hero::before {
+  background-size: cover;
+  background-position: center 23%;
+  filter: var(--palette-filter);
+  mix-blend-mode: normal;
+  opacity: 1;
+  mask-image: linear-gradient(transparent, black 13%, black 76%, transparent);
+}
+
+html[data-palette] .acu-welcome-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(ellipse 42% 62% at 50% 64%, var(--acu-bg), transparent);
+}
+
+@container (max-width: 640px) {
+  html[data-palette] .acu-welcome .acu-welcome-hero::before {
+    background-size: 100% auto;
+    background-position: center;
+    opacity: 0.55;
+  }
+}
+
+html[data-palette] .acu-welcome-desc {
+  text-shadow: 0 0 6px var(--acu-bg), 0 0 12px var(--acu-bg);
+}

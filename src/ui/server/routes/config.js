@@ -979,7 +979,7 @@ export function registerConfigRoutes({
   // 保存通用设置（主题、语言、工作台任务执行器、任务完成提示、Worktree 隔离总开关）
   app.post('/api/config/save-general-settings', express.json(), async (req, res) => {
     try {
-      const { theme, locale, taskExecutor, notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone } = req.body
+      const { theme, colorTheme, locale, taskExecutor, notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone } = req.body
 
       // 读取原始配置以保留项目设置
       const rawConfig = await configManager.readRawConfigFile()
@@ -987,6 +987,15 @@ export function registerConfigRoutes({
       // 更新全局设置
       if (theme && ['light', 'dark', 'auto'].includes(theme)) {
         rawConfig.theme = theme
+      }
+      if (colorTheme !== undefined) {
+        if (!['sky', 'jade', 'lavender', 'amber', 'rose', 'mono'].includes(colorTheme)) {
+          return res.status(400).json({ success: false, error: 'Invalid color theme' })
+        }
+        const previousUi = rawConfig.ui && typeof rawConfig.ui === 'object' && !Array.isArray(rawConfig.ui)
+          ? rawConfig.ui
+          : {}
+        rawConfig.ui = { ...previousUi, colorTheme }
       }
       if (locale && ['zh-CN', 'en-US'].includes(locale)) {
         rawConfig.locale = locale

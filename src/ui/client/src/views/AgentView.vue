@@ -224,14 +224,7 @@ function handleEngineSelect(id: AgentEngineId) {
 }
 
 // ── 主题 ──────────────────────────────────────────────────
-const chatTheme = computed<'light' | 'dark'>(() => {
-  const t = configStore.theme
-  if (t === 'dark') return 'dark'
-  if (t === 'auto') {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
-  }
-  return 'light'
-})
+const chatTheme = computed(() => configStore.resolvedTheme)
 
 // ── 输入框工具条上的「分支 + 模型」展示片 ──────────────────
 // 与工作台 g ai 面板（AgentChatSurface）、App.vue 底栏同一口径：

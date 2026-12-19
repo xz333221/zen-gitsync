@@ -50,12 +50,7 @@ const emit = defineEmits<{
 const configStore = useConfigStore()
 const { currentLocale } = storeToRefs(useLocaleStore())
 
-const isDark = computed(() => {
-  const t = configStore.theme
-  if (t === 'dark') return true
-  if (t === 'light') return false
-  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
-})
+const isDark = computed(() => configStore.resolvedTheme === 'dark')
 
 const inputPath = ref('')
 const pickerVisible = ref(false)
