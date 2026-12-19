@@ -1757,6 +1757,7 @@ function onEditQueuedChat(taskId: string, queuedId: string) {
                       :assistant-avatar="simpleAssistantAvatar"
                       :show-avatar="true"
                       :theme="configStore.resolvedTheme"
+                      :color-theme="configStore.ui.colorTheme"
                       :tool-calls-config="{ group: true, collapseThreshold: 2 }"
                       :plan-config="{ labels: { title: $t('@AGENT:计划'), raw: $t('@AGENT:原始参数') } }"
                       :file-changes-labels="fileChangeLabels"
@@ -1773,6 +1774,7 @@ function onEditQueuedChat(taskId: string, queuedId: string) {
                     <ChatInput
                       :key="'input-' + selectedTask.id"
                       ref="continueInputRef"
+                      :color-theme="configStore.ui.colorTheme"
                       :placeholder="selectedTaskRunning
                         ? $t('@WORKBENCH:执行中，发送后会排队，等这一轮跑完自动接上…')
                         : $t('@WORKBENCH:输入后续问题继续对话…(Ctrl+Enter 发送)')"

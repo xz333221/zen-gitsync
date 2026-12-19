@@ -1,48 +1,39 @@
-// 色样和应用使用同一组颜色。亮色图标、正文链接、白字按钮分别控制明度。
-@mixin palette($swatch, $ink, $button, $night, $selection, $night-selection, $art-filter) {
+// 宿主自身的配色主题（--palette-* 令牌 + 宿主界面语义色）。
+//
+// 聊天组件（zen-ai-chat-ui）的六套配色与欢迎页插画已迁进组件库：
+// 宿主只把 configStore.ui.colorTheme 通过 `colorTheme` prop 传给聊天组件，
+// 不再在这里覆盖 --acu-* 或替组件画欢迎页插画。
+@mixin palette($swatch, $ink, $button, $night, $selection, $night-selection) {
   --palette-swatch: #{$swatch};
   --palette-ink: #{$ink};
   --palette-button: #{$button};
   --palette-night: #{$night};
   --palette-selection: #{$selection};
   --palette-night-selection: #{$night-selection};
-  --palette-filter: #{$art-filter};
 }
 
 :root, [data-palette='sky'] {
-  @include palette(#0ea5e9, #036eaa, #0376b4, #38bdf8, #e0f2fe, #173249, none);
-  --palette-welcome-day: url('../assets/sky-day.webp');
-  --palette-welcome-night: url('../assets/sky-night.webp');
+  @include palette(#0ea5e9, #036eaa, #0376b4, #38bdf8, #e0f2fe, #173249);
 }
 
 [data-palette='jade'] {
-  @include palette(#10b981, #067367, #087d72, #61d7be, #def5ed, #1c403d, none);
-  --palette-welcome-day: url('../assets/jade-day.webp');
-  --palette-welcome-night: url('../assets/jade-night.webp');
+  @include palette(#10b981, #067367, #087d72, #61d7be, #def5ed, #1c403d);
 }
 
 [data-palette='lavender'] {
-  @include palette(#9673ef, #7043c6, #7851ca, #bea5ff, #eee9ff, #35294e, none);
-  --palette-welcome-day: url('../assets/lavender-day.webp');
-  --palette-welcome-night: url('../assets/lavender-night.webp');
+  @include palette(#9673ef, #7043c6, #7851ca, #bea5ff, #eee9ff, #35294e);
 }
 
 [data-palette='amber'] {
-  @include palette(#f59e0b, #9a4c08, #b45309, #ffbc63, #ffefd6, #442f1d, none);
-  --palette-welcome-day: url('../assets/amber-day.webp');
-  --palette-welcome-night: url('../assets/amber-night.webp');
+  @include palette(#f59e0b, #9a4c08, #b45309, #ffbc63, #ffefd6, #442f1d);
 }
 
 [data-palette='rose'] {
-  @include palette(#f472a5, #b12d63, #c23870, #ff9fc6, #ffe5f0, #482638, none);
-  --palette-welcome-day: url('../assets/rose-day.webp');
-  --palette-welcome-night: url('../assets/rose-night.webp');
+  @include palette(#f472a5, #b12d63, #c23870, #ff9fc6, #ffe5f0, #482638);
 }
 
 [data-palette='mono'] {
-  @include palette(#52525b, #202124, #27272a, #f4f4f5, #e9e9eb, #353539, grayscale(1));
-  --palette-welcome-day: url('../assets/mono-day.webp');
-  --palette-welcome-night: url('../assets/mono-night.webp');
+  @include palette(#52525b, #202124, #27272a, #f4f4f5, #e9e9eb, #353539);
 }
 
 :root {
@@ -91,80 +82,4 @@ html[data-palette='mono'] {
     --text-meta: #a1a1aa;
     --palette-button: #52525b;
   }
-}
-
-html[data-palette='mono'] .acu-preset-q-icon {
-  filter: grayscale(1);
-}
-
-// zen-ai-chat-ui 在每个 data-theme 节点重设变量，独立输入框、侧栏和弹层也需同步。
-html[data-palette],
-html[data-palette] [data-theme] {
-  --acu-primary: var(--color-primary);
-  --acu-primary-hover: var(--btn-primary-hover-bg);
-  --acu-primary-active: var(--btn-primary-active-bg);
-  --acu-primary-soft: var(--tint-primary-10);
-  --acu-primary-soft-hover: var(--tint-primary-16);
-  --acu-primary-contrast: #fff;
-  --acu-bg: var(--bg-container);
-  --acu-card-bg: var(--bg-container);
-  --acu-surface: var(--bg-panel);
-  --acu-surface-2: var(--bg-panel-hover);
-  --acu-surface-hover: var(--bg-hover);
-  --acu-border: var(--border-color);
-  --acu-border-strong: var(--border-color-medium);
-  --acu-card-border: var(--border-input);
-  --acu-card-border-hover: var(--border-input-hover);
-  --acu-text: var(--text-primary);
-  --acu-text-secondary: var(--text-secondary);
-  --acu-text-muted: var(--text-meta);
-  --acu-bubble-user-bg: var(--palette-selection);
-  --acu-bubble-user-text: var(--text-primary);
-  --acu-bubble-assistant-text: var(--text-primary);
-  --acu-code-inline-bg: var(--bg-panel-hover);
-  --acu-thinking-bg: var(--role-ai-surface);
-  --acu-thinking-icon: var(--role-ai-ink);
-  --acu-thinking-border: var(--role-ai-edge);
-  --acu-welcome-art: var(--palette-welcome-day);
-}
-
-html[data-palette][data-theme='dark'],
-html[data-palette][data-theme='dark'] [data-theme='dark'] {
-  --acu-bubble-user-bg: var(--palette-night-selection);
-  --acu-card-bg: var(--surface-elevated);
-  --acu-primary-contrast: #10141c;
-  --acu-primary-hover: var(--color-primary-light);
-  --acu-primary-active: color-mix(in srgb, var(--color-primary) 88%, black);
-  --acu-welcome-art: var(--palette-welcome-night);
-}
-
-// 夜景已经绘制好月光和湖面，覆盖组件库针对单张日景的反色处理。
-html[data-palette] .acu-welcome .acu-welcome-hero::before {
-  background-size: cover;
-  background-position: center 23%;
-  filter: var(--palette-filter);
-  mix-blend-mode: normal;
-  opacity: 1;
-  mask-image: linear-gradient(transparent, black 13%, black 76%, transparent);
-}
-
-html[data-palette] .acu-welcome-hero::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(ellipse 42% 62% at 50% 64%, var(--acu-bg), transparent);
-}
-
-@container (max-width: 640px) {
-  html[data-palette] .acu-welcome .acu-welcome-hero::before {
-    background-size: 100% auto;
-    background-position: center;
-    opacity: 0.55;
-  }
-}
-
-html[data-palette] .acu-welcome-desc {
-  text-shadow: 0 0 6px var(--acu-bg), 0 0 12px var(--acu-bg);
 }

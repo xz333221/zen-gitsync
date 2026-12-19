@@ -756,6 +756,7 @@ defineExpose({
                 :assistant-name="assistantName"
                 :assistant-avatar="assistantAvatar"
                 :theme="chatTheme"
+                :color-theme="configStore.ui.colorTheme"
                 :generating="isStreaming"
                 :allow-queue="true"
                 :queued="queuedMessages"
@@ -936,7 +937,7 @@ defineExpose({
   padding: 9px 14px;
   flex-shrink: 0;
   flex-wrap: wrap;
-  background: var(--acu-bg);
+  background: var(--bg-container);
   box-shadow: inset 0 -1px var(--border-color-light);
 }
 
@@ -958,8 +959,8 @@ defineExpose({
   &:hover { background: var(--bg-hover); }
   &:focus-visible { outline: var(--focus-outline); }
   &.active {
-    color: var(--acu-primary);
-    background: var(--acu-primary-soft);
+    color: var(--color-primary);
+    background: var(--tint-primary-10);
     font-weight: 600;
   }
 }
@@ -1090,7 +1091,7 @@ defineExpose({
   flex-wrap: wrap;
   gap: 6px;
   padding: 6px 16px 10px;
-  background: var(--acu-bg);
+  background: var(--bg-container);
   justify-content: center;
   font-size: var(--font-size-xs);
   line-height: 1.5;

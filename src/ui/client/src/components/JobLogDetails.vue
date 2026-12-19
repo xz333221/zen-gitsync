@@ -87,6 +87,7 @@
           :assistant-avatar="assistantAvatar"
           :show-avatar="true"
           :theme="configStore.resolvedTheme"
+          :color-theme="configStore.ui.colorTheme"
           :tool-calls-config="{ group: true, collapseThreshold: 2 }"
           :plan-config="{ labels: { title: $t('@AGENT:计划'), raw: $t('@AGENT:原始参数') } }"
           :file-changes-labels="fileChangeLabels"

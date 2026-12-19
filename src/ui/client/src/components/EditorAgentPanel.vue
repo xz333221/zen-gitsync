@@ -134,6 +134,7 @@
           :assistant-name="assistantName"
           :assistant-avatar="assistantAvatar"
           :theme="chatTheme"
+          :color-theme="configStore.ui.colorTheme"
           :question="questionPanel"
           :question-submitting="answeringQuestion"
           :question-labels="questionLabels"
@@ -166,6 +167,7 @@
         <ChatInput
           ref="inputRef"
           :generating="isStreaming"
+          :color-theme="configStore.ui.colorTheme"
           :allow-queue="true"
           :queued="queuedMessages"
           :queue-paused="queuePaused"
@@ -712,7 +714,7 @@ onBeforeUnmount(() => {
 .agent-panel-composer {
   grid-area: composer;
   padding: var(--acu-space-3) var(--acu-space-4) var(--acu-space-4);
-  background: linear-gradient(to top, var(--acu-bg) 70%, transparent);
+  background: linear-gradient(to top, var(--bg-container) 70%, transparent);
 }
 
 /* 排队条带换成本项目「待处理」档的语义色 —— 与任务执行页那条（.wb-simple-chat__footer）同一副面孔。
