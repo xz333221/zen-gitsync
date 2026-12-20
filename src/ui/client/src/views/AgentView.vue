@@ -610,6 +610,7 @@ defineExpose({
       :active-id="currentSessionId"
       :loading="sessionsLoading || sessionSearchLoading"
       :labels="conversationLabels"
+      :color-theme="configStore.ui.colorTheme"
       collapsible
       :collapsed="convListCollapsed"
       @update:collapsed="setConvListCollapsed"
@@ -703,6 +704,7 @@ defineExpose({
               :active-id="currentSessionId"
               :loading="sessionsLoading || sessionSearchLoading"
               :labels="conversationLabels"
+              :color-theme="configStore.ui.colorTheme"
               :collapsible="false"
               @select="selectSession"
               @new="handleNewSession"

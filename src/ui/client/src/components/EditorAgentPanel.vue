@@ -115,6 +115,7 @@
           :active-id="currentSessionId"
           :loading="sessionsLoading || sessionSearchLoading"
           :labels="conversationLabels"
+          :color-theme="configStore.ui.colorTheme"
           :collapsible="!narrow"
           :collapsed="convsCollapsed"
           @update:collapsed="setConvListCollapsed"
