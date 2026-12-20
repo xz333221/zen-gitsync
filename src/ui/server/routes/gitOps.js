@@ -57,6 +57,81 @@ async function resolvePushArgs({ execGitCommand, remote }) {
 }
 
 /**
+ * 每轮检查远程更新并在落后时拉取，语义与 CLI 的 judgeRemote() 对齐：
+ *   - 无上游 / 离线（remote update 失败）/ rev-list 失败 → 跳过（仍算 success）
+ *   - 未落后 → pulled:false, behind:0
+ *   - 落后 → git pull；失败返回 success:false + 冲突/错误信息（不自动重试）
+ *
+ * 所有 git 调用都走 execGitCommand 参数数组，不拼 shell 字符串。
+ */
+export async function syncRemoteFromUpstream(execGitCommand) {
+  // 无上游（本地仓库 / 新建未 push 过）是合法状态：跳过远程更新检查
+  const upstreamRes = await execGitCommand(['rev-parse', '--abbrev-ref', '@{u}'], {
+    ignoreError: true,
+    log: false
+  });
+  if (!String(upstreamRes?.stdout || '').trim()) {
+    return { success: true, pulled: false, reason: 'no-upstream' };
+  }
+
+  // 远程不可达（离线 / 权限等）只跳过，不算失败
+  const updateRes = await execGitCommand(['remote', 'update'], {
+    ignoreError: true,
+    log: false
+  });
+  if (updateRes?.error) {
+    return { success: true, pulled: false, reason: 'offline' };
+  }
+
+  const behindRes = await execGitCommand(['rev-list', 'HEAD..@{u}', '--count'], {
+    ignoreError: true,
+    log: false
+  });
+  if (behindRes?.error) {
+    return { success: true, pulled: false, reason: 'check-failed' };
+  }
+  const behind = parseInt(String(behindRes?.stdout || '0').trim(), 10) || 0;
+  if (behind <= 0) {
+    return { success: true, pulled: false, behind: 0 };
+  }
+
+  try {
+    await execGitCommand(['pull']);
+    return { success: true, pulled: true, behind };
+  } catch (error) {
+    // PATH 里没有 git.exe：与 /api/push 同一套指引
+    if (error?.code === 'ENOENT') {
+      return { success: false, behind, ...GIT_NOT_FOUND };
+    }
+    const fullOutput = [
+      error?.message || '',
+      error?.stderr || '',
+      error?.stdout || ''
+    ].join(' ').toLowerCase();
+    const needsMerge = fullOutput.includes('merge') ||
+      fullOutput.includes('需要合并') ||
+      fullOutput.includes('conflict') ||
+      fullOutput.includes('冲突') ||
+      fullOutput.includes('automatic merge failed');
+    const failure = describeGitProcessFailure({
+      code: typeof error?.code === 'number' ? error.code : null,
+      stdout: error?.stdout,
+      stderr: error?.stderr
+    });
+    return {
+      success: false,
+      error: failure.error || error?.message || '拉取远程更新失败',
+      errorCode: failure.errorCode,
+      exitCode: failure.exitCode,
+      needsMerge,
+      fullError: error?.stderr || error?.message || '',
+      pullOutput: error?.stdout || '',
+      behind
+    };
+  }
+}
+
+/**
  * 快照暂存区里指定路径的精确条目（mode + blob + path）。
  *
  * 为什么不能在提交后用 `git add` 恢复: `git add` 取的是**工作区当前内容**。
@@ -806,6 +881,32 @@ export function registerGitOpsRoutes({
         error: error.message
       });
       finish();
+    }
+  });
+
+  // 每轮定时提交时同步远程更新（与 CLI judgeRemote 对齐）：落后时自动 pull
+  app.post('/api/sync-remote', async (req, res) => {
+    try {
+      const result = await syncRemoteFromUpstream(execGitCommand);
+      res.status(result.success ? 200 : 500).json(result);
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        return res.status(500).json({ success: false, ...GIT_NOT_FOUND });
+      }
+      if (typeof error?.code !== 'number' || error?.statusCode) {
+        return res.status(error?.statusCode || 500).json({ success: false, error: error?.message || String(error) });
+      }
+      const failure = describeGitProcessFailure({
+        code: error.code,
+        stdout: error.stdout,
+        stderr: error.stderr
+      });
+      res.status(500).json({
+        success: false,
+        error: failure.error,
+        errorCode: failure.errorCode,
+        exitCode: failure.exitCode
+      });
     }
   });
 

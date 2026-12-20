@@ -27,18 +27,29 @@ function mountPanel() {
   return _lastWrapper
 }
 
-// 同时 mock AI 生成 + add-all 两个端点的 fetch
-function mockScheduleFetch(aiBody: any, addAllBody: any = { success: true }) {
+// 同时 mock AI 生成 + add-all + sync-remote 三个端点的 fetch
+function mockScheduleFetch(
+  aiBody: any,
+  addAllBody: any = { success: true },
+  syncBody: any = { success: true, pulled: false, behind: 0 }
+) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
     const u = typeof input === 'string' ? input : input.url
     let body: any = {}
     if (u.includes('/api/config/generate-commit-message')) body = aiBody
     else if (u.includes('/api/add-all')) body = addAllBody
+    else if (u.includes('/api/sync-remote')) body = syncBody
     return new Response(JSON.stringify(body), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })
   })
+}
+
+function calledUrls(fetchSpy: any): string[] {
+  return fetchSpy.mock.calls.map((c: any[]) =>
+    typeof c[0] === 'string' ? c[0] : c[0].url
+  )
 }
 
 function unmountAll() {
@@ -83,17 +94,21 @@ describe('CustomCommandsPanel.vue 定时提交', () => {
     expect((w.vm as any).scheduleLogs[0].ok).toBe(false)
   })
 
-  test('CCP-02: 无变更 → 记 skip 日志,不调 add-all / commitChanges', async () => {
+  test('CCP-02: 无变更 → 仍同步远程(只调 sync-remote),记 skip 日志,不 add / commit', async () => {
     mockGitStore.fileList = []
     const fetchSpy = mockScheduleFetch({})
     const w = mountPanel()
     await (w.vm as any).runScheduledCommit()
     expect(mockGitStore.fetchStatusPorcelain).toHaveBeenCalled()
-    expect(fetchSpy).not.toHaveBeenCalled()
+    const urls = calledUrls(fetchSpy)
+    expect(urls).toHaveLength(1)
+    expect(urls[0]).toContain('/api/sync-remote')
     expect(mockGitStore.commitChanges).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemote).not.toHaveBeenCalled()
     const log = (w.vm as any).scheduleLogs[0]
     expect(log.ok).toBe(true)
     expect(log.skipped).toBe(true)
+    expect(log.message).toContain('@CMDPANEL:无变更，跳过本次提交')
   })
 
   test('CCP-03: 默认信息模式 → add-all + commitChanges(默认信息)', async () => {
@@ -329,6 +344,91 @@ describe('CustomCommandsPanel.vue 定时提交', () => {
     await new Promise(r => setTimeout(r, 0))
     const saved = JSON.parse(localStorage.getItem(SCHEDULE_SETTINGS_KEY)!)
     expect(saved.customMessage).toBe('docs: 定时归档笔记')
+  })
+
+  test('CCP-32: 有变更 → 顺序 add-all → commit → sync-remote → push；未落后照常 push', async () => {
+    const order: string[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any) => {
+      const u = typeof input === 'string' ? input : input.url
+      let body: any = {}
+      if (u.includes('/api/add-all')) {
+        order.push('add-all')
+        body = { success: true }
+      } else if (u.includes('/api/sync-remote')) {
+        order.push('sync-remote')
+        body = { success: true, pulled: false, behind: 0 }
+      }
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+    mockGitStore.commitChanges = vi.fn(async () => { order.push('commit'); return true })
+    mockGitStore.pushToRemote = vi.fn(async () => { order.push('push'); return true })
+    const w = mountPanel()
+    await (w.vm as any).runScheduledCommit()
+    expect(order).toEqual(['add-all', 'commit', 'sync-remote', 'push'])
+    expect(mockGitStore.pushToRemote).toHaveBeenCalledTimes(1)
+  })
+
+  test('CCP-33: 无变更 → 仍调 sync-remote，不 commit / 不 push，记 skip 日志', async () => {
+    mockGitStore.fileList = []
+    const fetchSpy = mockScheduleFetch({}, { success: true }, { success: true, pulled: false, behind: 0 })
+    const w = mountPanel()
+    await (w.vm as any).runScheduledCommit()
+    const urls = calledUrls(fetchSpy)
+    expect(urls.some(u => u.includes('/api/sync-remote'))).toBe(true)
+    expect(urls.some(u => u.includes('/api/add-all'))).toBe(false)
+    expect(mockGitStore.commitChanges).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemote).not.toHaveBeenCalled()
+    const log = (w.vm as any).scheduleLogs[0]
+    expect(log.ok).toBe(true)
+    expect(log.skipped).toBe(true)
+    expect(log.message).toContain('无变更')
+  })
+
+  test('CCP-34: sync-remote 返回 pulled:true → 日志体现已拉取远程更新', async () => {
+    mockScheduleFetch({}, { success: true }, { success: true, pulled: true, behind: 2 })
+    const w = mountPanel()
+    const vm: any = w.vm
+    await vm.runScheduledCommit()
+    const pullLog = vm.scheduleLogs.find((l: any) => l.ok && /拉取远程更新/.test(l.message))
+    expect(pullLog).toBeTruthy()
+    expect(mockGitStore.pushToRemote).toHaveBeenCalledTimes(1)
+  })
+
+  test('CCP-35: 拉取失败 → 不推送，日志 stage=pull，定时调度继续', async () => {
+    mockScheduleFetch({}, { success: true }, {
+      success: false, error: 'CONFLICT (content): Merge conflict', behind: 2
+    })
+    const w = mountPanel()
+    const vm: any = w.vm
+    vm.scheduleEnabled = true
+    vm.scheduleStartDir = '/proj'
+    await vm.runScheduledCommit()
+    expect(mockGitStore.commitChanges).toHaveBeenCalledTimes(1)
+    expect(mockGitStore.pushToRemote).not.toHaveBeenCalled()
+    const log = vm.scheduleLogs[0]
+    expect(log.ok).toBe(false)
+    expect(log.stage).toBe('pull')
+    expect(log.error).toContain('CONFLICT')
+    expect(vm.scheduleEnabled).toBe(true)
+    vm.scheduleEnabled = false
+  })
+
+  test('CCP-36: 无变更但拉取了远程更新 → skip 日志里体现拉取；拉取失败文案显示「拉取失败」', async () => {
+    mockGitStore.fileList = []
+    mockScheduleFetch({}, { success: true }, { success: true, pulled: true, behind: 3 })
+    const w = mountPanel()
+    const vm: any = w.vm
+    await vm.runScheduledCommit()
+    const log = vm.scheduleLogs[0]
+    expect(log.ok).toBe(true)
+    expect(log.skipped).toBe(true)
+    expect(log.message).toContain('已拉取远程更新')
+    expect(vm.logText({
+      time: Date.now(), message: '', ok: false, stage: 'pull', error: 'CONFLICT'
+    })).toContain('@CMDPANEL:拉取失败')
   })
 })
 
