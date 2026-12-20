@@ -43,7 +43,7 @@
 // 弹窗重开(它有自己的 RecentDirectoriesSummary 实例)就会重新问一次模型。
 // 详见 utils/directorySummaryCache.ts 的文件头。
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { Refresh, Warning } from "@element-plus/icons-vue";
+import { RotateCw as Refresh, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import { $t } from "@/lang/static";
 import { useConfigStore } from "@stores/configStore";
 import { askAgentDock } from "@/utils/agentDockBus";

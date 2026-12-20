@@ -14,12 +14,12 @@
   ~ limitations under the License.
   -->
 <script setup lang="ts">
+import { RotateCcw } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import { useGitStore } from '@stores/gitStore'
 import { computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import IconButton from '@components/IconButton.vue'
-import SvgIcon from '@components/SvgIcon/index.vue'
 
 interface Props {
   variant?: 'icon' | 'text'
@@ -81,13 +81,14 @@ async function resetToRemote() {
   <template v-if="shouldShowReset">
   <IconButton
     v-if="props.variant === 'icon'"
-    icon-class="git-reset"
     :tooltip="gitStore.hasConflictedFiles ? $t('@76872:存在冲突文件，请先解决冲突') : $t('@76872:重置到远程')"
     size="medium"
     hover-color="var(--color-danger)"
     :disabled="!gitStore.hasUpstream || gitStore.hasConflictedFiles || gitStore.isResetting"
     @click="resetToRemote"
-  />
+  >
+    <RotateCcw size="1em" />
+  </IconButton>
 
   <el-tooltip
     v-else
@@ -101,7 +102,7 @@ async function resetToRemote() {
       :disabled="!gitStore.hasUpstream || gitStore.hasConflictedFiles"
       class="action-button danger-button"
     >
-      <svg-icon icon-class="git-reset" class-name="git-reset-icon" />
+      <RotateCcw class="git-reset-icon" size="1em" />
       {{ $t('@76872:重置到远程') }}
     </el-button>
   </el-tooltip>

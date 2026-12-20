@@ -19,7 +19,7 @@ import { computed } from 'vue'
 import { useGitStore } from '@stores/gitStore'
 import { useConfigStore } from '@stores/configStore'
 import { isFilePathLocked } from '@/utils/fileLock'
-import { Check, Loading } from '@element-plus/icons-vue'
+import { Check, LoaderCircle as Loading } from 'kubai-icons-vue/line'
 
 interface Props {
   from?: 'form' | 'drawer' | 'status'

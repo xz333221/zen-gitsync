@@ -14,22 +14,11 @@
   ~ limitations under the License.
   -->
 <template>
-  <svg
-    viewBox="0 0 16 16"
-    xmlns="http://www.w3.org/2000/svg"
-    :width="size"
-    :height="size"
-    fill="currentColor"
-    stroke="none"
-  >
-    <!-- 简洁的列表图标 - 三条横线 -->
-    <rect x="2" y="3" width="12" height="2" rx="0.5" />
-    <rect x="2" y="7" width="12" height="2" rx="0.5" />
-    <rect x="2" y="11" width="12" height="2" rx="0.5" />
-  </svg>
+  <List :size="size" />
 </template>
 
 <script setup lang="ts">
+import { List } from 'kubai-icons-vue/line'
 interface Props {
   size?: string | number;
 }

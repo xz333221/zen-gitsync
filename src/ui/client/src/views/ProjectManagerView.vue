@@ -36,7 +36,7 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Plus, Search } from '@element-plus/icons-vue'
+import { Plus, Search } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import ProjectManagePanel from '@views/components/ProjectManagePanel.vue'
 import RecommendedProjects from '@views/components/RecommendedProjects.vue'

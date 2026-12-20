@@ -15,7 +15,7 @@
   -->
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
-import { Loading, CircleCheck, CircleClose } from '@element-plus/icons-vue'
+import { LoaderCircle as Loading, CircleCheck, CircleX as CircleClose } from 'kubai-icons-vue/line'
 import { ElMessage } from 'element-plus'
 import { $t } from '@/lang/static'
 import CommonDialog from '@/components/CommonDialog.vue'

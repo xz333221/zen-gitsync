@@ -15,7 +15,7 @@
   -->
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Plus, Delete } from '@element-plus/icons-vue'
+import { Plus, Trash as Delete } from 'kubai-icons-vue/line'
 
 const props = defineProps<{
   modelValue: any[]

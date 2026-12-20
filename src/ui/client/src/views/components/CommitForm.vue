@@ -17,7 +17,7 @@
 import { $t } from "@/lang/static";
 import { ref, computed, watch, onMounted, nextTick } from "vue";
 import { ElMessage } from "element-plus";
-import { Loading, ArrowDown } from "@element-plus/icons-vue";
+import { LoaderCircle as Loading, ArrowDown, Bot } from 'kubai-icons-vue/line'
 import GlobalLoading from "@/components/GlobalLoading.vue";
 import SuccessModal from "@/components/SuccessModal.vue";
 import { useGlobalLoading } from "@/composables/useGlobalLoading";
@@ -768,12 +768,12 @@ git config --global user.email "your.email@example.com"</pre
                 <IconButton
                   custom-class="ai-suffix-btn ai-suffix-btn--ta"
                   :tooltip="$t('@76872:AI生成提交信息')"
-                  :icon-class="aiGenerating ? '' : 'message-chatbot'"
                   size="small"
                   :disabled="aiGenerating"
                   @click="handleAiGenerateCommit"
                 >
                   <el-icon v-if="aiGenerating" class="is-loading"><Loading /></el-icon>
+                  <Bot v-else size="1em" />
                 </IconButton>
               </div>
             </div>
@@ -831,12 +831,12 @@ git config --global user.email "your.email@example.com"</pre
                         <IconButton
                           custom-class="ai-suffix-btn"
                           :tooltip="$t('@76872:AI生成提交信息')"
-                          :icon-class="aiGenerating ? '' : 'message-chatbot'"
                           size="small"
                           :disabled="aiGenerating"
                           @click="handleAiGenerateCommit"
                         >
                           <el-icon v-if="aiGenerating" class="is-loading"><Loading /></el-icon>
+                          <Bot v-else size="1em" />
                         </IconButton>
                       </template>
                     </el-autocomplete>

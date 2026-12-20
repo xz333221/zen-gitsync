@@ -148,7 +148,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Document, FolderOpened, Refresh } from '@element-plus/icons-vue'
+import { Trash as Delete, FileText as Document, FolderOpen as FolderOpened, RotateCw as Refresh } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 
 /** 一条经验的最小形状（对齐 src/memory/library.js 的 listEntries 返回） */

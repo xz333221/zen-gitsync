@@ -34,7 +34,7 @@
 import { $t } from '@/lang/static'
 import { computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { CopyDocument } from '@element-plus/icons-vue'
+import { Copy as CopyDocument } from 'kubai-icons-vue/line'
 import IconButton from '@components/IconButton.vue'
 
 export interface GitCommandPreviewProps {

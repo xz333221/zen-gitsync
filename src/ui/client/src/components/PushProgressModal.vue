@@ -17,7 +17,7 @@
 import { ref, computed, reactive } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { ElProgress, ElIcon } from 'element-plus';
-import { Close, Loading, CircleCheck, Download } from '@element-plus/icons-vue';
+import { X as Close, LoaderCircle as Loading, CircleCheck, Download } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue';
 import { useConfigStore } from '@stores/configStore';
 import { useGitStore } from '@stores/gitStore';

@@ -18,10 +18,9 @@ import { $t } from '@/lang/static'
 import { ref, computed } from 'vue'
 import { useGitStore } from '@stores/gitStore'
 import { useConfigStore } from '@stores/configStore'
-import { Setting, Document, Loading, Check } from '@element-plus/icons-vue'
+import { Settings as Setting, FileText as Document, LoaderCircle as Loading, Check, Archive } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue'
 import IconButton from '@components/IconButton.vue'
-import SvgIcon from '@components/SvgIcon/index.vue'
 
 // 定义props
 interface Props {
@@ -119,7 +118,7 @@ function handleStashMessageKeydown(e: KeyboardEvent) {
       @click="openStashDialog"
     >
       <el-icon v-if="gitStore.isSavingStash" class="is-loading"><Loading /></el-icon>
-      <svg-icon v-else icon-class="git-stash" />
+      <Archive v-else size="1em" />
     </IconButton>
     <el-button
       v-else
@@ -144,7 +143,7 @@ function handleStashMessageKeydown(e: KeyboardEvent) {
         <!-- 功能说明卡片 -->
         <div class="stash-info-card">
           <div class="info-icon">
-            <svg-icon icon-class="git-stash" />
+            <Archive size="1em" />
           </div>
           <div class="info-content">
             <h4>{{ $t('@76872:储藏工作区更改') }}</h4>

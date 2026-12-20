@@ -19,7 +19,7 @@
   必须与 utils/fileListRows.ts 的 FILE_ROW_H 一致，否则虚拟滚动偏移会累加误差。
 -->
 <script setup lang="ts">
-import { Lock } from '@element-plus/icons-vue'
+import { Lock } from 'kubai-icons-vue/line'
 import FileActionButtons from './FileActionButtons.vue'
 import { getFileIconClass } from '../utils/fileIcon'
 

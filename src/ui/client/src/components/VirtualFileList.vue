@@ -19,7 +19,7 @@
   这里只负责渲染"分组标题行 + FileRow"。滚动容器是外层 .file-list-container（本组件不滚）。
 -->
 <script setup lang="ts">
-import { ArrowDown } from '@element-plus/icons-vue'
+import { ArrowDown } from 'kubai-icons-vue/line'
 import FileRow from './FileRow.vue'
 import { useVirtualWindow } from '@/composables/useVirtualWindow'
 import { rowHeight, type FileGroupKey, type ListFileItem, type ListRow } from '@/utils/fileListRows'

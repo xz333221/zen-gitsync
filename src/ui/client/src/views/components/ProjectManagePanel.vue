@@ -24,6 +24,7 @@
   两处显示同一份清单，顺序不一样会让人以为数据不同步。
 -->
 <script setup lang="ts">
+import { LoaderCircle } from 'kubai-icons-vue/line'
 import { computed } from 'vue'
 import { $t } from '@/lang/static'
 import ProjectManageItem from '@views/components/ProjectManageItem.vue'
@@ -60,11 +61,7 @@ const ordered = computed(() => {
   <div class="pm-list">
     <!-- 首屏加载：只在"还没有任何数据"时给整块 loading（轮询刷新不该闪） -->
     <div v-if="loading && projects.length === 0" class="pm-list__state">
-      <el-icon class="is-loading pm-list__spinner">
-        <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-          <path fill="currentColor" d="M512 64a32 32 0 0 1 32 32v192a32 32 0 0 1-64 0V96a32 32 0 0 1 32-32zm0 640a32 32 0 0 1 32 32v192a32 32 0 1 1-64 0V736a32 32 0 0 1 32-32zm448-192a32 32 0 0 1-32 32H736a32 32 0 1 1 0-64h192a32 32 0 0 1 32 32zm-640 0a32 32 0 0 1-32 32H96a32 32 0 0 1 0-64h192a32 32 0 0 1 32 32z"/>
-        </svg>
-      </el-icon>
+      <el-icon class="is-loading pm-list__spinner"><LoaderCircle /></el-icon>
       <p class="pm-list__state-text">{{ $t('@PROJM:正在读取项目列表…') }}</p>
     </div>
 

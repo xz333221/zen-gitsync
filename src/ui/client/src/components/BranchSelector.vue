@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { $t } from '@/lang/static'
 import { ref, computed } from 'vue'
-import { Plus, Menu, Check } from '@element-plus/icons-vue'
+import { Plus, Menu, Check, LoaderCircle } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue'
 import { useGitStore } from '@stores/gitStore'
 import IconButton from '@components/IconButton.vue'
@@ -252,11 +252,7 @@ async function refreshCurrentBranch() {
             </button>
             <button type="button" class="dialog-confirm-btn" @click="createNewBranch" :disabled="gitStore.isCreatingBranch">
               <el-icon v-if="!gitStore.isCreatingBranch"><Check /></el-icon>
-              <el-icon class="is-loading" v-else>
-                <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-                  <path fill="currentColor" d="M512 64a32 32 0 0 1 32 32v192a32 32 0 0 1-64 0V96a32 32 0 0 1 32-32zm0 640a32 32 0 0 1 32 32v192a32 32 0 1 1-64 0V736a32 32 0 0 1 32-32zm448-192a32 32 0 0 1-32 32H736a32 32 0 1 1 0-64h192a32 32 0 0 1 32 32zm-640 0a32 32 0 0 1-32 32H96a32 32 0 0 1 0-64h192a32 32 0 0 1 32 32z" />
-                </svg>
-              </el-icon>
+              <el-icon class="is-loading" v-else><LoaderCircle /></el-icon>
               <span>{{ $t('@F13B4:创建') }}</span>
             </button>
           </div>

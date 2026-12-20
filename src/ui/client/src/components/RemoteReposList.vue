@@ -34,21 +34,7 @@
 // 凭据全部由 CLI 自己保管 —— 这个组件和服务端都不接触、不转发用户的 token。
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import {
-  CircleCheck,
-  Connection,
-  DocumentCopy,
-  Download,
-  FolderAdd,
-  FolderOpened,
-  Key,
-  Link,
-  Loading,
-  Refresh,
-  Search,
-  Star,
-  WarningFilled,
-} from '@element-plus/icons-vue'
+import { CircleCheck, Cable as Connection, Copy as DocumentCopy, Download, FolderPlus as FolderAdd, FolderOpen as FolderOpened, Key, Link, LoaderCircle as Loading, RotateCw as Refresh, Search, Star, TriangleAlert as WarningFilled } from 'kubai-icons-vue/line'
 import { storeToRefs } from 'pinia'
 import { FilePickerModal as FilePicker } from 'local-file-picker/client'
 import { $t } from '@/lang/static'

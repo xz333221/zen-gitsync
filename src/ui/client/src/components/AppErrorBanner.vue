@@ -17,7 +17,7 @@
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { $t } from '@/lang/static'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
-import { WarningFilled, Refresh, Close } from '@element-plus/icons-vue'
+import { TriangleAlert as WarningFilled, RotateCw as Refresh, X as Close } from 'kubai-icons-vue/line'
 
 const { isOnline, lastError, lastErrorAt, isDismissed, retryLast, dismiss } = useNetworkStatus()
 

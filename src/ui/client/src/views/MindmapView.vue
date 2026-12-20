@@ -17,10 +17,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { $t } from '@/lang/static'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  Delete,
-  Edit
-} from '@element-plus/icons-vue'
+import { Trash as Delete, Pencil as Edit } from 'kubai-icons-vue/line'
 import { FilePickerModal as FilePicker } from 'local-file-picker/client'
 import { MindMap, markdownToMindMap, type MindMapNode } from 'flow-mindmap'
 import 'flow-mindmap/style.css'

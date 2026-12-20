@@ -17,7 +17,7 @@
 import { $t } from '@/lang/static'
 import { ref, computed } from 'vue'
 import { useGitStore } from '@stores/gitStore'
-import { Sell, InfoFilled } from '@element-plus/icons-vue'
+import { Tag as Sell, Info as InfoFilled } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue'
 import { ElMessage } from 'element-plus'
 

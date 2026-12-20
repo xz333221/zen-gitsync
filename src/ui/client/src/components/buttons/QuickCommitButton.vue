@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { ElTooltip } from "element-plus";
-import { Edit } from "@element-plus/icons-vue";
+import { Pencil as Edit } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static';
 import { useGitStore } from "@stores/gitStore";
 import { useConfigStore } from "@stores/configStore";

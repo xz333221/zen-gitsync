@@ -36,13 +36,7 @@ import {
   ElMessage,
   ElMessageBox,
 } from "element-plus";
-import {
-  RefreshRight,
-  Filter,
-  FullScreen,
-  CopyDocument,
-  Document,
-} from "@element-plus/icons-vue";
+import { RotateCw as RefreshRight, Filter, Fullscreen as FullScreen, Copy as CopyDocument, FileText as Document, Minimize } from 'kubai-icons-vue/line'
 import { useGitStore } from "@stores/gitStore";
 import { useToolsStore } from "@stores/toolsStore";
 import { extractPureMessage } from "@utils/index.ts";
@@ -1194,9 +1188,7 @@ function toggleFullscreen() {
           @click="toggleFullscreen"
         >
           <el-icon v-if="!isFullscreen"><FullScreen /></el-icon>
-          <svg v-else viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" style="display:block">
-            <path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/>
-          </svg>
+          <el-icon v-else><Minimize /></el-icon>
         </IconButton>
         
         <!-- 刷新按钮 -->

@@ -31,9 +31,9 @@
   那边只在 exists === false 时给删。两处不一样是有意为之，别为了"对齐"改掉。
 -->
 <script setup lang="ts">
+import { GitBranch } from 'kubai-icons-vue/line'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import SvgIcon from '@components/SvgIcon/index.vue'
 import ProjectOpenMenuList from '@components/ProjectOpenMenuList.vue'
 import ProjectStartupAiPanel from '@components/ProjectStartupAiPanel.vue'
 import { useIconFallback } from '@/composables/useIconFallback'
@@ -183,7 +183,7 @@ async function confirmRemove() {
           </template>
           <template v-else>
             <span v-if="gitLine(project)" class="pm-item__branch">
-              <svg-icon v-if="hasBranchIcon(project)" icon-class="git-branch" class-name="pm-item__branch-icon" />
+              <GitBranch v-if="hasBranchIcon(project)" class="pm-item__branch-icon" size="1em" />
               <span class="pm-item__branch-name">{{ gitLine(project) }}</span>
             </span>
             <span v-if="project.git && project.git.ahead > 0" class="pm-chip pm-chip--ahead">↑{{ project.git.ahead }}</span>

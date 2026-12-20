@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { $t } from '@/lang/static.ts'
 import { ElIcon, ElTooltip } from 'element-plus';
-import { Lock } from '@element-plus/icons-vue';
+import { Lock } from 'kubai-icons-vue/line'
 import { getNodeIcon } from '../utils/fileIcon';
 import type { TreeNode } from '@/utils/fileTree';
 import FileActionButtons from './FileActionButtons.vue';

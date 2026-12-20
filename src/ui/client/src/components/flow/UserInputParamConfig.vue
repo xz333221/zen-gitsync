@@ -15,7 +15,7 @@
   -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Link } from '@element-plus/icons-vue'
+import { Link } from 'kubai-icons-vue/line'
 import type { UserInputParam } from '@stores/configStore'
 import type { FlowNode } from './FlowOrchestrationWorkspace.vue'
 import ParamListContainer from './ParamListContainer.vue'

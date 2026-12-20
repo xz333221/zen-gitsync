@@ -1101,7 +1101,7 @@
 import { $t } from '@/lang/static'
 import { ref, watch, computed, nextTick, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Check, InfoFilled } from '@element-plus/icons-vue'
+import { Check, Info as InfoFilled } from 'kubai-icons-vue/line'
 import { createPreview, type PreviewInstance } from 'flowdash-md-preview'
 import CommonDialog from './CommonDialog.vue'
 import { useGitStore } from '@/stores/gitStore'

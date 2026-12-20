@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useGitStore } from '@stores/gitStore'
-import { RefreshLeft } from '@element-plus/icons-vue'
+import { RotateCcw as RefreshLeft } from 'kubai-icons-vue/line'
 import IconButton from '@components/IconButton.vue'
 
 interface Props {

@@ -17,7 +17,7 @@
 import { $t } from '@/lang/static'
 import { ref, computed, watch, h, reactive, defineComponent } from 'vue'
 import { ElInput, ElMessage, ElMessageBox } from 'element-plus'
-import { Edit, Delete, VideoPlay, Folder, CopyDocument, Top } from '@element-plus/icons-vue'
+import { Pencil as Edit, Trash as Delete, Play as VideoPlay, Folder, Copy as CopyDocument, ArrowUpToLine as Top } from 'kubai-icons-vue/line'
 import { useConfigStore } from '@stores/configStore'
 import { useLocaleStore } from '@stores/localeStore'
 import { storeToRefs } from 'pinia'

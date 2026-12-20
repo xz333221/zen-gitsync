@@ -69,7 +69,7 @@ const ProjectManagerView = defineAsyncComponent({ loader: () => import('@views/P
 const MonitorView = defineAsyncComponent({ loader: () => import('@views/MonitorView.vue'), ...asyncOpts })
 const MindmapView = defineAsyncComponent({ loader: () => import('@views/MindmapView.vue'), ...asyncOpts })
 import { ElConfigProvider, ElButton, ElTooltip, ElIcon } from 'element-plus'
-import { WarningFilled } from '@element-plus/icons-vue'
+import { TriangleAlert as WarningFilled } from 'kubai-icons-vue/line'
 import logo from '@assets/logo.svg'
 import { useGitStore } from '@stores/gitStore'
 import { useConfigStore } from '@stores/configStore'

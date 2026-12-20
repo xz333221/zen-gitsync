@@ -31,7 +31,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { $t } from '@/lang/static'
-import { ArrowUp, ArrowDown, Close, Plus } from '@element-plus/icons-vue'
+import { ArrowUp, ArrowDown, X as Close, Plus } from 'kubai-icons-vue/line'
 import { useConfigStore } from '@/stores/configStore'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import { TASK_EXECUTOR_OPTIONS, taskExecutorName, type TaskExecutorId } from '@/utils/taskExecutor'

@@ -18,7 +18,7 @@ import { $t } from '@/lang/static'
 import { computed } from 'vue'
 import { useGitStore } from '@stores/gitStore'
 import { useConfigStore } from '@stores/configStore'
-import { Plus } from '@element-plus/icons-vue'
+import { Plus } from 'kubai-icons-vue/line'
 
 interface Props {
   from?: 'form' | 'drawer' | 'status'

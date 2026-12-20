@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { ElMessage } from 'element-plus'
-import { CopyDocument } from '@element-plus/icons-vue'
+import { Copy as CopyDocument, FileText, Info } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import IconButton from '@components/IconButton.vue'
 import CustomCommandManager from '@components/CustomCommandManager.vue'
@@ -545,9 +545,7 @@ async function runCommand(cmd: any) {
     />
 
     <div v-if="!collapsed && commands.length === 0" class="empty-container">
-      <svg class="empty-icon" viewBox="0 0 1024 1024" width="40" height="40">
-        <path fill="currentColor" d="M832 384H576V128H192v768h640V384zm-26.496-64L640 154.496V320h165.504zM160 64h480l256 256v608a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32V96a32 32 0 0 1 32-32z"/>
-      </svg>
+      <el-icon class="empty-icon" :size="40"><FileText /></el-icon>
       <p class="empty-text">{{ $t('@CMDPANEL:暂无自定义命令') }}</p>
       <el-button size="small" text type="primary" @click="openManager">
         {{ $t('@CMDPANEL:去添加') }}
@@ -665,7 +663,7 @@ async function runCommand(cmd: any) {
                   <template #content>
                     <span>{{ $t('@CMDPANEL:使用通用设置中已配置的默认模型，按当前变更生成 Conventional Commits 信息') }}</span>
                   </template>
-                  <el-icon class="schedule-help-icon"><svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M512 64a448 448 0 1 1 0 896 448 448 0 0 1 0-896zm0 64a384 384 0 1 0 0 768 384 384 0 0 0 0-768zm0 128a96 96 0 0 1 96 96c0 36.032-20.864 64.192-51.392 82.752-8.832 5.376-16.832 9.6-27.264 14.272l-5.312 2.368v16.832a32 32 0 0 1-63.488 5.632L448 576v-64a32 32 0 0 1 32-32c22.528 0 32.896-3.776 44.48-10.816C537.344 461.632 544 452.032 544 416a32 32 0 0 0-64 0 32 32 0 0 1-64 0 96 96 0 0 1 96-96zm0 416a40 40 0 1 1 0-80 40 40 0 0 1 0 80z"/></svg></el-icon>
+                  <el-icon class="schedule-help-icon"><Info /></el-icon>
                 </el-tooltip>
               </el-radio>
             </el-radio-group>

@@ -15,7 +15,7 @@
   -->
 <script setup lang="ts">
 import { ref } from 'vue'
-import { VideoPlay } from '@element-plus/icons-vue'
+import { Play as VideoPlay } from 'kubai-icons-vue/line'
 
 const props = defineProps<{
   nodeId: string

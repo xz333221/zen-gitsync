@@ -18,10 +18,9 @@ import { $t } from '@/lang/static'
 import { ref, computed } from 'vue'
 import { useGitStore } from '@stores/gitStore'
 import { useConfigStore } from '@stores/configStore'
-import { Setting, Loading, Check } from '@element-plus/icons-vue'
+import { Settings as Setting, LoaderCircle as Loading, Check, Archive } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue'
 import IconButton from '@components/IconButton.vue'
-import SvgIcon from '@components/SvgIcon/index.vue'
 import { ElMessage } from 'element-plus'
 
 // 定义props
@@ -126,7 +125,7 @@ function handleStashMessageKeydown(e: KeyboardEvent) {
       @click="openStashDialog"
     >
       <el-icon v-if="gitStore.isSavingStash" class="is-loading"><Loading /></el-icon>
-      <svg-icon v-else icon-class="git-stash" />
+      <Archive v-else size="1em" />
     </IconButton>
     <el-button
       v-else
@@ -151,7 +150,7 @@ function handleStashMessageKeydown(e: KeyboardEvent) {
         <!-- 功能说明卡片 -->
         <div class="stash-info-card">
           <div class="info-icon">
-            <svg-icon icon-class="git-stash" />
+            <Archive size="1em" />
           </div>
           <div class="info-content">
             <h4>{{ $t('@76872:储藏选中的文件') }}</h4>
@@ -204,7 +203,7 @@ function handleStashMessageKeydown(e: KeyboardEvent) {
           <!-- 储藏预览信息 -->
           <div class="stash-preview">
             <h5 class="preview-title">
-              <svg-icon icon-class="git-stash" style="font-size: 16px;" />
+              <Archive size="1em" style="font-size: 16px;" />
               {{ $t('@76872:将要储藏的文件') }}
             </h5>
             <div class="file-count-info">

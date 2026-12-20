@@ -9,7 +9,7 @@
 import { ref, computed, watch, reactive, onBeforeUnmount } from 'vue'
 import { $t } from '@/lang/static'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Search, Refresh, Delete, Link, Check, Select, Star, Download, Warning, FolderOpened } from '@element-plus/icons-vue'
+import { Search, RotateCw as Refresh, Trash as Delete, Link, Check, Check as Select, Star, Download, TriangleAlert as Warning, FolderOpen as FolderOpened } from 'kubai-icons-vue/line'
 import { useConfigStore } from '@/stores/configStore'
 import CommonDialog from '@/components/CommonDialog.vue'
 import { marketIcon } from '@/utils/marketIcon'

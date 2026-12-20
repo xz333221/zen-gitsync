@@ -17,7 +17,7 @@
 import { $t } from '@/lang/static.ts'
 import { ref, computed, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { ElEmpty, ElScrollbar, ElTooltip, ElIcon, ElMessage, ElSplitter, ElInput, ElButton } from 'element-plus';
-import { FolderOpened, DocumentCopy, CopyDocument, Document, Search, Warning, CircleCheck, View } from '@element-plus/icons-vue';
+import { FolderOpen as FolderOpened, Copy as DocumentCopy, Copy as CopyDocument, FileText as Document, Search, TriangleAlert as Warning, CircleCheck, Eye as View } from 'kubai-icons-vue/line'
 import TreeIcon from '@/components/icons/TreeIcon.vue';
 import ListIcon from '@/components/icons/ListIcon.vue';
 import IconButton from '@/components/IconButton.vue';

@@ -17,7 +17,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete, Plus, RefreshRight, VideoPlay } from '@element-plus/icons-vue'
+import { Trash as Delete, Plus, RotateCw as RefreshRight, Play as VideoPlay } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue'
 import { useConfigStore } from '@stores/configStore'
 

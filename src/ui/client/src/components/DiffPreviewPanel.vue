@@ -23,7 +23,7 @@
  */
 import { computed, ref, watch } from 'vue'
 import { ElIcon, ElTooltip } from 'element-plus'
-import { Refresh } from '@element-plus/icons-vue'
+import { RotateCw as Refresh } from 'kubai-icons-vue/line'
 import MarkdownPreview from '@/components/MarkdownPreview.vue'
 import OfficePreview from '@/components/OfficePreview.vue'
 import { PREVIEW_IFRAME_SANDBOX, injectHtmlPreviewShims } from '@/utils/previewSandbox'

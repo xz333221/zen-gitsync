@@ -17,11 +17,10 @@
 import { $t } from '@/lang/static'
 import { ref, onMounted, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Document, ArrowUp, ArrowDown, Lock, Unlock, InfoFilled, WarningFilled, Loading, Folder } from '@element-plus/icons-vue'
+import { RotateCw as Refresh, FileText as Document, ArrowUp, ArrowDown, Lock, LockOpen as Unlock, Info as InfoFilled, TriangleAlert as WarningFilled, LoaderCircle as Loading, Folder, GitPullRequest, GitPullRequestDraft, CloudDownload, ListChecks } from 'kubai-icons-vue/line'
 import TreeIcon from '@/components/icons/TreeIcon.vue'
 import IconButton from '@/components/IconButton.vue'
 import ListIcon from '@/components/icons/ListIcon.vue'
-import SvgIcon from '@/components/SvgIcon/index.vue'
 import { useGitStore, DEFAULT_INITIAL_COMMIT_MESSAGE, buildInitialCommitGitignoreRules } from '@stores/gitStore'
 import { useConfigStore } from '@stores/configStore'
 import { useToolsStore } from '@stores/toolsStore'
@@ -1147,7 +1146,7 @@ defineExpose({
             @click="handleGitPull"
           >
             <el-icon v-if="gitStore.isGitPulling" class="is-loading"><Loading /></el-icon>
-            <svg-icon v-else icon-class="git-pull-request" />
+            <GitPullRequest v-else size="1em" />
           </IconButton>
 
           <!-- Stash → Pull → Stash Pop 按钮（仅工作区有变更时显示） -->
@@ -1160,7 +1159,7 @@ defineExpose({
             @click="handleStashPullPop"
           >
             <el-icon v-if="isStashPulling" class="is-loading"><Loading /></el-icon>
-            <svg-icon v-else icon-class="git-pull-request-with-stash" />
+            <GitPullRequestDraft v-else size="1em" />
           </IconButton>
           
           <!-- 添加Git Fetch All按钮 -->
@@ -1173,7 +1172,7 @@ defineExpose({
             @click="handleGitFetchAll"
           >
             <el-icon v-if="gitStore.isGitFetching" class="is-loading"><Loading /></el-icon>
-            <svg-icon v-else icon-class="git-fetch" />
+            <CloudDownload v-else size="1em" />
           </IconButton> -->
 
           <!-- 合并分支按钮 -->
@@ -1201,10 +1200,7 @@ defineExpose({
             hover-color="var(--color-primary)"
             @click="handleFetchAll"
           >
-            <svg-icon
-              icon-class="fetch-all"
-              :class-name="gitStore.isGitFetching ? 'is-loading' : ''"
-            />
+            <CloudDownload size="1em" :class="gitStore.isGitFetching ? 'is-loading' : ''" />
           </IconButton>
           <IconButton
             :tooltip="$t('@13D1C:刷新状态')"
@@ -1329,7 +1325,7 @@ defineExpose({
                 hover-color="var(--color-primary)"
                 @click="toggleSelectionMode"
               >
-                <svg-icon icon-class="muti-choose" />
+                <ListChecks size="1em" />
               </IconButton>
               <!-- 储藏选中文件按钮 -->
               <StashSelectedFilesButton 

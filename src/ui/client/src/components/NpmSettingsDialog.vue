@@ -14,6 +14,7 @@
   ~ limitations under the License.
   -->
 <script setup lang="ts">
+import { Terminal, Trash, CircleX, CircleCheck, Pin, Pencil } from 'kubai-icons-vue/line'
 import { ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { $t } from '@/lang/static';
@@ -353,7 +354,7 @@ function handleClose() {
                 >
                   <div class="script-item-content">
                     <div class="script-name-tag">
-                      <el-icon class="script-icon"><svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M160 224a64 64 0 0 0-64 64v448a64 64 0 0 0 64 64h704a64 64 0 0 0 64-64V288a64 64 0 0 0-64-64H160zm0-64h704a128 128 0 0 1 128 128v448a128 128 0 0 1-128 128H160A128 128 0 0 1 32 736V288a128 128 0 0 1 128-128z"/><path fill="currentColor" d="m448 327.872 163.2 160-163.2 160-45.248-46.08L502.4 487.872l-99.648-99.84L448 327.872z"/></svg></el-icon>
+                      <el-icon class="script-icon"><Terminal /></el-icon>
                       <span class="name-text">{{ name }}</span>
                     </div>
                     <div class="script-command">
@@ -369,7 +370,7 @@ function handleClose() {
                       :loading="isPinningScript"
                       title="置顶"
                     >
-                      <svg-icon icon-class="pin" class-name="pin-icon" />
+                      <Pin class="pin-icon" size="1em" />
                     </el-button>
                     <el-button
                       size="small"
@@ -379,7 +380,7 @@ function handleClose() {
                       :disabled="isEditMode && editingScriptName === name"
                       :title="$t('@NPM01:编辑')"
                     >
-                      <el-icon><svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M832 512a32 32 0 1 1 64 0v352a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32V160a32 32 0 0 1 32-32h352a32 32 0 0 1 0 64H192v640h640V512z"/><path fill="currentColor" d="m469.952 554.24 52.8-7.552L847.104 222.4a32 32 0 1 0-45.248-45.248L477.44 501.44l-7.552 52.8zm422.4-422.4a96 96 0 0 1 0 135.808l-331.84 331.84a32 32 0 0 1-18.112 9.088l-139.456 19.904a32 32 0 0 1-36.224-36.224l19.904-139.456a32 32 0 0 1 9.024-18.112l331.904-331.84a96 96 0 0 1 135.808 0z"/></svg></el-icon>
+                      <el-icon><Pencil /></el-icon>
                     </el-button>
                     <el-button
                       size="small"
@@ -389,7 +390,7 @@ function handleClose() {
                       :loading="isDeletingScript"
                       :title="$t('@NPM01:删除')"
                     >
-                      <el-icon><svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M160 256H96a32 32 0 0 1 0-64h256V95.936a32 32 0 0 1 32-32h256a32 32 0 0 1 32 32V192h256a32 32 0 1 1 0 64h-64v672a32 32 0 0 1-32 32H192a32 32 0 0 1-32-32V256zm448-64v-64H416v64h192zM224 896h576V256H224v640zm192-128a32 32 0 0 1-32-32V416a32 32 0 0 1 64 0v320a32 32 0 0 1-32 32zm192 0a32 32 0 0 1-32-32V416a32 32 0 0 1 64 0v320a32 32 0 0 1-32 32z"/></svg></el-icon>
+                      <el-icon><Trash /></el-icon>
                     </el-button>
                   </div>
                 </div>
@@ -416,11 +417,11 @@ function handleClose() {
                     @input="handleScriptNameInput"
                   />
                   <div v-if="scriptNameError" class="error-tip">
-                    <el-icon><svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M512 64a448 448 0 1 1 0 896 448 448 0 0 1 0-896zm0 832a384 384 0 1 0 0-768 384 384 0 0 0 0 768zm48-176a48 48 0 1 1-96 0 48 48 0 0 1 96 0zm-48-464a32 32 0 0 1 32 32v288a32 32 0 0 1-64 0V288a32 32 0 0 1 32-32z"/></svg></el-icon>
+                    <el-icon><CircleX /></el-icon>
                     <span>{{ scriptNameError }}</span>
                   </div>
                   <div v-else-if="scriptName.trim() && !isEditMode" class="success-tip">
-                    <el-icon><svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M512 64a448 448 0 1 1 0 896 448 448 0 0 1 0-896zm-55.808 536.384-99.52-99.584a38.4 38.4 0 1 0-54.336 54.336l126.72 126.72a38.272 38.272 0 0 0 54.336 0l262.4-262.464a38.4 38.4 0 1 0-54.272-54.336L456.192 600.384z"/></svg></el-icon>
+                    <el-icon><CircleCheck /></el-icon>
                     <span>{{ $t('@NPM01:脚本名称格式正确') }}</span>
                   </div>
                 </div>

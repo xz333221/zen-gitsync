@@ -4,7 +4,7 @@
 -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { CopyDocument, Download, Refresh, SuccessFilled, WarningFilled } from '@element-plus/icons-vue'
+import { Copy as CopyDocument, Download, RotateCw as Refresh, CircleCheck as SuccessFilled, TriangleAlert as WarningFilled } from 'kubai-icons-vue/line'
 import { ElMessage } from 'element-plus'
 import CommonDialog from '@components/CommonDialog.vue'
 import { $t } from '@/lang/static'

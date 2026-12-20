@@ -32,7 +32,7 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { ArrowDown, Check } from '@element-plus/icons-vue'
+import { ArrowDown, Check } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import TaskExecutorIcon from '@components/TaskExecutorIcon.vue'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'

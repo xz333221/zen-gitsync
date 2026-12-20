@@ -32,7 +32,7 @@
   -->
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Loading } from '@element-plus/icons-vue'
+import { LoaderCircle as Loading } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import QuickCommitButton from './QuickCommitButton.vue'
 import QuickPushButton from './QuickPushButton.vue'

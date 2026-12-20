@@ -17,7 +17,7 @@
 import { $t } from '@/lang/static'
 import { useGitStore } from '@stores/gitStore'
 import { computed } from 'vue'
-import { DeleteFilled } from '@element-plus/icons-vue'
+import { Trash as DeleteFilled } from 'kubai-icons-vue/line'
 import { ElMessageBox } from 'element-plus'
 import IconButton from '@components/IconButton.vue'
 

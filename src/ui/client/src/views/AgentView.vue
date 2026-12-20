@@ -26,7 +26,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, defineComponent, h } from 'vue'
 import { $t } from '@/lang/static'
 import { ElIcon } from 'element-plus'
-import { Loading } from '@element-plus/icons-vue'
+import { LoaderCircle as Loading } from 'kubai-icons-vue/line'
 import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
 import type { PresetQuestion, FileSpaceOption } from 'zen-ai-chat-ui'
 import 'zen-ai-chat-ui/style.css'

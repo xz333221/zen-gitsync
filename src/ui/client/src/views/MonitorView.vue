@@ -17,7 +17,7 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { $t } from '@/lang/static'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Refresh, Search } from '@element-plus/icons-vue'
+import { RotateCw as Refresh, Search } from 'kubai-icons-vue/line'
 import { useMonitorStore } from '@/stores/monitorStore'
 import type { PortEntry } from '@/stores/monitorStore'
 

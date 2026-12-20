@@ -34,7 +34,7 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { RotateCw as Refresh, ChevronRight, LoaderCircle } from 'kubai-icons-vue/line'
 import IconButton from '@components/IconButton.vue'
 import SvgIcon from '@components/SvgIcon/index.vue'
 import { $t } from '@/lang/static'
@@ -108,11 +108,7 @@ onMounted(() => {
   <div class="startup-ai-panel">
     <div class="panel-header accordion-header" @click="toggleCollapsed">
       <div class="header-left">
-        <el-icon class="accordion-chevron" :class="{ 'is-collapsed': collapsed }">
-          <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-            <path fill="currentColor" d="M340.864 149.312a30.592 30.592 0 0 0 0 42.752L652.736 512 340.864 831.872a30.592 30.592 0 0 0 0 42.752 29.12 29.12 0 0 0 41.728 0L714.24 534.336a32 32 0 0 0 0-44.672L382.592 149.376a29.12 29.12 0 0 0-41.728 0z"/>
-          </svg>
-        </el-icon>
+        <el-icon class="accordion-chevron" :class="{ 'is-collapsed': collapsed }"><ChevronRight /></el-icon>
         <svg-icon icon-class="g-ai" class-name="ai-icon" />
         <span class="panel-title">{{ $t('@NPM02:AI 启动建议') }}</span>
         <span v-if="status === 'done'" class="panel-count">{{ launchedIds.size }}/{{ suggestions.length }}</span>
@@ -138,9 +134,7 @@ onMounted(() => {
 
       <div v-else-if="status === 'loading'" class="state-box">
         <el-icon class="is-loading state-spinner">
-          <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-            <path fill="currentColor" d="M512 64a32 32 0 0 1 32 32v192a32 32 0 0 1-64 0V96a32 32 0 0 1 32-32zm0 640a32 32 0 0 1 32 32v192a32 32 0 1 1-64 0V736a32 32 0 0 1 32-32zm448-192a32 32 0 0 1-32 32H736a32 32 0 1 1 0-64h192a32 32 0 0 1 32 32zm-640 0a32 32 0 0 1-32 32H96a32 32 0 0 1 0-64h192a32 32 0 0 1 32 32z"/>
-          </svg>
+          <LoaderCircle />
         </el-icon>
         <p class="state-text">{{ $t('@NPM02:正在分析这个项目的启动方式…') }}</p>
       </div>

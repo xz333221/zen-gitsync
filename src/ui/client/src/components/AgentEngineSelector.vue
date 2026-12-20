@@ -64,7 +64,7 @@
 import { computed, ref } from 'vue'
 import { $t } from '@/lang/static'
 import { ElIcon, ElDropdown, ElDropdownMenu, ElDropdownItem } from 'element-plus'
-import { ArrowDown, Check } from '@element-plus/icons-vue'
+import { ArrowDown, Check } from 'kubai-icons-vue/line'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import type { ToolId } from '@/stores/toolsStore'
 import {

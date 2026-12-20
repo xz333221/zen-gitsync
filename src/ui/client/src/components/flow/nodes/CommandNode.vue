@@ -15,7 +15,7 @@
   -->
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Monitor, Folder } from '@element-plus/icons-vue'
+import { Monitor, Folder } from 'kubai-icons-vue/line'
 import { useConfigStore } from '@stores/configStore'
 import type { FlowNodeData } from '../FlowOrchestrationWorkspace.vue'
 import { $t } from '@/lang/static'

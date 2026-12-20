@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { $t } from '@/lang/static'
-import { Plus, Close, DocumentAdd, Folder, ArrowDown, ArrowRight, CopyDocument } from '@element-plus/icons-vue'
+import { Plus, X as Close, FilePlus as DocumentAdd, Folder, ArrowDown, ArrowRight, Copy as CopyDocument } from 'kubai-icons-vue/line'
 import type { Task } from '@/types/workbench'
 import { useWorkbenchProjectGroups } from '@/composables/useWorkbenchProjectGroups'
 import { canonicalProjectPath } from '@/utils/path'

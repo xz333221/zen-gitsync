@@ -14,9 +14,9 @@
   ~ limitations under the License.
   -->
 <script setup lang="ts">
+import { Bot } from 'kubai-icons-vue/line'
 import { computed } from "vue";
 import { ElTooltip } from "element-plus";
-import SvgIcon from "@components/SvgIcon/index.vue";
 import { $t } from '@/lang/static';
 import { useGitStore } from "@stores/gitStore";
 import { useConfigStore } from "@stores/configStore";
@@ -158,10 +158,7 @@ function handleClick() {
           <!-- message-chatbot（Tabler icons，MIT）：2026-10-16 由它替换三连闪光
                ai-commit.svg —— 与「AI 功能不用星星/闪光」的既定偏好对齐；
                颜色交给样式层（描边档跟随 --role-ai-ink），别再写死行内白 -->
-          <svg-icon
-            class="one-ai-push-icon"
-            icon-class="message-chatbot"
-          />
+          <Bot class="one-ai-push-icon" size="1em" />
           <div class="one-ai-push-text">
             <span class="one-ai-push-title">{{ buttonTitle }}</span>
             <span v-if="from === 'form'" class="one-ai-push-desc">{{ buttonDesc }}</span>

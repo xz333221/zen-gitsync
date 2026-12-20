@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { ref, watch, computed, h } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Folder, Refresh, Loading, FolderAdd } from '@element-plus/icons-vue'
+import { Folder, RotateCw as Refresh, LoaderCircle as Loading, FolderPlus as FolderAdd } from 'kubai-icons-vue/line'
 
 export interface PackageFile {
   path: string

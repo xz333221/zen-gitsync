@@ -18,7 +18,7 @@ import { $t } from '@/lang/static'
 import { ref } from 'vue'
 import { useGitStore } from '@stores/gitStore'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Sell, Delete, Upload, InfoFilled, Refresh } from '@element-plus/icons-vue'
+import { Tag as Sell, Trash as Delete, Upload, Info as InfoFilled, RotateCw as Refresh } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue'
 
 // 定义props

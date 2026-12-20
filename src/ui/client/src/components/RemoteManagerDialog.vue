@@ -17,10 +17,7 @@
 import { $t } from '@/lang/static'
 import { ref, computed, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  Plus, Upload, EditPen, Setting, Delete,
-  CircleCheck, CircleClose, Connection, Loading
-} from '@element-plus/icons-vue'
+import { Plus, Upload, Pencil as EditPen, Settings as Setting, Trash as Delete, CircleCheck, CircleX as CircleClose, Cable as Connection, LoaderCircle as Loading, FolderGit, GitBranch } from 'kubai-icons-vue/line'
 import { useGitStore, type RemoteInfo } from '@stores/gitStore'
 import CommonDialog from '@components/CommonDialog.vue'
 import GitCommandPreview from '@components/GitCommandPreview.vue'
@@ -282,7 +279,7 @@ watch(visible, (v) => {
       <!-- 说明卡片 -->
       <div class="rm-hero">
         <div class="rm-hero__icon">
-          <svg-icon icon-class="remote-repo" />
+          <FolderGit size="1em" />
         </div>
         <div class="rm-hero__text">
           <h4>{{ $t('@RMT01:管理多个远程仓库') }}</h4>
@@ -389,7 +386,7 @@ watch(visible, (v) => {
                   size="small"
                   @click="openRename(r)"
                 >
-                  <svg-icon icon-class="git-branch" />
+                  <GitBranch size="1em" />
                 </IconButton>
                 <IconButton
                   :tooltip="$t('@RMT01:删除')"

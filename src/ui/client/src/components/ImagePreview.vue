@@ -22,7 +22,7 @@
  */
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElIcon } from 'element-plus'
-import { ZoomIn, ZoomOut, Refresh, FullScreen } from '@element-plus/icons-vue'
+import { ZoomIn, ZoomOut, RotateCw as Refresh, Fullscreen as FullScreen } from 'kubai-icons-vue/line'
 import { getRawFileUrl } from '@/utils/fileKind'
 
 interface Props {

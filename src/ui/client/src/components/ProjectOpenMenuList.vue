@@ -37,7 +37,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { CopyDocument, FolderOpened, Monitor, Promotion } from '@element-plus/icons-vue'
+import { Copy as CopyDocument, FolderOpen as FolderOpened, Monitor, Send as Promotion } from 'kubai-icons-vue/line'
 import SvgIcon from '@components/SvgIcon/index.vue'
 import ToolInstallDialog from '@components/ToolInstallDialog.vue'
 import claudeCodeIcon from '@/assets/icons/svg/claudecode-color.svg'

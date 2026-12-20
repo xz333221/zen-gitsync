@@ -170,7 +170,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Document, Refresh } from '@element-plus/icons-vue'
+import { FileText as Document, RotateCw as Refresh } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import { statusLabel, statusColor } from '@/utils/jobStatus'
 import type { JobFull, JobsConfig, JobsListResponse, JobStatus } from '@/types/workbench'

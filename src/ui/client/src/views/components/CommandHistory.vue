@@ -17,7 +17,7 @@
 import { $t } from '@/lang/static'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Delete, CopyDocument, ArrowDown, ArrowUp, Loading, Search } from '@element-plus/icons-vue';
+import { Trash as Delete, Copy as CopyDocument, ArrowDown, ArrowUp, LoaderCircle as Loading, Search } from 'kubai-icons-vue/line'
 import { useGitStore } from '@stores/gitStore';
 import CommonDialog from '@/components/CommonDialog.vue';
 import IconButton from '@/components/IconButton.vue';

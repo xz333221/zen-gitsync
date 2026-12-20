@@ -19,7 +19,7 @@ import { ref } from 'vue'
 import { useConfigStore } from '@stores/configStore'
 import { useGitStore } from '@stores/gitStore'
 import { ElMessage } from 'element-plus'
-import { Edit, Check, Warning } from '@element-plus/icons-vue'
+import { Pencil as Edit, Check, TriangleAlert as Warning, LoaderCircle } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue'
 import IconButton from '@components/IconButton.vue'
 
@@ -225,11 +225,7 @@ defineExpose({ openConfigEditor })
               @click="saveFullConfig"
             >
               <el-icon v-if="!configEditorSaving"><Check /></el-icon>
-              <el-icon v-else class="is-loading">
-                <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-                  <path fill="currentColor" d="M512 64a32 32 0 0 1 32 32v192a32 32 0 0 1-64 0V96a32 32 0 0 1 32-32zm0 640a32 32 0 0 1 32 32v192a32 32 0 1 1-64 0V736a32 32 0 0 1 32-32zm448-192a32 32 0 0 1-32 32H736a32 32 0 1 1 0-64h192a32 32 0 0 1 32 32zm-640 0a32 32 0 0 1-32 32H96a32 32 0 0 1 0-64h192a32 32 0 0 1 32 32z" />
-                </svg>
-              </el-icon>
+              <el-icon v-else class="is-loading"><LoaderCircle /></el-icon>
               <span>{{ $t('@76872:保存配置') }}</span>
             </button>
           </div>

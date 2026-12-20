@@ -17,21 +17,7 @@
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { $t } from '@/lang/static'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Connection,
-  Document,
-  Delete,
-  CopyDocument,
-  Expand,
-  Fold,
-  RefreshLeft,
-  VideoPlay,
-  Warning
-} from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, ArrowRight, Check, Cable as Connection, FileText as Document, Trash as Delete, Copy as CopyDocument, Expand, PanelLeftClose as Fold, RotateCcw as RefreshLeft, Play as VideoPlay, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import AttachmentZone from '@components/AttachmentZone.vue'
 import { ChatInput, ChatContainer } from 'zen-ai-chat-ui'
 import type { ChatMessage } from 'zen-ai-chat-ui'

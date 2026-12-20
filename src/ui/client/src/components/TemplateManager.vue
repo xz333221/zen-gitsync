@@ -17,7 +17,7 @@
 import { $t } from '@/lang/static'
 import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Edit } from '@element-plus/icons-vue'
+import { Pencil as Edit, Pin } from 'kubai-icons-vue/line'
 import { useConfigStore } from '@stores/configStore'
 import CommonDialog from '@components/CommonDialog.vue'
 
@@ -283,7 +283,7 @@ defineExpose({
                   :disabled="index === 0"
                   title="置顶"
                 >
-                  <svg-icon icon-class="pin" class-name="pin-icon" />
+                  <Pin class="pin-icon" size="1em" />
                 </el-button>
                 <el-button type="primary" size="small" @click="useTemplate(template)">{{ $t('@60CAC:使用') }}</el-button>
                 <el-button 
@@ -319,7 +319,7 @@ defineExpose({
                     :disabled="index === 0"
                     title="置顶"
                   >
-                    <svg-icon icon-class="pin" class-name="pin-icon" />
+                    <Pin class="pin-icon" size="1em" />
                   </el-button>
                   <el-button type="primary" size="small" @click="useTemplate(template)">{{ $t('@60CAC:使用') }}</el-button>
                   <el-button 

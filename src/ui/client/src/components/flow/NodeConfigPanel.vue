@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Clock, DocumentAdd, Link, Folder, Select, Plus, Delete, Minus } from '@element-plus/icons-vue'
+import { Clock, FilePlus as DocumentAdd, Link, Folder, Check as Select, Plus, Trash as Delete, Minus, Terminal } from 'kubai-icons-vue/line'
 import { useConfigStore, type OrchestrationStep, type NodeOutputRef, type NodeInput, type CodeNodeInput, type CodeNodeOutputParam, type ConditionBranch, type ConditionRule, type UserInputParam } from '@stores/configStore'
 import type { FlowNode, FlowEdge } from './FlowOrchestrationWorkspace.vue'
 import CommonDialog from '@components/CommonDialog.vue'
@@ -25,7 +25,6 @@ import NodeInputConfig from './NodeInputConfig.vue'
 import CodeNodeInputConfig from './CodeNodeInputConfig.vue'
 import UserInputParamConfig from './UserInputParamConfig.vue'
 import ParamListContainer from './ParamListContainer.vue'
-import SvgIcon from '@components/SvgIcon/index.vue'
 import type { CustomCommand } from '@components/CustomCommandManager.vue'
 import type { PackageFile } from '@components/PackageJsonSelector.vue'
 import { extractVariables } from '@/utils/commandParser'
@@ -1181,7 +1180,7 @@ function saveConfig() {
       <!-- 命令节点配置 -->
       <div v-if="node?.type === 'command'" class="config-section">
         <div class="section-title">
-          <el-icon><svg-icon icon-class="custom-cmd" /></el-icon>
+          <el-icon><Terminal /></el-icon>
           {{ $t('@NODECFG:命令配置') }}
           <el-button
             type="primary"

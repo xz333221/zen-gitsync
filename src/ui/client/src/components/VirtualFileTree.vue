@@ -21,7 +21,7 @@
   浅拷贝，所以它不会自己递归；展开/折叠改的是行里的 `source`（真节点）。
 -->
 <script setup lang="ts">
-import { ArrowDown } from '@element-plus/icons-vue'
+import { ArrowDown } from 'kubai-icons-vue/line'
 import TreeNodeItem from './TreeNodeItem.vue'
 import { useVirtualWindow } from '@/composables/useVirtualWindow'
 import type { TreeNode } from '@/utils/fileTree'

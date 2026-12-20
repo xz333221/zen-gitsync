@@ -29,7 +29,7 @@
 -->
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { FolderOpened } from '@element-plus/icons-vue'
+import { FolderOpen as FolderOpened } from 'kubai-icons-vue/line'
 import CommonDialog from '@components/CommonDialog.vue'
 import { FilePickerModal as FilePicker } from 'local-file-picker/client'
 import { storeToRefs } from 'pinia'

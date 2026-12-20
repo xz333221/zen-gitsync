@@ -19,7 +19,7 @@ import { useAgentIdentity } from '@/composables/useAgentIdentity'
 import CommonDialog from "@components/CommonDialog.vue";
 import { FilePickerModal as FilePicker } from 'local-file-picker/client';
 import { ElMessage, ElMessageBox, ElPopover } from "element-plus";
-import { Folder, Clock, Warning } from "@element-plus/icons-vue";
+import { Folder, Clock, TriangleAlert as Warning, LoaderCircle } from 'kubai-icons-vue/line'
 import { ref, computed, onMounted, onBeforeUnmount } from "vue";
 import { useConfigStore } from "@/stores/configStore";
 import { useGitStore } from "@/stores/gitStore";
@@ -1431,14 +1431,7 @@ function onBrowserSelect(path: string) {
             :disabled="isChangingDirectory"
           >
             <el-icon v-if="!isChangingDirectory"><Folder /></el-icon>
-            <el-icon class="is-loading" v-else>
-              <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-                <path
-                  fill="currentColor"
-                  d="M512 64a32 32 0 0 1 32 32v192a32 32 0 0 1-64 0V96a32 32 0 0 1 32-32zm0 640a32 32 0 0 1 32 32v192a32 32 0 1 1-64 0V736a32 32 0 0 1 32-32zm448-192a32 32 0 0 1-32 32H736a32 32 0 1 1 0-64h192a32 32 0 0 1 32 32zm-640 0a32 32 0 0 1-32 32H96a32 32 0 0 1 0-64h192a32 32 0 0 1 32 32z"
-                />
-              </svg>
-            </el-icon>
+            <el-icon class="is-loading" v-else><LoaderCircle /></el-icon>
             <span>{{ $t('@67CE7:切换') }}</span>
           </button>
           <button

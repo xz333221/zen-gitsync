@@ -15,7 +15,7 @@
   -->
 <script setup lang="ts">
 import { computed } from 'vue'
-import { CircleCloseFilled } from '@element-plus/icons-vue'
+import { CircleX as CircleCloseFilled } from 'kubai-icons-vue/line'
 import { Handle, Position } from '@vue-flow/core'
 
 const props = withDefaults(defineProps<{

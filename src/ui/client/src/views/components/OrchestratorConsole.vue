@@ -29,7 +29,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { $t } from '@/lang/static'
-import { Promotion, Expand, Fold, Refresh, ArrowDown, ArrowRight, LocationInformation, Warning } from '@element-plus/icons-vue'
+import { Send as Promotion, Expand, PanelLeftClose as Fold, RotateCw as Refresh, ArrowDown, ArrowRight, MapPin as LocationInformation, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import type {
   Attachment,
   ProgressReport,

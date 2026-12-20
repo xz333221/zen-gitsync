@@ -17,7 +17,7 @@
 import { $t } from '@/lang/static'
 import { ref, computed } from 'vue'
 import { useGitStore } from '@stores/gitStore'
-import { RefreshRight, Download, Connection, Edit, InfoFilled } from '@element-plus/icons-vue'
+import { RotateCw as RefreshRight, Download, Cable as Connection, Pencil as Edit, Info as InfoFilled } from 'kubai-icons-vue/line'
 import IconButton from '@components/IconButton.vue'
 import StageButton from '@/components/buttons/StageButton.vue'
 import UnstageAllButton from '@/components/buttons/UnstageAllButton.vue'

@@ -37,12 +37,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { $t } from '@/lang/static'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import {
-  Delete,
-  FolderOpened,
-  MoreFilled,
-} from '@element-plus/icons-vue'
-import SvgIcon from '@components/SvgIcon/index.vue'
+import { Trash as Delete, FolderOpen as FolderOpened, MoreHorizontal as MoreFilled, GitBranch } from 'kubai-icons-vue/line'
 import ProjectOpenMenuList from '@components/ProjectOpenMenuList.vue'
 import { useIconFallback } from '@/composables/useIconFallback'
 // 「打开文件夹」那一键直达仍走这个 composable（端点映射与顶栏目录选择器共用一份）；
@@ -497,11 +492,7 @@ async function confirmRemove(p: ProjectSummary) {
             <template v-else>
               <!-- gitLine 为空即"不是 Git 仓库"：不给文字，也不给图标 -->
               <span v-if="gitLine(p)" class="proj-item__branch">
-                <svg-icon
-                  v-if="hasBranchIcon(p)"
-                  icon-class="git-branch"
-                  class-name="proj-item__branch-icon"
-                />
+                <GitBranch v-if="hasBranchIcon(p)" class="proj-item__branch-icon" size="1em" />
                 <span class="proj-item__branch-name">{{ gitLine(p) }}</span>
               </span>
               <span v-if="p.git && p.git.ahead > 0" class="proj-chip proj-chip--ahead">↑{{ p.git.ahead }}</span>

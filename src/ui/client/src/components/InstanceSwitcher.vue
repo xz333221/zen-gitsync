@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { computed, ref, onBeforeUnmount } from 'vue'
 import { ElDropdown, ElDropdownMenu, ElDropdownItem, ElIcon, ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, Close, Loading } from '@element-plus/icons-vue'
+import { ArrowDown, X as Close, LoaderCircle as Loading } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import { useInstancesStore } from '@/stores/instancesStore'
 import { getFolderNameFromPath } from '@/utils/path'

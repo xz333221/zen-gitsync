@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { ElTooltip, ElMessage } from "element-plus";
-import { Position } from "@element-plus/icons-vue";
+import { MapPin as Position } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static';
 import { useGitStore } from "@stores/gitStore";
 import { useConfigStore } from "@stores/configStore";

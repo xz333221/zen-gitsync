@@ -35,7 +35,7 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { RotateCw as Refresh } from 'kubai-icons-vue/line'
 import IconButton from '@components/IconButton.vue'
 import { $t } from '@/lang/static'
 

@@ -15,7 +15,7 @@
   -->
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, FullScreen, Loading, Memo, Refresh, Warning } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, Fullscreen as FullScreen, LoaderCircle as Loading, Notebook as Memo, RotateCw as Refresh, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import MarkdownPreview from '@/components/MarkdownPreview.vue'
 import { $t } from '@/lang/static'
 import { useConfigStore } from '@stores/configStore'

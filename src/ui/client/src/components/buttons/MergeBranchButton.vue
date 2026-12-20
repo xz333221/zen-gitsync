@@ -17,12 +17,11 @@
 import { $t } from '@/lang/static'
 import { ref, computed, watch } from 'vue'
 import { useGitStore } from '@stores/gitStore'
-import { Setting, Loading, InfoFilled, DocumentCopy } from '@element-plus/icons-vue'
+import { Settings as Setting, LoaderCircle as Loading, Info as InfoFilled, Copy as DocumentCopy, GitMerge } from 'kubai-icons-vue/line'
 import { ElMessage } from 'element-plus'
 import CommonDialog from '@components/CommonDialog.vue'
 import GitCommandPreview from '@components/GitCommandPreview.vue'
 import IconButton from '@components/IconButton.vue'
-import SvgIcon from '@components/SvgIcon/index.vue'
 
 // 定义props
 interface Props {
@@ -204,7 +203,7 @@ async function handleMergeBranch() {
       @click="openMergeDialog"
     >
       <el-icon v-if="gitStore.isGitMerging" class="is-loading"><Loading /></el-icon>
-      <svg-icon v-else icon-class="git-merge" />
+      <GitMerge v-else size="1em" />
     </IconButton>
     <el-button
       v-else
@@ -234,7 +233,7 @@ async function handleMergeBranch() {
         <!-- 功能说明卡片 -->
         <div class="merge-info-card">
           <div class="info-icon">
-            <svg-icon icon-class="git-merge" />
+            <GitMerge size="1em" />
           </div>
           <div class="info-content">
             <h4>{{ $t('@76872:合并分支到当前分支') }}</h4>

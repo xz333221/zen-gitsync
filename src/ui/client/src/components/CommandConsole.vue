@@ -15,7 +15,7 @@
   -->
 <script setup lang="ts">
 import { ref, onMounted, onActivated, onDeactivated, watch, onUnmounted, nextTick, computed, defineAsyncComponent } from 'vue';
-import { ArrowDown, VideoPlay, Loading, Close, Position, Monitor, Document, Timer, Ticket, Delete, RefreshRight, Folder } from '@element-plus/icons-vue';
+import { ArrowDown, Play as VideoPlay, LoaderCircle as Loading, X as Close, MapPin as Position, Monitor, FileText as Document, Timer, Ticket, Trash as Delete, RotateCw as RefreshRight, Folder, Check } from 'kubai-icons-vue/line'
 import { ElMessage, ElMessageBox } from 'element-plus';
 import IconButton from '@components/IconButton.vue';
 import EmptyState from '@components/EmptyState.vue';
@@ -2684,11 +2684,7 @@ onActivated(() => {
                 }"
               >
                 <div class="step-indicator">
-                  <el-icon v-if="index < currentStepIndex" class="step-icon-check">
-                    <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
-                      <path fill="currentColor" d="M406.656 706.944L195.84 496.256a32 32 0 1 0-45.248 45.248l256 256 512-512a32 32 0 0 0-45.248-45.248L406.592 706.944z"/>
-                    </svg>
-                  </el-icon>
+                  <el-icon v-if="index < currentStepIndex" class="step-icon-check"><Check /></el-icon>
                   <el-icon v-else-if="step.type === 'wait'" class="step-type-icon">
                     <Timer />
                   </el-icon>

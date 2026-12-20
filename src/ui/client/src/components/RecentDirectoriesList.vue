@@ -37,7 +37,7 @@
 // 目录家族文案(原 RecentProjectsList.vue 同样复用),不为此新建命名空间。
 import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Delete, DocumentCopy, Loading, Search } from "@element-plus/icons-vue";
+import { Trash as Delete, Copy as DocumentCopy, LoaderCircle as Loading, Search } from 'kubai-icons-vue/line'
 import { $t } from "@/lang/static";
 import { getFolderNameFromPath } from "@/utils/path";
 import { oncePerLoad } from "@/utils/oncePerLoad";

@@ -30,7 +30,7 @@
   刷新为什么是"逐目录 + 要联网",看 RecentDirectoriesList.vue 里 refreshAllGitStates 的注释。
 -->
 <script setup lang="ts">
-import { Refresh } from "@element-plus/icons-vue";
+import { RotateCw as Refresh } from 'kubai-icons-vue/line'
 
 const props = withDefaults(defineProps<{
   /** 按钮文案,由调用方算好:空闲「刷新全部」/ 刷新中「刷新中 3/18」 */

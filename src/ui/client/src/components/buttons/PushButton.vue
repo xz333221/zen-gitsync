@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { $t } from '@/lang/static'
 import { computed, ref } from 'vue'
-import { Upload, ArrowDown } from '@element-plus/icons-vue'
+import { Upload, ArrowDown } from 'kubai-icons-vue/line'
 import { useGitStore } from '@stores/gitStore'
 import PushProgressModal from '@components/PushProgressModal.vue'
 
