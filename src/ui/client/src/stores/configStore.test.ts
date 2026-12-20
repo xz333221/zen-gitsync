@@ -215,6 +215,35 @@ describe('configStore 预设提示词（agentPresetPrompts）', () => {
     // 以回执为准：空对象照收（= 全部板块恢复内置）
     expect(store.agentPresetPromptsByView).toEqual({})
   })
+
+  test('agentPresetMode：默认 default；load 读 ai（脏值回落）；保存时进 body 并以回执回写', async () => {
+    stubFetch({})
+    let store = useConfigStore()
+    await store.loadConfig()
+    expect(store.agentPresetMode).toBe('default')
+
+    setActivePinia(createPinia())
+    stubFetch({ agentPresetMode: 'ai' })
+    store = useConfigStore()
+    await store.loadConfig()
+    expect(store.agentPresetMode).toBe('ai')
+
+    setActivePinia(createPinia())
+    stubFetch({ agentPresetMode: 'bogus' })
+    store = useConfigStore()
+    await store.loadConfig()
+    expect(store.agentPresetMode).toBe('default')
+
+    setActivePinia(createPinia())
+    stubFetch({}, { success: true, agentPresetMode: 'ai' })
+    store = useConfigStore()
+    await store.loadConfig()
+    const ok = await store.saveAiSettings({ agentPresetMode: 'ai' })
+    expect(ok).toBe(true)
+    const saveCall = vi.mocked(fetch).mock.calls.find(c => c[0] === '/api/config/save-ai-settings')
+    expect(JSON.parse(String(saveCall![1]?.body))).toEqual({ agentPresetMode: 'ai' })
+    expect(store.agentPresetMode).toBe('ai')
+  })
 })
 
 // 派发优先级 + 主动派活开关：两个都存 ui 段（顶层未知键会被 saveConfig 吞进项目级）。

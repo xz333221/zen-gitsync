@@ -335,6 +335,30 @@ describe('isConversationSearchInput · 与组件库的 DOM 契约', () => {
   })
 })
 
+describe('buildConversationItems · 文件空间徽标', () => {
+  test('会话带 fileSpace 时映射成项目展示项；未设定不产 fileSpace 字段', () => {
+    const items = buildConversationItems(
+      [
+        { sessionId: 's1', title: '带空间', updatedAt: '2026-12-20T01:00:00.000Z', messageCount: 2, fileSpace: 'D:\\ws\\blog' },
+        { sessionId: 's2', title: '未设定', updatedAt: '2026-12-20T01:00:00.000Z', messageCount: 1 },
+      ],
+      () => false,
+      null,
+      [{ value: 'D:\\ws\\blog', label: 'blog', title: 'D:\\ws\\blog', icon: '/blog.ico' }]
+    )
+    expect(items[0].fileSpace).toEqual({ label: 'blog', title: 'D:\\ws\\blog', icon: '/blog.ico' })
+    expect('fileSpace' in items[1]).toBe(false)
+  })
+
+  test('项目清单找不到该路径时用路径末段兜底展示', () => {
+    const items = buildConversationItems(
+      [{ sessionId: 's1', title: '旧项目', updatedAt: '2026-12-20T01:00:00.000Z', messageCount: 2, fileSpace: 'D:\\ws\\legacy-app' }],
+      () => false
+    )
+    expect(items[0].fileSpace).toEqual({ label: 'legacy-app', title: 'D:\\ws\\legacy-app' })
+  })
+})
+
 // 真挂一次组件库的 ConversationList：搜索框到底是不是 `input[type=search]`、
 // input 事件会不会冒泡到宿主容器 —— 这两条是整个正文检索的接线前提。
 // 判据写错时不会报错、只会静默退回"只搜标题"，所以用真组件钉住，不靠读源码。

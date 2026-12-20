@@ -20,6 +20,7 @@ const agent = vi.hoisted(() => ({
   loadSessions: null as any,
   // 发送：onSend 的 openFilePath 注入与 askQuestion 都要断到它身上
   sendMessage: null as any,
+  setCurrentFileSpace: null as any,
   // 排队：条带上的移除 / 立即发送要真的转到 composable 上
   removeQueuedMessage: null as any,
   flushQueued: null as any,
@@ -51,6 +52,7 @@ vi.mock('@/composables/useAgentChat', async () => {
   agent.newSession = vi.fn()
   agent.loadSessions = vi.fn().mockResolvedValue(undefined)
   agent.sendMessage = vi.fn()
+  agent.setCurrentFileSpace = vi.fn().mockResolvedValue(undefined)
   agent.removeQueuedMessage = vi.fn()
   agent.flushQueued = vi.fn()
   agent.currentEngine = ref('gai')
@@ -69,6 +71,8 @@ vi.mock('@/composables/useAgentChat', async () => {
       sessionSearchLoading: ref(false),
       onConversationSearchInput: vi.fn(),
       currentSessionId: ref('s1'),
+      currentFileSpace: ref(''),
+      setCurrentFileSpace: agent.setCurrentFileSpace,
       messages: ref([]),
       // 展示用（正文本机图片路径改写后的那份）；mock 形状同真实 store
       displayMessages: ref([]),
@@ -106,7 +110,7 @@ vi.mock('zen-ai-chat-ui', async () => {
   return {
     ChatContainer: {
       name: 'ChatContainer',
-      props: ['messages', 'generating', 'disabled', 'allowQueue', 'queued', 'queuePaused', 'queueLabels', 'placeholder', 'theme', 'showInput', 'presetQuestions'],
+      props: ['messages', 'generating', 'disabled', 'allowQueue', 'queued', 'queuePaused', 'queueLabels', 'placeholder', 'theme', 'showInput', 'presetQuestions', 'fileSpace', 'fileSpaces', 'fileSpaceLabels', 'presetLoading', 'presetLoadingText'],
       // 受控草稿：面板一旦被卸载重建，这份状态就归零 ——
       // 「切 Tab 不丢草稿」的回归用例靠它判"确实没被卸载"（不是靠对象引用巧合）。
       setup() {
@@ -161,6 +165,9 @@ const configState = vi.hoisted(() => ({
   // 真实 store 初始值就是空数组（ref<ModelInfo[]>([])），形状保持一致。
   models: [] as { name?: string; model?: string; isDefault?: boolean }[],
   agentPresetPrompts: [] as { id: string; label: string; prompt: string }[],
+  agentPresetPromptsByView: {} as Record<string, { id: string; label: string; prompt: string }[]>,
+  agentPresetMode: 'default' as 'default' | 'ai',
+  locale: 'zh-CN',
   // 派发设置（底栏只读链条 / 派发开关都读它）。缺这一段会在渲染时炸。
   ui: {
     dispatchExecutorPriority: [] as string[],
@@ -200,6 +207,8 @@ beforeEach(() => {
   agent.pickEngine.mockClear()
   agent.sendMessage.mockClear()
   configState.agentPresetPrompts = []
+  configState.agentPresetPromptsByView = {}
+  configState.agentPresetMode = 'default'
   sched.handler = null
   sched.disposed = 0
 })
@@ -468,6 +477,53 @@ describe('AgentView 生成中排队（接线）', () => {
 
     expect(agent.removeQueuedMessage).toHaveBeenCalledWith('q1')
     expect(agent.flushQueued).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AgentView 文件空间（文件空间选择与 AI 建议卡）', () => {
+  it('透传 fileSpace / fileSpaces / 文案；选择后调用 setCurrentFileSpace', async () => {
+    const w = mountView()
+    await nextTick()
+    const chat = w.findComponent({ name: 'ChatContainer' })
+    expect(chat.props('fileSpace')).toBe('')
+    expect(Array.isArray(chat.props('fileSpaces'))).toBe(true)
+    await chat.vm.$emit('update:fileSpace', 'D:\\ws\\blog')
+    expect(agent.setCurrentFileSpace).toHaveBeenCalledWith('D:\\ws\\blog')
+  })
+
+  it('Agent 生成模式：欢迎页拿到带 fileSpace 的 AI 建议卡', async () => {
+    configState.agentPresetMode = 'ai'
+    const fetchMock = vi.fn(async (url: string) => {
+      const payload = String(url).includes('/api/agent/preset-suggestions')
+        ? {
+            success: true,
+            suggestions: [
+              {
+                id: 'ai-1',
+                label: '补博客测试',
+                prompt: '给博客补一轮回归测试',
+                fileSpace: { value: 'D:\\ws\\blog', label: 'blog', title: 'D:\\ws\\blog' }
+              }
+            ]
+          }
+        : { success: true, projects: [] }
+      return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const originalFetch = globalThis.fetch
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const w = mountView()
+      await nextTick()
+      await new Promise(r => setTimeout(r, 0))
+      await nextTick()
+      const chat = w.findComponent({ name: 'ChatContainer' })
+      const qs = chat.props('presetQuestions') as Array<{ id: string; label: string; fileSpace?: { value: string; label: string } }>
+      expect(qs).toHaveLength(1)
+      expect(qs[0].label).toBe('补博客测试')
+      expect(qs[0].fileSpace).toEqual({ value: 'D:\\ws\\blog', label: 'blog', title: 'D:\\ws\\blog' })
+    } finally {
+      vi.stubGlobal('fetch', originalFetch)
+    }
   })
 })
 

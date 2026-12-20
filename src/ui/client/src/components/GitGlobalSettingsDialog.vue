@@ -708,16 +708,44 @@
             <div class="section-title model-section-title">
               <span>{{ $t('@42BB9:预设提示词') }}</span>
               <button
+                v-if="presetModeDraft === 'default'"
                 type="button"
                 class="add-model-btn"
                 :disabled="presetDraft.length >= PRESET_MAX"
                 @click="addPreset"
               >+ {{ $t('@42BB9:添加一条') }}</button>
             </div>
+            <!-- 提示词来源：默认（手工/内置预设）或 Agent 按最近对话生成（每条带文件空间） -->
+            <div class="preset-modes" role="group" :aria-label="$t('@42BB9:提示词来源')">
+              <button
+                type="button"
+                class="preset-mode"
+                :class="{ active: presetModeDraft === 'default' }"
+                :aria-pressed="presetModeDraft === 'default'"
+                @click="presetModeDraft = 'default'"
+              >{{ $t('@42BB9:默认提示词') }}</button>
+              <button
+                type="button"
+                class="preset-mode"
+                :class="{ active: presetModeDraft === 'ai' }"
+                :aria-pressed="presetModeDraft === 'ai'"
+                @click="presetModeDraft = 'ai'"
+              >{{ $t('@42BB9:Agent 生成') }}</button>
+            </div>
             <p class="preset-hint">
-              {{ $t('@42BB9:智能体欢迎页的快捷卡片，按板块分开配。「通用」是所有板块的兜底；单独给某个板块配一套后，只在该板块生效') }}
+              <template v-if="presetModeDraft === 'ai'">
+                {{ $t('@42BB9:Agent 生成：进入欢迎页时读取最近对话与项目清单，请模型生成带文件空间的快捷建议（哪个项目做什么）。没有可用模型或失败时自动退回默认提示词') }}
+              </template>
+              <template v-else>
+                {{ $t('@42BB9:智能体欢迎页的快捷卡片，按板块分开配。「通用」是所有板块的兜底；单独给某个板块配一套后，只在该板块生效') }}
+              </template>
             </p>
 
+            <p v-if="presetModeDraft === 'ai'" class="preset-hint">
+              {{ $t('@42BB9:下面的预设提示词会保留但暂不在欢迎页展示；切回「默认提示词」即可继续使用') }}
+            </p>
+
+            <template v-if="presetModeDraft === 'default'">
             <!-- 作用域切换：通用 + 各板块。有自定义的板块带一枚小圆点（不然得逐个点开才知道配过没） -->
             <div class="preset-scopes" role="tablist" :aria-label="$t('@42BB9:选择要配置的板块')">
               <button
@@ -810,6 +838,7 @@
                 {{ presetScope === '' ? $t('@42BB9:恢复通用默认') : $t('@42BB9:恢复本板块默认') }}
               </button>
             </div>
+            </template>
           </div>
         </div>
 
@@ -1402,6 +1431,8 @@ async function onReportIntervalChange(value: number) {
 const PRESET_MAX = 12
 /** 当前编辑的作用域：'' = 通用，其余 = 板块 id */
 const presetScope = ref('')
+/** 欢迎页快捷提示词来源草稿：'default'（预设提示词）| 'ai'（Agent 按最近对话生成） */
+const presetModeDraft = ref<'default' | 'ai'>('default')
 /** 各作用域的草稿（键同 presetScope）。没配过的作用域，草稿 = 那一套内置文案 */
 const presetDrafts = ref<Record<string, AgentPresetPrompt[]>>({})
 
@@ -1424,6 +1455,7 @@ function initPresetDraft() {
     drafts[id] = effectivePresetsFor(id).map(x => ({ ...x }))
   }
   presetDrafts.value = drafts
+  presetModeDraft.value = configStore.agentPresetMode === 'ai' ? 'ai' : 'default'
 }
 
 const presetDraft = computed<AgentPresetPrompt[]>(() => presetDrafts.value[presetScope.value] || [])
@@ -1437,7 +1469,8 @@ const presetScopeIsCustom = computed(() => savedPresetsFor(presetScope.value).le
 
 /** 草稿 vs 当前生效值（自定义或内置）—— 有差异 footer 才出现「保存设置」 */
 const presetDirty = computed(() =>
-  AGENT_PRESET_SCOPES.some(({ id }) =>
+  presetModeDraft.value !== (configStore.agentPresetMode === 'ai' ? 'ai' : 'default')
+  || AGENT_PRESET_SCOPES.some(({ id }) =>
     JSON.stringify(presetDrafts.value[id] || []) !== JSON.stringify(effectivePresetsFor(id))
   )
 )
@@ -2086,24 +2119,31 @@ async function handleSave() {  // 配置编辑 tab 单独处理
   // 预设提示词：草稿全量提交（按板块）。校验只拦"点了没反应"的坏数据（空条目），
   // 长度/条数上限由 input 的 maxlength 与后端归一化兜底。
   if (activeTab.value === 'ai-models') {
-    for (const scope of AGENT_PRESET_SCOPES) {
-      const draft = presetDrafts.value[scope.id] || []
-      const scopeName = $t(scope.labelKey)
-      if (draft.length === 0) {
-        ElMessage.warning($t('@42BB9:「{scope}」一条预设都没有 —— 想用回内置版本请点「恢复默认」，或先添加一条', { scope: scopeName }))
-        return
+    // 默认模式：校验草稿并提交预设；Agent 生成模式：只切来源，不把内置文案快照成自定义
+    if (presetModeDraft.value === 'default') {
+      for (const scope of AGENT_PRESET_SCOPES) {
+        const draft = presetDrafts.value[scope.id] || []
+        const scopeName = $t(scope.labelKey)
+        if (draft.length === 0) {
+          ElMessage.warning($t('@42BB9:「{scope}」一条预设都没有 —— 想用回内置版本请点「恢复默认」，或先添加一条', { scope: scopeName }))
+          return
+        }
+        if (draft.some(x => !x.label.trim() || !x.prompt.trim())) {
+          ElMessage.warning($t('@42BB9:「{scope}」有预设的标题或内容为空', { scope: scopeName }))
+          return
+        }
       }
-      if (draft.some(x => !x.label.trim() || !x.prompt.trim())) {
-        ElMessage.warning($t('@42BB9:「{scope}」有预设的标题或内容为空', { scope: scopeName }))
-        return
-      }
+      const payload = buildPresetsPayload()
+      const ok = await configStore.saveAiSettings({
+        agentPresetMode: 'default',
+        agentPresetPrompts: payload.agentPresetPrompts,
+        agentPresetPromptsByView: payload.agentPresetPromptsByView,
+      })
+      if (!ok) return
+    } else {
+      const ok = await configStore.saveAiSettings({ agentPresetMode: 'ai' })
+      if (!ok) return
     }
-    const payload = buildPresetsPayload()
-    const ok = await configStore.saveAiSettings({
-      agentPresetPrompts: payload.agentPresetPrompts,
-      agentPresetPromptsByView: payload.agentPresetPromptsByView,
-    })
-    if (!ok) return
     // 用 trim 后的值对齐草稿：否则"看着一样但还挂着 dirty"（末尾空格造成假差异），
     // footer 的保存按钮会一直杵在那儿
     initPresetDraft()
@@ -2936,6 +2976,39 @@ async function openSystemConfigFile() {
   color: var(--el-text-color-secondary);
   line-height: 1.6;
   margin: 0 0 10px;
+}
+
+/* 预设提示词来源切换：默认预设 / Agent 生成（与作用域标签同一套平铺语言） */
+.preset-modes {
+  display: inline-flex;
+  gap: 2px;
+  margin-bottom: 8px;
+    padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--bg-panel);
+}
+
+.preset-mode {
+  padding: 5px 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: var(--transition-ui-base);
+}
+
+.preset-mode:hover {
+  color: var(--color-primary);
+}
+
+.preset-mode.active {
+  background: var(--bg-container);
+  color: var(--color-primary);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
 }
 
 /* 作用域切换：一行平铺的文字标签，选中态只靠底色 + 主色文字（不画边框、不做胶囊） */

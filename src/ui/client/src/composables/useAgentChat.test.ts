@@ -107,6 +107,100 @@ function sessionMeta(sessionId: string, title: string) {
   }
 }
 
+
+// ── 文件空间（会话级可选工作区）────────────────────────────────
+describe('useAgentChat 文件空间', () => {
+  function metaWithSpace(sessionId: string, fileSpace = '') {
+    return {
+      sessionId,
+      title: '会话 ' + sessionId,
+      source: 'web',
+      cwd: 'C:/proj',
+      fileSpace,
+      model: '',
+      createdAt: '2026-09-01T00:00:00.000Z',
+      updatedAt: '2026-09-01T00:00:00.000Z',
+      messageCount: 1,
+      size: 0
+    }
+  }
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    const store = useConfigStore()
+    store.setCurrentDirectory('C:/proj')
+  })
+
+  test('新会话：默认未设定；选择后记草稿并随首次发送进请求体', async () => {
+    const streams: SseStream[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.startsWith('/api/agent/sessions?')) return json({ success: true, sessions: [] })
+      if (url === '/api/agent/chat') {
+        const s = makeSseStream()
+        streams.push(s)
+        return new Response(s.stream as unknown as BodyInit, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        })
+      }
+      return json({ success: true })
+    }))
+
+    const chat = useAgentChat()
+    chat.newSession()
+    expect(chat.currentFileSpace.value).toBe('')
+    await chat.setCurrentFileSpace('D:/ws/blog')
+    expect(chat.currentFileSpace.value).toBe('D:/ws/blog')
+
+    const sendPromise = chat.sendMessage('你好', [], { fileSpace: chat.currentFileSpace.value })
+    await flush()
+    streams[0].send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    streams[0].send({ type: 'done', content: '好' })
+    streams[0].close()
+    await sendPromise
+
+    const call = vi.mocked(fetch).mock.calls.find(([url]) => url === '/api/agent/chat')
+    const body = JSON.parse(String((call![1] as RequestInit).body))
+    expect(body.fileSpace).toBe('D:/ws/blog')
+    // meta 回来后本地乐观条目也带上文件空间（左栏徽标立刻有值）
+    expect(chat.sessions.value.find(x => x.sessionId === 'A')?.fileSpace).toBe('D:/ws/blog')
+  })
+
+  test('已有会话：setCurrentFileSpace 乐观更新并 PUT {fileSpace}；失败回滚', async () => {
+    let failPut = false
+    const putBodies: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/api/agent/sessions?')) {
+        return json({ success: true, sessions: [metaWithSpace('A', '')] })
+      }
+      if (url === '/api/agent/sessions/A' && (!init || !init.method || init.method === 'GET')) {
+        return json({ success: true, session: { ...metaWithSpace('A', ''), version: 1, messages: [] } })
+      }
+      if (url === '/api/agent/sessions/A' && init?.method === 'PUT') {
+        const body = JSON.parse(String(init.body))
+        putBodies.push(body)
+        if (failPut) return json({ success: false, error: 'disk full' })
+        return json({ success: true, session: { ...metaWithSpace('A', body.fileSpace) } })
+      }
+      return json({ success: true })
+    }))
+
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+    expect(chat.currentFileSpace.value).toBe('')
+
+    await chat.setCurrentFileSpace('D:/ws/blog')
+    expect(putBodies[0]).toEqual({ fileSpace: 'D:/ws/blog' })
+    expect(chat.currentFileSpace.value).toBe('D:/ws/blog')
+
+    // 保存失败要回滚界面值（不然列表显示新空间、服务器还是旧的）
+    failPut = true
+    await chat.setCurrentFileSpace('D:/ws/other')
+    expect(chat.currentFileSpace.value).toBe('D:/ws/blog')
+  })
+})
+
 describe('useAgentChat parallel sessions', () => {
   let chatStreams: SseStream[]
 

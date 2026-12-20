@@ -28,6 +28,7 @@ import { $t } from '@/lang/static'
 import { ElIcon } from 'element-plus'
 import { Loading } from '@element-plus/icons-vue'
 import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
+import type { PresetQuestion, FileSpaceOption } from 'zen-ai-chat-ui'
 import 'zen-ai-chat-ui/style.css'
 import { useConfigStore } from '@/stores/configStore'
 import { useGitStore } from '@/stores/gitStore'
@@ -35,7 +36,8 @@ import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
 import { useAgentIdentity } from '@/composables/useAgentIdentity'
-import { resolveAgentPresets } from '@/utils/agentPresets'
+import { useAgentFileSpaces, agentFileSpaceLabels } from '@/utils/agentFileSpaces'
+import { resolveAgentPresets, type AgentPresetPrompt } from '@/utils/agentPresets'
 import { subscribeScheduleEvents } from '@/utils/scheduleApi'
 import { subscribeAgentSessionEvents } from '@/utils/agentSessionEvents'
 import { agentEngineName, type AgentEngineId } from '@/utils/agentEngine'
@@ -176,6 +178,9 @@ const {
   onConversationSearchInput,
   currentSessionId,
   messages,
+  // 文件空间：当前会话选定的工作区（'' = 不设定，由 Agent 自行查找）+ 切换函数
+  currentFileSpace,
+  setCurrentFileSpace,
   // 展示用：正文里嵌的本机图片路径已改写成会话图片端点（见 useAgentChat 的注释）。
   // 「复制会话」那边仍传原始 messages —— 导出要的是模型写的原文，不是端点 URL。
   displayMessages,
@@ -242,9 +247,18 @@ const inputModelIcon = computed(() =>
   providerLogoUrlForBaseURL(configStore.models.find((x: any) => x.isDefault)?.baseURL, chatTheme.value)
 )
 
+// ── 文件空间（会话级可选工作区）────────────────────────────
+// 候选清单来自 /api/workbench/projects（与工作台 / 最近项目同一份清单）；
+// 当前值由 useAgentChat 持有，选择后写回会话元数据（新会话随首次发送带给服务端）。
+const { fileSpaces, ensureLoaded: ensureFileSpacesLoaded } = useAgentFileSpaces()
+const fileSpaceLabels = computed(() => agentFileSpaceLabels())
+function onFileSpaceChange(value: string) {
+  void setCurrentFileSpace(value)
+}
+
 // ── 会话列表数据（喂给组件库的 ConversationList，映射逻辑与文件空间面板共用） ──
 const conversationItems = computed(() =>
-  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value)
+  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value)
 )
 const conversationLabels = agentConversationLabels()
 
@@ -327,6 +341,8 @@ function watchChatDom() {
 }
 
 onMounted(() => {
+  // 文件空间候选随页面挂载拉一次（模块级缓存 30s，各入口共用）
+  void ensureFileSpacesLoaded()
   nextTick(() => {
     syncContextSlot()
     watchChatDom()
@@ -351,19 +367,114 @@ watch(showContextCard, (show) => {
 })
 
 // ── 预设问题 ──────────────────────────────────────────────
-// 内容可配（设置 → AI 模型配置 → 预设提示词）：本板块单独配过就用它，
-// 否则用「通用」那套自定义，再否则按当前板块取一组贴题的（utils/agentPresets 的
-// VIEW_PRESETS），最后才用通用内置 5 条。优先级只在 resolveAgentPresets 里实现。
-// computed 依赖两个 store ref 与 props.view：改完设置 / 切 Tab 回来看欢迎页即时生效。
+// 两种来源（设置 → AI 模型配置 → 预设提示词 里切换）：
+//   · 默认：内容可配（按板块 / 通用 / 内置），见 resolveAgentPresets；
+//   · Agent 生成：进入欢迎页时调 /api/agent/preset-suggestions，根据最近对话 + 项目清单
+//     生成带文件空间的快捷卡片；失败 / 没模型时静默退回默认提示词。
 // 只给内置提示词补图标，自定义提示词保留组件库的通用图标。
 const presetIcons: Record<string, string> = {
   p1: 'layers', p2: 'code', p3: 'edit', p4: 'plan', p5: 'tools'
 }
-const presetQuestions = computed(() => resolveAgentPresets(
+const builtinPresetQuestions = computed(() => resolveAgentPresets(
   configStore.agentPresetPrompts,
   props.view,
   configStore.agentPresetPromptsByView
 ).map(q => ({ ...q, icon: presetIcons[q.id] })))
+
+interface AiPresetCard extends AgentPresetPrompt { fileSpace?: FileSpaceOption }
+const AI_PRESET_ICONS = ['layers', 'code', 'edit', 'plan', 'tools']
+const isAiPresetMode = computed(() => configStore.agentPresetMode === 'ai')
+const aiPresetItems = ref<AiPresetCard[]>([])
+const aiPresetLoading = ref(false)
+let aiPresetSig = ''
+let aiPresetNonce = 0
+
+/** 影响 AI 建议内容的输入指纹：最近 8 条会话 + 语言（变了才重新生成） */
+const aiPresetSourceSignature = computed(() => {
+  const locale = String(configStore.locale || 'zh-CN').startsWith('en') ? 'en' : 'zh'
+  const recent = sessions.value.slice(0, 8)
+    .map(s => `${s.sessionId}:${s.updatedAt}:${s.messageCount}`).join('|')
+  return `${locale}|${recent}`
+})
+
+async function ensureAiPresetSuggestions(force = false) {
+  if (!isAiPresetMode.value) return
+  if (messages.value.length > 0) return
+  const sig = aiPresetSourceSignature.value
+  if (!force && aiPresetSig === sig && aiPresetItems.value.length) return
+  const nonce = ++aiPresetNonce
+  aiPresetLoading.value = true
+  try {
+    const locale = String(configStore.locale || 'zh-CN').startsWith('en') ? 'en' : 'zh'
+    const res = await fetch('/api/agent/preset-suggestions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locale })
+    }).then(r => r.json())
+    if (nonce !== aiPresetNonce) return
+    if (res?.success && Array.isArray(res.suggestions) && res.suggestions.length) {
+      aiPresetItems.value = res.suggestions.map((x: any): AiPresetCard => ({
+        id: String(x?.id || ''),
+        label: String(x?.label || ''),
+        prompt: String(x?.prompt || ''),
+        ...(x?.fileSpace?.value ? {
+          fileSpace: {
+            value: String(x.fileSpace.value),
+            label: String(x.fileSpace.label || x.fileSpace.value),
+            ...(x.fileSpace.title ? { title: String(x.fileSpace.title) } : {}),
+            ...(x.fileSpace.icon ? { icon: String(x.fileSpace.icon) } : {})
+          }
+        } : {})
+      })).filter((x: AiPresetCard) => x.id && x.label && x.prompt)
+      aiPresetSig = aiPresetItems.value.length ? sig : ''
+    } else {
+      aiPresetItems.value = []
+      aiPresetSig = ''
+      if (res?.error) console.warn('[agent-presets] AI 建议生成失败，回退默认提示词:', res.error)
+    }
+  } catch (err: any) {
+    if (nonce !== aiPresetNonce) return
+    aiPresetItems.value = []
+    aiPresetSig = ''
+    console.warn('[agent-presets] AI 建议请求失败，回退默认提示词:', err?.message || err)
+  } finally {
+    if (nonce === aiPresetNonce) aiPresetLoading.value = false
+  }
+}
+
+const presetQuestions = computed<PresetQuestion[]>(() => {
+  if (isAiPresetMode.value) {
+    if (aiPresetItems.value.length) {
+      return aiPresetItems.value.map((q, i) => ({
+        id: q.id,
+        label: q.label,
+        prompt: q.prompt,
+        icon: q.fileSpace ? AI_PRESET_ICONS[i % AI_PRESET_ICONS.length] : 'chat',
+        ...(q.fileSpace ? { fileSpace: q.fileSpace } : {})
+      }))
+    }
+    // 首次生成中：先给空数组让欢迎页展示骨架；不要拿默认提示词先闪一下再跳走
+    if (aiPresetLoading.value) return []
+  }
+  return builtinPresetQuestions.value
+})
+
+const presetLoading = computed(() =>
+  isAiPresetMode.value && activeTab.value === 'chat' && messages.value.length === 0
+  && aiPresetLoading.value && !aiPresetItems.value.length
+)
+const presetLoadingText = computed(() => $t('@AGENT:正在根据最近对话生成建议…'))
+
+// 进入欢迎页（对话 Tab 且还没有消息）时按需生成；失败静默回退默认提示词
+watch(
+  () => [configStore.agentPresetMode, activeTab.value, messages.value.length, aiPresetSourceSignature.value] as const,
+  () => {
+    if (isAiPresetMode.value && activeTab.value === 'chat' && messages.value.length === 0) {
+      void ensureAiPresetSuggestions()
+    }
+  },
+  { immediate: true }
+)
 
 // ── 发送消息 ──────────────────────────────────────────────
 // 编辑器视图激活时把「当前打开的文档」一起发给服务端（请求级注入，不落会话历史，
@@ -381,6 +492,8 @@ async function onSend(payload: { text: string; files: any[] }) {
     ...(workspaceFocus.forRequest ? { workspaceFocus: workspaceFocus.forRequest } : {}),
     ...(openFilePath ? { openFilePath } : {}),
     ...(docNote ? { docNote } : {}),
+    // 本会话选定的文件空间（空串 = 不设定，由 Agent 自行查找）：随这一轮带给服务端
+    fileSpace: currentFileSpace.value,
     // 派活能力：只有内置 g ai 认识 dispatch_task（外部 CLI 自带工具集，不认识它）。
     // 服务端以 `allowDispatch === true` 为闸门注入工具；executor / useDefaultPrompt
     // 与工作台指令栏共用同一份全局选择。
@@ -393,14 +506,19 @@ async function onSend(payload: { text: string; files: any[] }) {
           dispatchUseDefaultPrompt: true,
         }),
   }
-  await sendMessage(payload.text, payload.files, Object.keys(ctx).length ? ctx : undefined)
+  await sendMessage(payload.text, payload.files, ctx)
   await nextTick()
   scrollToBottom()
 }
 
 // ── 预设问题点击 ──────────────────────────────────────────
-async function onSelectPreset(q: any) {
-  await sendMessage(q.prompt)
+async function onSelectPreset(q: PresetQuestion) {
+  // AI 建议卡自带文件空间：点它先把当前会话的空间切过去，再发自带的那条 prompt
+  const targetFileSpace = q.fileSpace?.value ?? currentFileSpace.value
+  if (q.fileSpace?.value && q.fileSpace.value !== currentFileSpace.value) {
+    await setCurrentFileSpace(q.fileSpace.value)
+  }
+  await sendMessage(q.prompt, [], { fileSpace: targetFileSpace })
   await nextTick()
   scrollToBottom()
 }
@@ -753,6 +871,8 @@ defineExpose({
                 ref="chatContainerRef"
                 :messages="displayMessages"
                 :preset-questions="presetQuestions"
+                :preset-loading="presetLoading"
+                :preset-loading-text="presetLoadingText"
                 :welcome-title="$t('@AGENT:智能体助手')"
                 :welcome-description="$t('@AGENT:我可以帮你阅读代码、执行命令、修改文件。选择下方话题或直接输入你的问题。')"
                 :assistant-name="assistantName"
@@ -769,6 +889,9 @@ defineExpose({
                 :git-branch="gitStore.currentBranch || undefined"
                 :model="inputModelName || undefined"
                 :model-icon="inputModelIcon || undefined"
+                :file-space="currentFileSpace"
+                :file-spaces="fileSpaces"
+                :file-space-labels="fileSpaceLabels"
                 :placeholder="isStreaming ? $t('@AGENT:生成中，发送后会排队，等本轮跑完自动接上…') : $t('@AGENT:输入消息，Enter 发送')"
                 :question="questionPanel"
                 :question-submitting="answeringQuestion"
@@ -779,6 +902,7 @@ defineExpose({
                 :message-meta-config="MESSAGE_META_CONFIG"
                 @send="onSend"
                 @select="onSelectPreset"
+                @update:file-space="onFileSpaceChange"
                 @stop="stop"
                 @unqueue="removeQueuedMessage"
                 @edit-queued="onEditQueuedMessage"

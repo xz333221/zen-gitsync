@@ -1162,6 +1162,18 @@ export function registerConfigRoutes({
         }
         updates.agentDefaultPrompt = normalized
       }
+      // 欢迎页预设提示词来源：'default'（上面的预设提示词）| 'ai'（按最近对话生成）。
+      // 非法值整体拒绝（400），回执带回最终落盘值。
+      if (body.agentPresetMode !== undefined) {
+        const normalized = configManager.normalizeAgentPresetMode(body.agentPresetMode)
+        if (normalized === null) {
+          return res.status(400).json({
+            success: false,
+            error: "agentPresetMode 非法: 需要 'default' 或 'ai'"
+          })
+        }
+        updates.agentPresetMode = normalized
+      }
       // 思考 / 工具 / 正文是否合并展示（全局配置，只有 Web 端消费）。
       // 非布尔整体拒绝（400），与 normalizeNotifySwitch 语义一致；
       // 回执把最终值带回，前端以回执为准。

@@ -241,6 +241,16 @@ export function normalizeAgentDefaultPrompt(value) {
   return value.slice(0, AGENT_DEFAULT_PROMPT_MAX);
 }
 
+/** 欢迎页预设提示词来源：'default'（默认/自定义预设）| 'ai'（Agent 按最近对话生成） */
+export const AGENT_PRESET_MODES = ['default', 'ai'];
+
+export function normalizeAgentPresetMode(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string') return null;
+  const mode = value.trim();
+  return AGENT_PRESET_MODES.includes(mode) ? mode : null;
+}
+
 // ──────────────────────────────────────────────
 // 联网搜索（web_search / web_fetch 工具，全局配置，跨项目共享）
 // ──────────────────────────────────────────────
@@ -432,6 +442,9 @@ const defaultConfig = {
   // 见 workbench/chatPrompts.js）。空串 = 不注入。
   // 归一化见 normalizeAgentDefaultPrompt。
   agentDefaultPrompt: '',
+  // 欢迎页快捷提示词来源：'default' = 上面的预设提示词；'ai' = 按最近对话由模型现场生成
+  // （每条带对应文件空间）。全局配置，只有 Web 端消费。
+  agentPresetMode: 'default',
   // 思考 / 工具调用 / 正文是否合并展示（全局配置，只有 Web 端消费）。
   // 开启（默认）= 一轮里的思考、工具调用、正文各自汇总到一个气泡（历史行为）；
   // 关闭 = 按发生顺序分段交错展示（思考 → 工具 → 回答 → 再思考…）。
@@ -856,6 +869,8 @@ async function loadConfig() {
         ?? defaultConfig.agentPresetPromptsByView,
       agentDefaultPrompt: normalizeAgentDefaultPrompt(raw.agentDefaultPrompt)
         ?? defaultConfig.agentDefaultPrompt,
+      agentPresetMode: normalizeAgentPresetMode(raw.agentPresetMode)
+        ?? defaultConfig.agentPresetMode,
       aiMergeTurnTimeline: normalizeNotifySwitch(raw.aiMergeTurnTimeline)
         ?? defaultConfig.aiMergeTurnTimeline,
       webSearch: normalizeWebSearch(raw.webSearch) ?? defaultConfig.webSearch,
@@ -889,6 +904,9 @@ async function loadConfig() {
     // 同 agentPresetPrompts：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     agentDefaultPrompt: normalizeAgentDefaultPrompt(raw?.agentDefaultPrompt)
       ?? defaultConfig.agentDefaultPrompt,
+    // 同 agentDefaultPrompt：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
+    agentPresetMode: normalizeAgentPresetMode(raw?.agentPresetMode)
+      ?? defaultConfig.agentPresetMode,
     // 同 agentDefaultPrompt：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     aiMergeTurnTimeline: normalizeNotifySwitch(raw?.aiMergeTurnTimeline)
       ?? defaultConfig.aiMergeTurnTimeline,
@@ -949,7 +967,7 @@ async function saveConfig(config) {
   // 项目级是这一族键最容易踩的坑。解构出来本身不写回顶层（它已不再被任何地方读取）。
   const {
     theme, locale, models, modelsSeeded, ui, aiMaxToolIterations, aiMaxRequestTokens, taskExecutor,
-    agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, aiMergeTurnTimeline, webSearch, worktreeIsolation,
+    agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, agentPresetMode, aiMergeTurnTimeline, webSearch, worktreeIsolation,
     notifyOnTaskDone: legacyNotifyOnTaskDone,
     notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone,
     ...projectConfig
@@ -1025,6 +1043,11 @@ async function saveConfig(config) {
   const normalizedAgentPrompt = normalizeAgentDefaultPrompt(agentDefaultPrompt);
   if (normalizedAgentPrompt !== null) {
     raw.agentDefaultPrompt = normalizedAgentPrompt;
+  }
+  // 预设提示词来源同属全局设置：非法值不落盘，保留磁盘旧值
+  const normalizedPresetMode = normalizeAgentPresetMode(agentPresetMode);
+  if (normalizedPresetMode !== null) {
+    raw.agentPresetMode = normalizedPresetMode;
   }
   // 时间线合并开关同属全局设置：非布尔值不落盘(保留磁盘旧值)，与提示通道开关同一套语义
   const normalizedMergeTimeline = normalizeNotifySwitch(aiMergeTurnTimeline);
@@ -1252,6 +1275,8 @@ export default {
   normalizeAgentPresetPromptsByView,
   // g ai 智能体默认提示词的规范化(同上,见 /api/config/save-ai-settings)
   normalizeAgentDefaultPrompt,
+  // 预设提示词来源（default / ai）的规范化(同上)
+  normalizeAgentPresetMode,
   // 联网搜索的规范化/白名单(同上,见 /api/config/save-ai-settings;CLI 工具层也要用)
   normalizeWebSearch,
   WEB_SEARCH_PROVIDERS,

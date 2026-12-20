@@ -245,6 +245,10 @@ export const useConfigStore = defineStore('config', () => {
   // 和 g ai 对话时每一轮都会拼进系统提示词（服务端 chatPrompts.js 现读现拼，
   // 不落进会话历史 —— 所以改完这里下一次发消息就生效，不用新开会话）。
   const agentDefaultPrompt = ref('')
+  // 欢迎页快捷提示词来源（全局配置，只有 Web 端消费）：
+  //   'default' = 上面的预设提示词（内置 / 自定义）
+  //   'ai'      = 按最近对话 + 项目清单由模型现场生成（每条带对应文件空间）
+  const agentPresetMode = ref<'default' | 'ai'>('default')
   // 思考 / 工具调用 / 正文是否合并展示（全局配置，只有 Web 端消费）。
   // 默认值必须与 src/config.js 的 defaultConfig 一致（true = 合并，历史行为）；
   // 关闭后历史回放与实时流都会产出 timeline，按发生顺序分段渲染。
@@ -682,6 +686,7 @@ export const useConfigStore = defineStore('config', () => {
       if (typeof configData.agentDefaultPrompt === 'string') {
         agentDefaultPrompt.value = configData.agentDefaultPrompt
       }
+      agentPresetMode.value = configData.agentPresetMode === 'ai' ? 'ai' : 'default'
       // 任务/对话结束提示的三个通道开关（老配置里没有这些字段 → 保持上面的默认值，
       // 旧总开关 notifyOnTaskDone 的迁移在后端 resolveNotifySwitches 里做完了）
       if (typeof configData.notifyPageOnTaskDone === 'boolean') {
@@ -1751,7 +1756,7 @@ export const useConfigStore = defineStore('config', () => {
 
   // 保存 AI 智能体运行时设置（单轮最大工具调用次数 / 单轮请求上下文预算 / 预设提示词 /
   // g ai 默认提示词 / 时间线合并）。各键可选：只传要改的那个，其它不动（后端同样"没传的不动"）。
-  async function saveAiSettings(settings: { aiMaxToolIterations?: number; aiMaxRequestTokens?: number; aiMergeTurnTimeline?: boolean; agentPresetPrompts?: AgentPresetPrompt[]; agentPresetPromptsByView?: AgentPresetsByView; agentDefaultPrompt?: string }): Promise<boolean> {
+  async function saveAiSettings(settings: { aiMaxToolIterations?: number; aiMaxRequestTokens?: number; aiMergeTurnTimeline?: boolean; agentPresetPrompts?: AgentPresetPrompt[]; agentPresetPromptsByView?: AgentPresetsByView; agentDefaultPrompt?: string; agentPresetMode?: 'default' | 'ai' }): Promise<boolean> {
     try {
       const response = await fetch('/api/config/save-ai-settings', {
         method: 'POST',
@@ -1767,6 +1772,8 @@ export const useConfigStore = defineStore('config', () => {
           ...(settings.agentPresetPromptsByView !== undefined ? { agentPresetPromptsByView: settings.agentPresetPromptsByView } : {}),
           // 空串也发（= 清除），同一套判断
           ...(settings.agentDefaultPrompt !== undefined ? { agentDefaultPrompt: settings.agentDefaultPrompt } : {}),
+          // 预设提示词来源：两个值都发（default 也是有效值）
+          ...(settings.agentPresetMode !== undefined ? { agentPresetMode: settings.agentPresetMode } : {}),
         })
       })
       const result = await response.json()
@@ -1804,6 +1811,9 @@ export const useConfigStore = defineStore('config', () => {
         // g ai 默认提示词同样以回执为准（服务端会截断到上限），空串照收 = 已清除
         if (typeof result.agentDefaultPrompt === 'string') {
           agentDefaultPrompt.value = result.agentDefaultPrompt
+        }
+        if (result.agentPresetMode === 'ai' || result.agentPresetMode === 'default') {
+          agentPresetMode.value = result.agentPresetMode
         }
         return true
       } else {
@@ -1940,6 +1950,7 @@ export const useConfigStore = defineStore('config', () => {
     agentPresetPrompts,
     agentPresetPromptsByView,
     agentDefaultPrompt,
+    agentPresetMode,
     webSearch,
     aiRequestBudget,
     taskExecutor,

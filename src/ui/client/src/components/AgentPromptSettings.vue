@@ -32,7 +32,7 @@
   分区用「标题 + 分隔线」平铺，不做"圆角 + 单 border"的卡片（与本页其它面板一套语言）。
 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { $t } from '@/lang/static'
 import PeerSettingsPanel from './PeerSettingsPanel.vue'
 import { ElMessage } from 'element-plus'
@@ -51,6 +51,35 @@ const {
 
 /** 与服务端 AGENT_DEFAULT_PROMPT_MAX / MAX_DEFAULT_PROMPT_CHARS 对齐（都是 4000） */
 const MAX_CHARS = 4000
+
+// ── ⓪ 欢迎页快捷提示词来源 ───────────────────────────────
+// default = 预设提示词（内置 / 自定义，在「通用设置 → AI 模型配置」里编辑）
+// ai      = 按最近对话 + 项目清单由 Agent 现场生成，每条带对应文件空间
+const presetModeDraft = ref<'default' | 'ai'>(configStore.agentPresetMode === 'ai' ? 'ai' : 'default')
+const savingPresetMode = ref(false)
+const presetModeSaved = ref(false)
+const presetModeDirty = computed(() =>
+  presetModeDraft.value !== (configStore.agentPresetMode === 'ai' ? 'ai' : 'default')
+)
+
+// 别的入口（通用设置）改了来源后，本页草稿跟着对齐（仅在没有未保存改动时）
+watch(() => configStore.agentPresetMode, (mode) => {
+  if (!presetModeDirty.value) presetModeDraft.value = mode === 'ai' ? 'ai' : 'default'
+})
+
+async function savePresetMode() {
+  if (savingPresetMode.value || !presetModeDirty.value) return
+  savingPresetMode.value = true
+  try {
+    const ok = await configStore.saveAiSettings({ agentPresetMode: presetModeDraft.value })
+    if (ok) {
+      presetModeSaved.value = true
+      ElMessage.success($t('@AGENT:已保存快捷提示词来源'))
+    }
+  } finally {
+    savingPresetMode.value = false
+  }
+}
 
 // ── ① g ai 智能体的默认提示词 ─────────────────────────────
 const gaiDraft = ref('')
@@ -150,6 +179,48 @@ async function saveDispatch() {
       <div class="aps__cols">
         <!-- 左栏：两块提示词 —— 长文本，占宽的那一侧 -->
         <div class="aps__col aps__col--main">
+          <!-- ── ⓪ 欢迎页快捷提示词来源 ── -->
+          <section class="aps__card aps__card--presetmode">
+            <div class="aps__card-head">
+              <h4 class="aps__card-title">{{ $t('@AGENT:欢迎页快捷提示词') }}</h4>
+            </div>
+            <p class="aps__hint">
+              {{ $t('@AGENT:欢迎页快捷提示词的来源：默认用固定预设；选 Agent 生成时，会根据最近对话和项目清单现场生成带文件空间的建议卡片。默认提示词在「通用设置 → AI 模型配置 → 预设提示词」里编辑。') }}
+            </p>
+            <div class="aps__modes" role="group" :aria-label="$t('@AGENT:欢迎页快捷提示词')">
+              <button
+                type="button"
+                class="aps__mode"
+                :class="{ 'is-active': presetModeDraft === 'default' }"
+                :aria-pressed="presetModeDraft === 'default'"
+                @click="presetModeDraft = 'default'"
+              >
+                <span class="aps__mode-title">{{ $t('@AGENT:默认提示词') }}</span>
+                <small class="aps__mode-desc">{{ $t('@AGENT:内置或自定义的固定预设') }}</small>
+              </button>
+              <button
+                type="button"
+                class="aps__mode"
+                :class="{ 'is-active': presetModeDraft === 'ai' }"
+                :aria-pressed="presetModeDraft === 'ai'"
+                @click="presetModeDraft = 'ai'"
+              >
+                <span class="aps__mode-title">{{ $t('@AGENT:Agent 生成') }}</span>
+                <small class="aps__mode-desc">{{ $t('@AGENT:按最近对话生成，带对应文件空间') }}</small>
+              </button>
+            </div>
+            <div class="aps__foot">
+              <span v-if="presetModeSaved && !presetModeDirty" class="aps__saved">{{ $t('@AGENT:已保存') }}</span>
+              <span class="aps__spacer" />
+              <button
+                type="button"
+                class="aps__btn aps__btn--primary"
+                :disabled="savingPresetMode || !presetModeDirty"
+                @click="savePresetMode"
+              >{{ savingPresetMode ? $t('@AGENT:保存中…') : $t('@AGENT:保存') }}</button>
+            </div>
+          </section>
+
           <!-- ── ① g ai 智能体的默认提示词 ── -->
           <section class="aps__card aps__card--gai">
             <div class="aps__card-head">
@@ -342,6 +413,52 @@ async function saveDispatch() {
 }
 
 /* 分区走「标题 + 分隔线」平铺，不画圆角 + 单 border 的卡片 */
+.aps__modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 8px;
+}
+
+.aps__mode {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-container);
+  color: var(--text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--transition-ui-base);
+}
+
+.aps__mode:hover {
+  border-color: var(--border-input-hover);
+}
+
+.aps__mode.is-active {
+  border-color: var(--color-primary);
+  background: var(--tint-primary-06);
+}
+
+.aps__mode-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.aps__mode.is-active .aps__mode-title {
+  color: var(--color-primary);
+}
+
+.aps__mode-desc {
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--text-meta);
+}
+
 .aps__card {
   display: flex;
   flex-direction: column;

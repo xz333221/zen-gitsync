@@ -119,6 +119,8 @@ async function listAgentSessionsMeta() {
         title: data.title || '(无标题)',
         source: data.source || 'web',  // 'web' | 'cli'
         cwd: data.cwd || '',
+        // 用户为会话选定的文件空间（缺省 = 不设定，由 Agent 自行查找）
+        fileSpace: data.fileSpace || '',
         model: data.model || '',
         // 引擎：老会话没有这个字段，一律视为内置 g ai（历史行为），
         // 与 agentEngines.normalizeAgentEngine 的回落口径一致。

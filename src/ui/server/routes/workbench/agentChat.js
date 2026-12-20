@@ -442,7 +442,7 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
 // 分流、摘要注进请求副本（agentParity.test.js 有守卫）。
 //
 // 返回: { aborted: boolean }
-export async function runAgentTurn({ session, model, userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', workspaceFocusBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
+export async function runAgentTurn({ session, model, userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', workspaceFocusBlock = '', fileSpaceBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
   const ctx = { cwd, locale, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus };
 
   // 本入口没有注入实现的工具**不下发**（见 tools.js 的 GUI_ONLY_TOOL_NAMES）。
@@ -555,7 +555,7 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
     const messages = prepareRequestMessages(session.messages, { locale, ...budget });
     // 请求级上下文：用户固定提示词 + 工作区状态快照 + 常用目录状态 + 当前打开的文档
     // + 本轮附件路径 + 扩展层摘要（只改副本，不落 session.messages，下一轮不重复累积）
-    injectRequestContext(messages, { cwd, openFilePath, docNote, attachments, locale, workspaceBlock, dirStatusBlock, workspaceFocusBlock, promptSection: userPromptSection, dispatchPolicySection, extensionSection: extensionPromptSuffix(extensions, locale) });
+    injectRequestContext(messages, { cwd, openFilePath, docNote, attachments, locale, workspaceBlock, dirStatusBlock, workspaceFocusBlock, fileSpaceBlock, promptSection: userPromptSection, dispatchPolicySection, extensionSection: extensionPromptSuffix(extensions, locale) });
 
     // 上下文占用：在**请求发出去之前**量一次，发给 UI 画圆环。
     // 为什么必须在发之前：provider 的真实 usage（input_tokens）要等响应回来才有，
@@ -889,7 +889,7 @@ function summarizeArgs(name, args) {
 // 附件为什么只给路径、不给内容：见 utils/agentAttachments.js 的头注释 —— 非图片附件
 // 由服务端落盘，模型自己用 read / grep 按需取，比把几百 KB 文本内联进消息省得多。
 // 快照块同理,只给摘要与目录路径,板块正文由模型按需读。
-export function injectRequestContext(messages, { cwd, openFilePath, docNote = '', attachments = [], locale, workspaceBlock = '', dirStatusBlock = '', workspaceFocusBlock = '', promptSection = '', dispatchPolicySection = '', extensionSection = '' }) {
+export function injectRequestContext(messages, { cwd, openFilePath, docNote = '', attachments = [], locale, workspaceBlock = '', dirStatusBlock = '', workspaceFocusBlock = '', fileSpaceBlock = '', promptSection = '', dispatchPolicySection = '', extensionSection = '' }) {
   if (!Array.isArray(messages)) return;
   const en = String(locale || '').startsWith('en');
 
@@ -898,6 +898,12 @@ export function injectRequestContext(messages, { cwd, openFilePath, docNote = ''
   // ⓪ 工作区状态快照（七个板块的摘要 + 落盘目录）。由 aiContext 生成，只在这个副本里。
   if (typeof workspaceBlock === 'string' && workspaceBlock.trim()) {
     parts.push(workspaceBlock.trim());
+  }
+
+  // ⓪' 用户为本会话选定的文件空间（或未设定时的指引）。每轮现拼，不进会话历史 ——
+  //     同一会话中途换空间时旧块不会留在历史里误导模型。
+  if (typeof fileSpaceBlock === 'string' && fileSpaceBlock.trim()) {
+    parts.push(fileSpaceBlock.trim());
   }
 
   // ⓪' 编排台左栏此刻选中的项目（界面焦点，不是工作目录）。只在这个副本里 ——

@@ -55,6 +55,8 @@ import {
 } from './sessionGate.js';
 import { createScheduler } from './scheduler.js';
 import { registerScheduleRoutes } from './scheduleRoutes.js';
+import { resolveFileSpace, buildFileSpaceBlock, rememberFileSpace, recallFileSpace, forgetFileSpace } from './fileSpace.js';
+import { registerAgentPresetSuggestionRoutes } from './agentPresetSuggestions.js';
 import { normalizeItems, filterToRecentDirs, buildDirStatusBlock } from '../recentDirectoriesAiSummary.js';
 import { nowIso, logger, fs, fsp, MAX_IMAGE_BYTES, SSE_HEARTBEAT_MS } from './shared.js';
 // 正文内嵌图片的路径判定纯函数 —— 与任务对话的图片端点（workbench/index.js 的
@@ -71,7 +73,7 @@ import { recordTurnTiming } from '../../../../cli/ai/sessionStore.js';
 // 而设置页（走 loadConfig）明明显示着 agnes-3.0-flash。见 config.js 的 resolveModels。
 import { resolveModels } from '../../../../config.js';
 
-const { genSessionId, autoTitle, read: readSession, write: writeSession, delete: deleteSession, listMeta: listSessionsMeta, enforceRetention, rename: renameSession } = agentSessionStore;
+const { genSessionId, autoTitle, read: readSession, write: writeSession, delete: deleteSession, listMeta: listSessionsMeta, enforceRetention } = agentSessionStore;
 
 // 轮次内"检查点落盘"的节流间隔。
 // 为什么不是每个 token 写一次：一轮几千个增量，磁盘会被当成缓冲区用；
@@ -235,6 +237,8 @@ export async function runDispatchTask({ dispatch, payload, defaults, onDispatche
 export function registerAgentRoutes({ app, getCurrentProjectPath, configManager, snapshotter, scheduler }) {
 
   registerAgentMarketplaceRoutes({ app, getCurrentProjectPath });
+  // 欢迎页「AI 建议卡片」：按最近对话 + 项目清单生成带文件空间的快捷提示词。
+  registerAgentPresetSuggestionRoutes({ app, configManager, getCurrentProjectPath });
 
   // list_projects 的数据源。在这里建一次、复用:它要读最近目录(配置)、tasks.json
   // 与看板统计,这些依赖只有本层拿得到 —— 与 taskRunner 的 setEnvContextProvider 同理。
@@ -518,7 +522,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
     // 根 = 会话自己的 cwd（模型眼里"相对路径"的基准，就是它启动 g ai 的那个目录）。
     // 历史存量会话没有 cwd 时退回当前项目路径 —— 与列表可见性的老会话包容口径一致
     // （上面 sessionBelongsTo：没有 cwd 的老会话暂按当前项目可见）。
-    const root = String(session.cwd || '').trim()
+    const root = String(session.fileSpace || session.cwd || '').trim()
       || (typeof getCurrentProjectPath === 'function' ? getCurrentProjectPath() : '');
 
     const resolved = resolveJobImagePath({ root, requested: req.query.path });
@@ -574,6 +578,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
   // ════════════════════════════════════════════════════════════════════════
   app.delete('/api/agent/sessions/:sessionId', asyncRoute(async (req, res) => {
     await deleteSession(req.params.sessionId);
+    forgetFileSpace(req.params.sessionId);
     res.json({ success: true });
   }));
 
@@ -581,9 +586,22 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
   // §4. 重命名会话
   // ════════════════════════════════════════════════════════════════════════
   app.put('/api/agent/sessions/:sessionId', asyncRoute(async (req, res) => {
-    const title = String(req.body?.title || '').trim();
-    if (!title) throw new HttpError(400, '标题不能为空');
-    const session = await renameSession(req.params.sessionId, title);
+    const rawTitle = req.body?.title;
+    const title = typeof rawTitle === 'string' ? rawTitle.trim() : '';
+    const hasFileSpace = req.body?.fileSpace !== undefined;
+    if (!title && !hasFileSpace) throw new HttpError(400, '标题不能为空');
+
+    const session = await readSession(req.params.sessionId);
+    if (hasFileSpace) {
+      const resolved = await resolveFileSpace(req.body.fileSpace);
+      if (!resolved.ok) throw new HttpError(400, resolved.error);
+      session.fileSpace = resolved.path;
+    }
+    if (title) session.title = title;
+    session.updatedAt = nowIso();
+    await writeSession(session.sessionId, session);
+    // 正在跑的那一轮手里还握着旧 session 对象；记下最新值，写盘前会回填（见 fileSpace.js）
+    rememberFileSpace(session.sessionId, session.fileSpace || '');
     res.json({ success: true, session });
   }));
 
@@ -670,6 +688,10 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
 
     // 文件空间对话：客户端把"当前打开的文档"带上来，服务端只在请求副本里注入上下文（不落库）
     const openFilePath = String(req.body?.openFilePath || '').trim().slice(0, 512);
+
+    // 用户为本会话选定的文件空间（body.fileSpace 出现时以它为准；'' = 取消设定，缺省 = 沿用会话已有值）
+    const hasFileSpaceField = req.body?.fileSpace !== undefined;
+    const rawFileSpace = req.body?.fileSpace;
 
     // 宿主补充的当前上下文说明（思维导图页：导图文件位置 + "生成导图"的输出约定）。
     // 为什么不用 openFilePath：导图落在用户自选目录里，常常在项目根之外，那条注入
@@ -894,6 +916,8 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           // 也是它不归属任何项目的显式标记（cwd 留空）。
           source: peerAsk ? 'peer' : 'web',
           cwd: peerAsk ? '' : currentProjectCwd,
+          // 会话级工作区选择（空 = 不设定，由 Agent 自行查找；见 fileSpace.js）
+          fileSpace: '',
           model: '',
           // 引擎：gai（内置，默认）| claude | opencode | codex | codebuddy | pi
           engine: normalizeAgentEngine(req.body?.engine),
@@ -906,6 +930,23 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           messages: []
         };
         isNew = true;
+      }
+
+      // 文件空间：请求显式带了 fileSpace 才更新（'' = 清除；缺省沿用会话原值）。
+      // 远端提问的会话不属于任何项目，忽略此字段。
+      if (hasFileSpaceField && !peerAsk) {
+        const resolved = await resolveFileSpace(rawFileSpace);
+        if (!resolved.ok) {
+          send({ type: 'error', error: resolved.error, code: 'BAD_FILE_SPACE' });
+          finished = true;
+          return res.end();
+        }
+        if ((session.fileSpace || '') !== resolved.path) session.fileSpace = resolved.path;
+        rememberFileSpace(session.sessionId, resolved.path);
+      } else if (!hasFileSpaceField && !peerAsk) {
+        // 没带字段：若用户在生成期间通过 PUT 换过空间，以进程内最新值为准
+        const live = recallFileSpace(session.sessionId, undefined);
+        if (live !== undefined && (session.fileSpace || '') !== live) session.fileSpace = live || '';
       }
 
       // 本轮占用该会话（finally 里释放）。
@@ -954,6 +995,9 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         persistBacklog += 1;
         persistChain = persistChain.then(async () => {
           try {
+            // 写盘前把「进程内最新 fileSpace」回填：避免生成期间用户在输入框换的空间被旧对象盖回
+            const liveSpace = recallFileSpace(session.sessionId, undefined);
+            if (liveSpace !== undefined) session.fileSpace = liveSpace || '';
             session.updatedAt = nowIso();
             await writeSession(session.sessionId, session);
             lastPersistError = null;
@@ -1046,8 +1090,23 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         session.model = '';
       }
 
-      // 工作目录
-      const cwd = session.cwd || (typeof getCurrentProjectPath === 'function' ? getCurrentProjectPath() : process.cwd());
+      // 工作目录：会话归属目录（cwd，决定列表过滤 / 项目归属）与「文件空间」分开；
+      // 用户为本会话选了文件空间时，工具 / CLI 子进程都以它作为实际工作目录。
+      const baseCwd = session.cwd || (typeof getCurrentProjectPath === 'function' ? getCurrentProjectPath() : process.cwd());
+      let activeFileSpace = String(session.fileSpace || '').trim();
+      if (activeFileSpace) {
+        const check = await resolveFileSpace(activeFileSpace);
+        if (!check.ok) {
+          logger.warn(`[agent/chat] 会话 ${session.sessionId} 的文件空间不可用(${activeFileSpace}): ${check.error}，本轮退回会话工作目录`);
+          activeFileSpace = '';
+          session.fileSpace = '';
+        } else {
+          activeFileSpace = check.path;
+        }
+      }
+      const cwd = activeFileSpace || baseCwd;
+      // 每轮现拼的文件空间说明（只进请求副本 / prompt 前缀，不落会话历史）
+      const fileSpaceBlock = buildFileSpaceBlock({ fileSpace: activeFileSpace, cwd, locale });
 
       // 常用目录状态块：白名单过滤（只认配置里的最近目录）+ 拼成事实块。
       // 与 /summary 的差别：那里读不到白名单就**拒答**（它的全部意义就是解读这批目录），
@@ -1183,6 +1242,10 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         if (workspaceFocusBlock) {
           promptPrefix = promptPrefix ? `${workspaceFocusBlock}\n\n${promptPrefix}` : workspaceFocusBlock;
         }
+        // 本会话选定的文件空间（或未设定时的指引）：与内置引擎同一份字符串
+        if (fileSpaceBlock) {
+          promptPrefix = promptPrefix ? `${fileSpaceBlock}\n\n${promptPrefix}` : fileSpaceBlock;
+        }
         // 宿主的当前上下文说明（思维导图页的导图格式约定）。外部引擎那边 openFilePath
         // 根本传不进去，所以这类"宿主才知道的约定"只能走前缀。
         if (docNote) {
@@ -1231,6 +1294,8 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           dirStatusBlock,
           // 编排台左栏选中的项目（请求副本注入，不落历史）
           workspaceFocusBlock,
+          // 本会话选定的文件空间（请求副本注入，不落历史）
+          fileSpaceBlock,
           signal: abortController.signal,
           send,
           onChild: (child) => { activeChild = child; },

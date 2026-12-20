@@ -53,6 +53,8 @@ interface SessionMeta {
   title: string
   source: string
   cwd: string
+  /** 会话级文件空间（空串 / 缺省 = 不设定，由 Agent 自行查找） */
+  fileSpace?: string
   model: string
   // 跑这个会话的引擎：'gai'（内置，默认）| 'claude' | 'opencode' | 'codex'
   engine?: string
@@ -110,6 +112,11 @@ export interface AgentSendOptions {
   /** 派发时是否附上编排台的预设提示词 */
   dispatchUseDefaultPrompt?: boolean
   /**
+   * 这一轮使用的文件空间（会话级可选工作目录；'' = 不设定，由 Agent 自行查找）。
+   * 传了空串也是有效快照（会把会话的文件空间清掉），所以用 !== undefined 判断是否进入请求体。
+   */
+  fileSpace?: string
+  /**
    * 编排台左栏此刻选中的项目（请求级注入，不进会话历史）。
    *
    * 主 Agent 控制台的会话 cwd 是进程启动目录（hub 上是 `C:\Users\xuze`，非 Git 仓库），
@@ -152,6 +159,7 @@ interface AgentSession {
   title: string
   source: string
   cwd: string
+  fileSpace?: string
   model: string
   // 引擎在会话建立时锁死，中途不可换（服务端会拦 ENGINE_LOCKED）
   engine?: string
@@ -627,6 +635,53 @@ export function useAgentChat() {
   const activeRun = computed<SessionRun | null>(() =>
     currentSessionId.value ? runs.get(currentSessionId.value) ?? null : null
   )
+
+  // ── 文件空间（当前会话可选的工作区目录）──
+  // 新会话 / 尚未拿到真实 sessionId 时先记在这份草稿里，随首次发送带给服务端；
+  // 已有会话直接读列表里的 session.fileSpace（PUT 成功后本地已经是新值）。
+  const draftFileSpace = ref('')
+  const currentFileSpace = computed<string>(() => {
+    const id = currentSessionId.value
+    if (!id || id.startsWith(LOCAL_KEY_PREFIX)) return draftFileSpace.value
+    const meta = sessions.value.find(s => s.sessionId === id)
+    return meta?.fileSpace || ''
+  })
+
+  /**
+   * 切换当前会话的文件空间。
+   *   · 新会话（还没落盘）：只记草稿，首次发消息时随 chat 请求带给服务端；
+   *   · 已有会话：先乐观更新列表项，再 PUT 会话（只改 fileSpace，不动标题）；
+   *     失败回滚并提示。
+   * 会话正在生成中也允许改：排队里的消息各自带着发送那一刻的快照（见 AgentSendOptions）。
+   */
+  async function setCurrentFileSpace(value: string): Promise<void> {
+    const next = String(value || '').trim()
+    const id = currentSessionId.value
+    if (!id || id.startsWith(LOCAL_KEY_PREFIX)) {
+      draftFileSpace.value = next
+      return
+    }
+    const meta = sessions.value.find(s => s.sessionId === id)
+    const prev = meta?.fileSpace || ''
+    if (prev === next) return
+    if (meta) meta.fileSpace = next
+    try {
+      const res = await fetch(`/api/agent/sessions/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fileSpace: next })
+      }).then(r => r.json())
+      if (!res?.success) {
+        if (meta) meta.fileSpace = prev
+        ElMessage.error(res?.error || $t('@AGENT:设置文件空间失败'))
+        return
+      }
+      if (meta && typeof res.session?.fileSpace === 'string') meta.fileSpace = res.session.fileSpace
+    } catch (err: any) {
+      if (meta) meta.fileSpace = prev
+      ElMessage.error($t('@AGENT:设置文件空间失败') + ': ' + (err?.message || err))
+    }
+  }
   const messages = computed<ChatMessage[]>(() => activeRun.value?.messages ?? [])
   /**
    * 每条消息的图片路径改写结果缓存。
@@ -867,7 +922,15 @@ export function useAgentChat() {
       if (idx !== -1) {
         // 服务端已落盘：撤掉待落盘标记，之后完全以服务端数据为准
         pendingPersistIds.delete(run.sessionId)
-        if (run.isStreaming) merged[idx] = { ...merged[idx], isGenerating: true }
+        if (run.isStreaming) {
+          merged[idx] = {
+            ...merged[idx],
+            isGenerating: true,
+            ...(run.lastSendOptions?.fileSpace && !merged[idx].fileSpace
+              ? { fileSpace: run.lastSendOptions.fileSpace }
+              : {})
+          }
+        }
         continue
       }
       // 停止后的这次刷通常早于服务端 writeSession —— 列表里还没有这条时不能直接丢弃，
@@ -879,6 +942,7 @@ export function useAgentChat() {
         title: run.title || $t('@AGENT:无标题'),
         source: 'web',
         cwd: configStore.currentDirectory || '',
+        fileSpace: run.lastSendOptions?.fileSpace || '',
         model: '',
         engine: pendingEngine.value,
         createdAt: nowIso,
@@ -910,6 +974,7 @@ export function useAgentChat() {
       title: session.title || $t('@AGENT:无标题'),
       source: session.source || 'web',
       cwd: session.cwd || '',
+      fileSpace: session.fileSpace || '',
       model: session.model || '',
       engine: session.engine,
       createdAt: session.createdAt || '',
@@ -1154,13 +1219,14 @@ export function useAgentChat() {
   // 服务端要等整轮回答跑完才 writeSession(),前端也只在流结束后 loadSessions(),
   // 中间这几分钟左栏完全静止。meta 事件已经带了 sessionId + 自动标题,
   // 这里先本地插一条标记 isGenerating 的条目占位,流结束后由 loadSessions() 覆盖。
-  function upsertGeneratingSession(sessionId: string, title: string) {
+  function upsertGeneratingSession(sessionId: string, title: string, fileSpace = '') {
     const nowIso = new Date().toISOString()
     const existing = sessions.value.find(s => s.sessionId === sessionId)
     if (existing) {
       // 老会话续聊：只打生成标记，不新建条目、不改标题(标题永远取自首条 user 消息)
       existing.isGenerating = true
       existing.updatedAt = nowIso
+      if (fileSpace) existing.fileSpace = fileSpace
       return
     }
     sessions.value = [
@@ -1169,6 +1235,7 @@ export function useAgentChat() {
         title: title || $t('@AGENT:无标题'),
         source: 'web',
         cwd: configStore.currentDirectory || '',
+        fileSpace,
         model: '',
         engine: pendingEngine.value,
         createdAt: nowIso,
@@ -1226,6 +1293,11 @@ export function useAgentChat() {
       run.sessionId = sessionId
       run.messages = convertSessionToMessages(res.session, { mergeTimeline: configStore.aiMergeTurnTimeline })
       if (res.session?.title) run.title = res.session.title
+      // 服务端可能是刚被另一个入口改了 fileSpace：以详情为准同步列表项
+      if (typeof res.session?.fileSpace === 'string') {
+        const meta = sessions.value.find(s => s.sessionId === sessionId)
+        if (meta) meta.fileSpace = res.session.fileSpace
+      }
       // 对齐版本号：外部变更检测的基准（见 SessionRun.loadedUpdatedAt）
       run.loadedUpdatedAt = res.session?.updatedAt || ''
       // 服务端列表里没有这条（跨项目 / 列表还没刷新）→ 补进左栏，别出现"打开了却不在列表里"
@@ -1263,6 +1335,7 @@ export function useAgentChat() {
       pinnedSessions.delete(sessionId)
       if (currentSessionId.value === sessionId) {
         currentSessionId.value = null
+        draftFileSpace.value = ''
       }
       ElMessage.success($t('@AGENT:已删除'))
     } catch (err: any) {
@@ -1296,6 +1369,7 @@ export function useAgentChat() {
   // 不再清空其它会话状态：后台正在生成的会话保持继续。
   function newSession() {
     currentSessionId.value = null
+    draftFileSpace.value = ''
   }
 
   // ── 发送消息（SSE 流式，按会话隔离，可后台并行） ────────
@@ -1431,6 +1505,8 @@ export function useAgentChat() {
       userMessage: text,
       // 新建会话时服务端用它确定项目归属(已有会话沿用其落盘 cwd)
       cwd: configStore.currentDirectory || '',
+      // 会话级文件空间：'' = 不设定（显式清掉）；未传 = 沿用会话已有值（老调用点不变）
+      ...(options.fileSpace !== undefined ? { fileSpace: String(options.fileSpace || '').trim() } : {}),
       // 引擎：只在**新建会话**时生效（已有会话服务端沿用自己落盘的那个，
       // 想换会回 ENGINE_LOCKED）。传当前值即可，两种情形都对。
       engine: options.engine ?? currentEngine.value,
@@ -1571,7 +1647,7 @@ export function useAgentChat() {
                   userText.trim().split('\n')[0].trim().slice(0, 40) ||
                   $t('@AGENT:无标题')
                 if (!run.title) run.title = optimisticTitle
-                upsertGeneratingSession(realId, optimisticTitle)
+                upsertGeneratingSession(realId, optimisticTitle, run.lastSendOptions?.fileSpace || '')
               }
               break
 
@@ -1987,6 +2063,7 @@ export function useAgentChat() {
       ...(run.lastSendOptions?.docNote ? { docNote: run.lastSendOptions.docNote } : {}),
       ...(run.lastSendOptions?.dirStatus?.length ? { dirStatus: run.lastSendOptions.dirStatus } : {}),
       ...(run.lastSendOptions?.dirSummary ? { dirSummary: run.lastSendOptions.dirSummary } : {}),
+      ...(run.lastSendOptions?.fileSpace !== undefined ? { fileSpace: run.lastSendOptions.fileSpace } : {}),
       ...(run.lastSendOptions?.allowDispatch
         ? {
           allowDispatch: true,
@@ -2103,6 +2180,9 @@ export function useAgentChat() {
     renameSession,
     newSession,
     sendMessage,
+    /** 当前会话的文件空间（'' = 不设定）与切换函数 */
+    currentFileSpace,
+    setCurrentFileSpace,
     // 重试失败的那一轮（组件库 ChatContainer 的 `retry` 事件 → 四个 g ai 对话入口共用）
     retryTurn,
     answerQuestion,

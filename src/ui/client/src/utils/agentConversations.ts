@@ -2,7 +2,8 @@
 // 「对话」Tab 的侧栏与文件空间里的对话面板共用同一份：
 // 两处的标题兜底、时间格式、生成中徽标、来源角标与文案保持一致，不会各自漂移。
 import { $t } from '@/lang/static'
-import type { ConversationItem, ConversationListLabels, MessageMetaConfig, MessageRailConfig } from 'zen-ai-chat-ui'
+import type { ConversationItem, ConversationListLabels, FileSpaceOption, MessageMetaConfig, MessageRailConfig } from 'zen-ai-chat-ui'
+import { fileSpaceDisplayFor } from '@/utils/agentFileSpaces'
 
 /** 侧栏 / 面板里那份会话（字段来自服务端 SessionMeta，允许本地乐观标记） */
 export interface AgentSessionLike {
@@ -14,6 +15,8 @@ export interface AgentSessionLike {
   isGenerating?: boolean
   source?: string
   model?: string
+  /** 会话级文件空间（空 / 缺省 = 未设定） */
+  fileSpace?: string
 }
 
 /** 会话时间：同一天只显示时间，7 天内显示"N 天前"，更早显示日期 */
@@ -77,20 +80,25 @@ export function isConversationSearchInput(target: EventTarget | null): target is
 export function buildConversationItems(
   sessions: AgentSessionLike[],
   isSessionGenerating: (sessionId: string) => boolean,
-  search?: ConversationSearchView | null
+  search?: ConversationSearchView | null,
+  fileSpaces: FileSpaceOption[] = []
 ): ConversationItem[] {
-  const items: ConversationItem[] = sessions.map(s => ({
-    id: s.sessionId,
-    title: s.title || $t('@AGENT:无标题'),
-    meta: `${formatSessionDate(s.updatedAt)} · ${s.messageCount ?? 0} ${$t('@AGENT:条')}`,
-    generatingText:
-      s.isGenerating || isSessionGenerating(s.sessionId) ? $t('@AGENT:正在生成中...') : '',
-    // peer：另一台机器问过来的对话（不属于任何项目，见服务端 agentRoutes 的 peerAsk）。
-    // 不给它一个角标，用户只会看到一条标题像问题的会话凭空出现、也不知道为什么每条
-    // 项目里都有它。
-    badge: s.source === 'cli' ? 'CLI' : s.source === 'peer' ? $t('@AGENT:远端') : '',
-    searchText: s.model,
-  }))
+  const items: ConversationItem[] = sessions.map(s => {
+    const fileSpace = fileSpaceDisplayFor(s.fileSpace, fileSpaces)
+    return {
+      id: s.sessionId,
+      title: s.title || $t('@AGENT:无标题'),
+      meta: `${formatSessionDate(s.updatedAt)} · ${s.messageCount ?? 0} ${$t('@AGENT:条')}`,
+      ...(fileSpace ? { fileSpace } : {}),
+      generatingText:
+        s.isGenerating || isSessionGenerating(s.sessionId) ? $t('@AGENT:正在生成中...') : '',
+      // peer：另一台机器问过来的对话（不属于任何项目，见服务端 agentRoutes 的 peerAsk）。
+      // 不给它一个角标，用户只会看到一条标题像问题的会话凭空出现、也不知道为什么每条
+      // 项目里都有它。
+      badge: s.source === 'cli' ? 'CLI' : s.source === 'peer' ? $t('@AGENT:远端') : '',
+      searchText: s.model,
+    }
+  })
 
   // 没在检索（或检索框是空串）→ 原样返回，组件库自己的本地过滤照旧按标题/模型走。
   if (!search) return items
