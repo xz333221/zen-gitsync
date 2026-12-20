@@ -14,7 +14,6 @@
   ~ limitations under the License.
   -->
 <script setup lang="ts">
-import { Workflow } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import { ElTooltip } from 'element-plus'
 import { computed } from 'vue'
@@ -140,15 +139,20 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
       :show-after="300"
     >
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--git"
         :class="{ active: props.activeView === 'git' }"
         @click="select('git')"
         :aria-label="gitButtonLabel"
         :aria-pressed="props.activeView === 'git'"
       >
-        <!-- git.svg -->
-        <svg viewBox="0 0 1025 1024" width="20" height="20" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-          <path d="M1004.728 466.4l-447.104-447.072c-25.728-25.76-67.488-25.76-93.28 0l-103.872 103.872 78.176 78.176c12.544-5.984 26.56-9.376 41.376-9.376 53.024 0 96 42.976 96 96 0 14.816-3.36 28.864-9.376 41.376l127.968 127.968c12.544-5.984 26.56-9.376 41.376-9.376 53.024 0 96 42.976 96 96s-42.976 96-96 96-96-42.976-96-96c0-14.816 3.36-28.864 9.376-41.376l-127.968-127.968c-3.04 1.472-6.176 2.752-9.376 3.872l0 266.976c37.28 13.184 64 48.704 64 90.528 0 53.024-42.976 96-96 96s-96-42.976-96-96c0-41.792 26.72-77.344 64-90.528l0-266.976c-37.28-13.184-64-48.704-64-90.528 0-14.816 3.36-28.864 9.376-41.376l-78.176-78.176-295.904 295.872c-25.76 25.792-25.76 67.52 0 93.28l447.136 447.072c25.728 25.76 67.488 25.76 93.28 0l444.992-444.992c25.76-25.76 25.76-67.552 0-93.28z"/>
+        <!-- 提交图：主干（Git 橙）+ 分支（蓝）+ 四个提交节点 -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M11 8.5v15" style="stroke: var(--ic-1)" stroke-width="2.2" />
+          <path d="M11 18.5c0-5.2 10-3.4 10-9.4" style="stroke: var(--ic-2)" stroke-width="2.2" />
+          <circle cx="11" cy="7" r="3.1" style="fill: var(--ic-1); stroke: var(--ic-1)" stroke-width="1.6" />
+          <circle cx="11" cy="25" r="3.1" style="fill: var(--bg-container); stroke: var(--ic-1)" stroke-width="1.9" />
+          <circle cx="21" cy="8" r="3.1" style="fill: var(--bg-container); stroke: var(--ic-2)" stroke-width="1.9" />
+          <circle cx="11" cy="18.5" r="1.7" style="fill: var(--ic-1)" />
         </svg>
         <span
           v-if="uncommittedCount > 0"
@@ -175,17 +179,21 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
       :show-after="300"
     >
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--console"
         :class="{ active: props.activeView === 'console' }"
         @click="select('console')"
         :aria-label="terminalSessionsStore.hasActive ? `${$t('@ACTBAR:控制台')} · ${terminalSessionsStore.count} ${$t('@ACTBAR:个终端会话')}` : $t('@ACTBAR:控制台')"
         :aria-pressed="props.activeView === 'console'"
       >
-        <!-- terminal-2.svg（Tabler icons，MIT）：终端窗口 + 光标 -->
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-          <path d="M8 9l3 3l-3 3" />
-          <path d="M13 15l3 0" />
-          <path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-14a2 2 0 0 1-2-2l0-12" />
+        <!-- 终端窗口：深色窗体 + 红黄绿窗口灯 + 绿色提示符 + 光标 -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.2" y="5.2" width="25.6" height="21.6" rx="4.6" fill="#1e293b" style="stroke: var(--ic-1)" stroke-width="1.7" />
+          <path d="M3.9 11.4h24.2" style="stroke: var(--ic-1)" stroke-opacity=".5" stroke-width="1.4" />
+          <circle cx="7.2" cy="8.4" r="1.15" fill="#f87171" />
+          <circle cx="10.6" cy="8.4" r="1.15" fill="#fbbf24" />
+          <circle cx="14" cy="8.4" r="1.15" fill="#4ade80" />
+          <path d="M7.6 15.6l3.5 3-3.5 3" stroke="#4ade80" stroke-width="2.2" />
+          <path d="M14.4 21.6h6.6" stroke="#e2e8f0" stroke-width="2.2" />
         </svg>
         <span
           v-if="terminalSessionsStore.hasActive"
@@ -204,17 +212,19 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
       :show-after="300"
     >
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--editor"
         :class="{ active: props.activeView === 'editor' }"
         @click="select('editor')"
         :aria-label="editorTabsStore.hasDirty ? `${$t('@ACTBAR:编辑器')} · ${editorTabsStore.dirtyCount} ${$t('@ACTBAR:个未保存文件')}` : $t('@ACTBAR:编辑器')"
         :aria-pressed="props.activeView === 'editor'"
       >
-        <!-- folder-code.svg（Tabler icons，MIT）：文件夹 + 代码角标 -->
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-          <path d="M11 19h-6a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v4" />
-          <path d="M20 21l2-2l-2-2" />
-          <path d="M17 17l-2 2l2 2" />
+        <!-- 文件空间：琥珀色文件夹 + 压在上面的代码页（三行代码） -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.4 9.8a3 3 0 0 1 3-3h5l2.5 2.7h8.3a3 3 0 0 1 3 3v10.9a3 3 0 0 1-3 3H6.4a3 3 0 0 1-3-3z" style="fill: var(--ic-1); fill-opacity: .2; stroke: var(--ic-1)" stroke-width="1.8" />
+          <rect x="16.4" y="12.6" width="12.2" height="14.4" rx="2.6" style="fill: var(--bg-container); stroke: var(--ic-2)" stroke-width="1.8" />
+          <path d="M19.8 17.2h4" style="stroke: var(--ic-2)" stroke-width="1.9" />
+          <path d="M19.8 20.6h6.6" style="stroke: var(--ic-3)" stroke-width="1.9" />
+          <path d="M19.8 24h2.8" style="stroke: var(--ic-2)" stroke-width="1.9" />
         </svg>
         <span
           v-if="editorTabsStore.hasDirty"
@@ -228,14 +238,20 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
     <!-- 源码地图（SHOW_SOURCE_MAP = false 时隐藏入口） -->
     <el-tooltip v-if="SHOW_SOURCE_MAP" :content="$t('@ACTBAR:源码地图')" placement="right" :show-after="300">
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--source-map"
         :class="{ active: props.activeView === 'source-map' }"
         @click="select('source-map')"
         :aria-label="$t('@ACTBAR:源码地图')"
         :aria-pressed="props.activeView === 'source-map'"
       >
-        <!-- code-map.svg -->
-            <Workflow :size="20" />
+        <!-- 代码地图：底板 + 三个互相连着的节点 -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.6" y="3.6" width="24.8" height="24.8" rx="5.4" style="fill: var(--ic-1); fill-opacity: .14; stroke: var(--ic-1)" stroke-width="1.8" />
+          <path d="M12.6 11.6h6.8M12.2 13.4l2.6 6.6M19.8 13.4l-2.6 6.6" style="stroke: var(--ic-1)" stroke-width="1.7" />
+          <circle cx="10.6" cy="10.8" r="2.5" style="fill: var(--bg-container); stroke: var(--ic-1)" stroke-width="1.7" />
+          <circle cx="21.4" cy="10.8" r="2.5" style="fill: var(--bg-container); stroke: var(--ic-2)" stroke-width="1.7" />
+          <circle cx="16" cy="21.6" r="2.5" style="fill: var(--bg-container); stroke: var(--ic-1)" stroke-width="1.7" />
+        </svg>
       </button>
     </el-tooltip>
 
@@ -249,23 +265,23 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
       :show-after="300"
     >
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--agent"
         :class="{ active: props.activeView === 'agent' }"
         @click="select('agent')"
         :aria-label="agentStatus.hasRunning ? `${$t('@ACTBAR:智能体')} · ${agentStatus.runningCount} ${$t('@ACTBAR:个对话正在生成')}` : $t('@ACTBAR:智能体')"
         :aria-pressed="props.activeView === 'agent'"
       >
-        <!-- robot.svg（Tabler icons，MIT）：智能体图标 -->
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-          <path d="M6 6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2l0-4" />
-          <path d="M12 2v2" />
-          <path d="M9 12v9" />
-          <path d="M15 12v9" />
-          <path d="M5 16l4-2" />
-          <path d="M15 14l4 2" />
-          <path d="M9 18h6" />
-          <path d="M10 8v.01" />
-          <path d="M14 8v.01" />
+        <!-- 智能体：机器人头（天线 / 耳朵 / 眼睛）+ 右上角的 AI 星 -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 8.6V5.6" style="stroke: var(--ic-1)" stroke-width="1.9" />
+          <circle cx="15" cy="4.2" r="1.9" style="fill: var(--ic-3)" />
+          <rect x="2.4" y="14.2" width="3.2" height="6.6" rx="1.6" style="fill: var(--ic-1); fill-opacity: .28; stroke: var(--ic-1)" stroke-width="1.5" />
+          <rect x="24.4" y="14.2" width="3.2" height="6.6" rx="1.6" style="fill: var(--ic-1); fill-opacity: .28; stroke: var(--ic-1)" stroke-width="1.5" />
+          <rect x="5.2" y="8.6" width="19.6" height="16.4" rx="5.6" style="fill: var(--ic-1); fill-opacity: .16; stroke: var(--ic-1)" stroke-width="1.9" />
+          <circle cx="11.4" cy="15.4" r="2" style="fill: var(--ic-2)" />
+          <circle cx="18.6" cy="15.4" r="2" style="fill: var(--ic-2)" />
+          <path d="M12.2 20.6h5.6" style="stroke: var(--ic-1)" stroke-width="1.9" />
+          <path d="M26.4 4.2l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" style="fill: var(--ic-3)" />
         </svg>
         <span
           v-if="agentStatus.hasRunning"
@@ -279,17 +295,23 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
     <!-- 工作台 -->
     <el-tooltip v-if="showPublicTabs" :content="$t('@ACTBAR:工作台')" placement="right" :show-after="300">
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--workbench"
         :class="{ active: props.activeView === 'workbench' }"
         @click="select('workbench')"
         :aria-label="wbStatus.runningCount > 0 ? `${$t('@ACTBAR:工作台')} · ${wbStatus.runningCount} ${$t('@ACTBAR:个任务正在执行')}` : $t('@ACTBAR:工作台')"
         :aria-pressed="props.activeView === 'workbench'"
       >
-        <!-- clipboard-check.svg（Tabler icons，MIT）：工作台 = 任务清单剪贴板 -->
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-          <path d="M9 5h-2a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-12a2 2 0 0 0-2-2h-2" />
-          <path d="M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2" />
-          <path d="M9 14l2 2l4-4" />
+        <!-- 工作台 = 看板三列：待处理（石板灰）/ 进行中（琥珀）/ 已完成（翠绿），
+             列内卡片沿用看板的角色色身份，和工作台里的三列对得上 -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.2" y="5.2" width="7.8" height="21.6" rx="2.8" style="fill: var(--ic-1); fill-opacity: .16; stroke: var(--ic-1)" stroke-width="1.7" />
+          <rect x="5.2" y="8" width="3.8" height="3.4" rx="1.1" style="fill: var(--bg-container); stroke: var(--ic-1)" stroke-width="1.2" />
+          <rect x="5.2" y="12.8" width="3.8" height="3.4" rx="1.1" style="fill: var(--bg-container); stroke: var(--ic-1)" stroke-width="1.2" />
+          <rect x="12.1" y="5.2" width="7.8" height="21.6" rx="2.8" style="fill: var(--ic-2); fill-opacity: .18; stroke: var(--ic-2)" stroke-width="1.7" />
+          <rect x="14.1" y="8" width="3.8" height="3.4" rx="1.1" style="fill: var(--bg-container); stroke: var(--ic-2)" stroke-width="1.2" />
+          <rect x="21" y="5.2" width="7.8" height="21.6" rx="2.8" style="fill: var(--ic-3); fill-opacity: .18; stroke: var(--ic-3)" stroke-width="1.7" />
+          <rect x="23" y="8" width="3.8" height="3.4" rx="1.1" style="fill: var(--bg-container); stroke: var(--ic-3)" stroke-width="1.2" />
+          <path d="M23.4 16.2l1.5 1.5 2.6-3" style="stroke: var(--ic-3)" stroke-width="1.8" />
         </svg>
         <!-- 活跃执行数：与看板表头同源（useOrchestrator 投喂，口径 = running | pending，
              含别的 g ui 实例正在跑的 job）。别改回"本地 jobs 里数 running"——见 stores/workbenchStatus.ts -->
@@ -307,20 +329,20 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
          而且排在工作台正下方 —— 它是看"我有哪些仓库"的入口,和工作台同属跨项目视角。 -->
     <el-tooltip v-if="showPublicTabs" :content="$t('@ACTBAR:远程仓库')" placement="right" :show-after="300">
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--remotes"
         :class="{ active: props.activeView === 'remotes' }"
         @click="select('remotes')"
         :aria-label="$t('@ACTBAR:远程仓库')"
         :aria-pressed="props.activeView === 'remotes'"
       >
-        <!-- git-fork.svg（Tabler icons，MIT）：三仓分叉的仓库网络意象,
-             与活动栏里已有的"单个文件夹"(编辑器/项目管理)区分开 -->
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-          <circle cx="12" cy="18" r="2" />
-          <circle cx="6" cy="6" r="2" />
-          <circle cx="18" cy="6" r="2" />
-          <path d="M18 8v2a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-2" />
-          <path d="M12 12v4" />
+        <!-- 远程仓库：云（远端）+ 云里的分支节点（橙色，与 Git 图标同族） -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9.4 25.4C6 25.4 3.6 22.9 3.6 19.9C3.6 17.1 5.8 14.9 8.6 14.7C9.1 10.8 12.4 7.9 16.2 7.9C20.5 7.9 24 11.2 24.3 15.4C27.1 15.6 29.2 18 29.2 20.9C29.2 23.4 27.3 25.4 24.9 25.4Z" style="fill: var(--ic-1); fill-opacity: .16; stroke: var(--ic-1)" stroke-width="1.8" />
+          <path d="M13 16.4v5.4" style="stroke: var(--ic-2)" stroke-width="1.9" />
+          <path d="M13 20.4c3 0 6.2-1 6.2-3" style="stroke: var(--ic-2)" stroke-width="1.9" />
+          <circle cx="13" cy="15.4" r="1.9" style="fill: var(--bg-container); stroke: var(--ic-2)" stroke-width="1.7" />
+          <circle cx="13" cy="22.8" r="1.9" style="fill: var(--bg-container); stroke: var(--ic-2)" stroke-width="1.7" />
+          <circle cx="19.2" cy="17" r="1.9" style="fill: var(--bg-container); stroke: var(--ic-2)" stroke-width="1.7" />
         </svg>
       </button>
     </el-tooltip>
@@ -328,22 +350,24 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
     <!-- 项目管理：把项目清单当"资产"管理（添加 / 删除 / 看启动方式与打开方式）。
          与「工作台」分开是刻意的：工作台管任务（选中项目 = 过滤看板），
          这里管项目本身，两种语义混在一个面板里会让"点一下"的含义变得不确定。
-         不加角标：48px 活动栏已经挂满了（见 lessons/activity-bar-badges）。 -->
+         不加角标：活动栏已经挂满了（见 lessons/activity-bar-badges）。 -->
     <el-tooltip v-if="showPublicTabs" :content="$t('@ACTBAR:项目管理')" placement="right" :show-after="300">
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--projects"
         :class="{ active: props.activeView === 'projects' }"
         @click="select('projects')"
         :aria-label="$t('@ACTBAR:项目管理')"
         :aria-pressed="props.activeView === 'projects'"
       >
-        <!-- project-manage.svg: 叠层文件夹（Tabler icons 「folders」官方线稿，MIT）——
-             "多个项目目录" 的意象。2026-10-16 二次换稿：前两版手绘（文件夹+裸线 / 圆点清单）
-             用户反馈观感不达标，改用 Tabler 成品。选叠层而不是单文件夹：本栏编辑器图标
-             已是文件夹（code-folder），单文件夹会与之撞脸；叠层 = 集合，和"单个"区分开。 -->
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-          <path d="M9 3h3l2 2h5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2" />
-          <path d="M17 16v2a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2h2" />
+        <!-- 叠层文件夹 + 2×2 项目格：叠层 = 集合（多个项目目录），
+             与编辑器那枚"单文件夹 + 代码页"区分开 -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7.2 6.6h5l2.4 2.6h10.6a2.6 2.6 0 0 1 2.6 2.6v3.6" style="stroke: var(--ic-2)" stroke-width="1.8" />
+          <path d="M3.6 12.4a2.6 2.6 0 0 1 2.6-2.6h5l2.4 2.6h9a2.6 2.6 0 0 1 2.6 2.6v9.2a2.6 2.6 0 0 1-2.6 2.6H6.2a2.6 2.6 0 0 1-2.6-2.6z" style="fill: var(--ic-1); fill-opacity: .18; stroke: var(--ic-1)" stroke-width="1.8" />
+          <rect x="8.8" y="16" width="3.8" height="3.8" rx="1.2" style="fill: var(--ic-1)" />
+          <rect x="14.2" y="16" width="3.8" height="3.8" rx="1.2" style="fill: var(--ic-2)" />
+          <rect x="8.8" y="21.2" width="3.8" height="3.8" rx="1.2" style="fill: var(--ic-2)" />
+          <rect x="14.2" y="21.2" width="3.8" height="3.8" rx="1.2" style="fill: var(--ic-1)" />
         </svg>
       </button>
     </el-tooltip>
@@ -351,15 +375,20 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
     <!-- 系统监控 -->
     <el-tooltip v-if="showPublicTabs" :content="$t('@ACTBAR:系统监控')" placement="right" :show-after="300">
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--monitor"
         :class="{ active: props.activeView === 'monitor' }"
         @click="select('monitor')"
         :aria-label="$t('@ACTBAR:系统监控')"
         :aria-pressed="props.activeView === 'monitor'"
       >
-        <!-- activity.svg（Tabler icons，MIT）：心跳/波形监控图标 -->
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-          <path d="M3 12h4l3 8l4-16l3 8h4" />
+        <!-- 系统监控：显示器 + 心电波形 + 右上角"在线"红点 -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3.2" y="5" width="25.6" height="17.6" rx="3.8" style="fill: var(--ic-1); fill-opacity: .14; stroke: var(--ic-1)" stroke-width="1.8" />
+          <path d="M16 22.8v4.2" style="stroke: var(--ic-1)" stroke-width="1.9" />
+          <path d="M10.6 27.4h10.8" style="stroke: var(--ic-1)" stroke-width="2.1" />
+          <path d="M6.8 19.6h18.4" style="stroke: var(--ic-1)" stroke-opacity=".35" stroke-width="1.4" />
+          <path d="M6.8 15.8h3.4l2.2-4.8 3.2 9.2 2.6-6.4 1.9 2h5.1" style="stroke: var(--ic-2)" stroke-width="1.9" />
+          <circle cx="24.6" cy="8.6" r="1.4" fill="#ef4444" />
         </svg>
       </button>
     </el-tooltip>
@@ -367,23 +396,24 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
     <!-- 思维导图 -->
     <el-tooltip v-if="showPublicTabs" :content="$t('@ACTBAR:思维导图')" placement="right" :show-after="300">
       <button
-        class="activity-btn"
+        class="activity-btn activity-btn--mindmap"
         :class="{ active: props.activeView === 'mindmap' }"
         @click="select('mindmap')"
         :aria-label="$t('@ACTBAR:思维导图')"
         :aria-pressed="props.activeView === 'mindmap'"
       >
-        <!-- topology-star.svg（Tabler icons，MIT）：中心节点 + 四向辐射的节点拓扑 -->
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
-          <path d="M8 18a2 2 0 1 0-4 0a2 2 0 0 0 4 0" />
-          <path d="M20 6a2 2 0 1 0-4 0a2 2 0 0 0 4 0" />
-          <path d="M8 6a2 2 0 1 0-4 0a2 2 0 0 0 4 0" />
-          <path d="M20 18a2 2 0 1 0-4 0a2 2 0 0 0 4 0" />
-          <path d="M14 12a2 2 0 1 0-4 0a2 2 0 0 0 4 0" />
-          <path d="M7.5 7.5l3 3" />
-          <path d="M7.5 16.5l3-3" />
-          <path d="M13.5 13.5l3 3" />
-          <path d="M16.5 7.5l-3 3" />
+        <!-- 思维导图：中心节点 + 四条曲线各带一个彩色分支节点 -->
+        <svg class="act-ico" viewBox="0 0 32 32" width="28" height="28" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.8 13.2Q9.6 10.6 8.4 9.6" style="stroke: var(--ic-2)" stroke-width="1.8" />
+          <path d="M19.2 13.2Q22.4 10.6 23.6 9.6" style="stroke: var(--ic-3)" stroke-width="1.8" />
+          <path d="M12.8 18.8Q9.6 21.4 8.4 22.4" style="stroke: var(--ic-4)" stroke-width="1.8" />
+          <path d="M19.2 18.8Q22.4 21.4 23.6 22.4" style="stroke: var(--ic-5)" stroke-width="1.8" />
+          <circle cx="16" cy="16" r="4.2" style="fill: var(--ic-1); fill-opacity: .2; stroke: var(--ic-1)" stroke-width="1.9" />
+          <circle cx="16" cy="16" r="1.4" style="fill: var(--ic-1)" />
+          <circle cx="6.8" cy="8" r="2.7" style="fill: var(--ic-2)" />
+          <circle cx="25.2" cy="8" r="2.7" style="fill: var(--ic-3)" />
+          <circle cx="6.8" cy="24" r="2.7" style="fill: var(--ic-4)" />
+          <circle cx="25.2" cy="24" r="2.7" style="fill: var(--ic-5)" />
         </svg>
       </button>
     </el-tooltip>
@@ -392,7 +422,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 
 <style scoped>
 .activity-bar {
-  width: 48px;
+  width: var(--activity-bar-width, 56px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -407,15 +437,15 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 
 /* ── 单个活动按钮 ─────────────────────────────────────────────── */
 .activity-btn {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
   background: transparent;
-  border-radius: var(--radius-lg);
+  border-radius: 12px;
   color: var(--text-meta);
   cursor: pointer;
   padding: 0;
@@ -428,10 +458,24 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   outline: none;
 }
 
-/* hover：图标变深灰 */
+/* ── 各板块的图标色相（--ic-1 主色，--ic-2…5 辅色）────────────────
+   图标是自绘 SVG，描边 / 填充直接吃这些变量；选中态淡底与左侧指示条也取 --ic-1，
+   所以"这是哪个板块"靠色相就能认出来，不只靠形状。 */
+.activity-btn--git { --ic-1: #f05032; --ic-2: #3b82f6; }
+.activity-btn--console { --ic-1: #14b8a6; }
+.activity-btn--editor { --ic-1: #f59e0b; --ic-2: #3b82f6; --ic-3: #8b5cf6; }
+.activity-btn--source-map { --ic-1: #6366f1; --ic-2: #f59e0b; }
+.activity-btn--agent { --ic-1: #8b5cf6; --ic-2: #06b6d4; --ic-3: #f59e0b; }
+.activity-btn--workbench { --ic-1: #64748b; --ic-2: #f59e0b; --ic-3: #10b981; }
+.activity-btn--remotes { --ic-1: #3b82f6; --ic-2: #f97316; }
+.activity-btn--projects { --ic-1: #0ea5e9; --ic-2: #f59e0b; }
+.activity-btn--monitor { --ic-1: #64748b; --ic-2: #10b981; }
+.activity-btn--mindmap { --ic-1: #6366f1; --ic-2: #f59e0b; --ic-3: #10b981; --ic-4: #ec4899; --ic-5: #06b6d4; }
+
+/* hover：图标满色 + 本板块色相的淡底 */
 .activity-btn:hover {
   color: var(--color-primary);
-  background: var(--tint-primary-06);
+  background: color-mix(in srgb, var(--ic-1, var(--color-primary)) 8%, transparent);
 }
 
 /* 键盘聚焦：可见焦点环 */
@@ -439,15 +483,15 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 55%, transparent);
 }
 
-/* ── 选中态：品牌色图标 + 淡色背景填充 ─────────────────────────── */
+/* ── 选中态：本板块色相的淡底 + 左侧指示条 ─────────────────────── */
 .activity-btn.active {
   color: var(--color-primary);
-  background: var(--tint-primary-14);
+  background: color-mix(in srgb, var(--ic-1, var(--color-primary)) 15%, transparent);
 }
 
 /* 左侧高亮指示条（VS Code 风格）
    不加外发光：PRODUCT.md 明确「无装饰效果 / 不加重的阴影」，
-   选中态由品牌色 + 淡底已足够表达 */
+   选中态由板块色相 + 淡底已足够表达 */
 .activity-btn.active::before {
   content: '';
   position: absolute;
@@ -455,7 +499,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   top: 50%;
   width: 3px;
   height: 24px;
-  background: var(--color-primary);
+  background: var(--ic-1, var(--color-primary));
   border-radius: 0 2px 2px 0;
   transform: translateY(-50%) scaleY(1);
   /* 从 0 高度展开，避免初次渲染跳动 */
@@ -463,14 +507,21 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   transform-origin: center;
 }
 
-/* active 态的图标轻微缩放，增强反馈 */
-.activity-btn.active svg {
-  transform: scale(1.06);
-  transition: transform var(--transition-base) var(--ease-standard);
+/* 图标本身：未选中略收一点，hover / 选中满色，选中再轻微放大 */
+.act-ico {
+  opacity: 0.78;
+  transition:
+    transform var(--transition-base) var(--ease-standard),
+    opacity var(--transition-base) var(--ease-standard);
 }
 
-.activity-btn svg {
-  transition: transform var(--transition-base) var(--ease-standard);
+.activity-btn:hover .act-ico,
+.activity-btn.active .act-ico {
+  opacity: 1;
+}
+
+.activity-btn.active .act-ico {
+  transform: scale(1.08);
 }
 
 /* 按下反馈 */
@@ -485,7 +536,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
    兑 55% 黑后全部 ≥6:1，色相身份不变。改任何一档前先重算白字对比度。 */
 .wb-running-badge {
   position: absolute;
-  top: -2px;
+  top: -4px;
   right: -4px;
   min-width: 16px;
   height: 16px;
@@ -510,7 +561,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 /* 正在生成的对话数：从 dock mascot 没搬走的那套配色（紫，避开工作台绿 / 终端青 / Git 蓝 / 编辑器橙） */
 .agent-running-badge {
   position: absolute;
-  top: -2px;
+  top: -4px;
   right: -4px;
   min-width: 16px;
   height: 16px;
@@ -544,7 +595,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
    这里直接取 --action-teal。 */
 .console-sessions-badge {
   position: absolute;
-  top: -2px;
+  top: -4px;
   right: -4px;
   min-width: 16px;
   height: 16px;
@@ -567,7 +618,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 /* ── Git 未提交文件数量徽标 ─────────────────────────────────────── */
 .git-uncommitted-badge {
   position: absolute;
-  top: -2px;
+  top: -4px;
   right: -4px;
   min-width: 16px;
   height: 16px;
@@ -596,9 +647,10 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 
 /* ―― Git 领先 / 落后远程分支徽标 ―――――――――――――――――――――――――――――――――
    锚点在按钮「右下角」(未提交徽标在右上角),一个贴顶一个贴底,互不遮挡。
-   尺寸沿用同一套,唯独 bottom 压到 -5px:图标只有 20px 高,若按 -2px 贴,
-   上下两枚徽标会把图标夹得只剩中间 8px 可见 —— 图标是主 affordance,不能被角标吃光。
-   压到 -5px 后与图标只重叠 3px,余下 5px 落在活动栏 6px 的按钮间隙里。 */
+   尺寸沿用同一套,唯独 bottom 压到 -5px:图标 28px 高、居中在 44px 按钮里
+   (上下各 8px 余量),右上那枚贴 top:-4px、右下这枚贴 bottom:-5px,
+   两枚与图标分别只重叠 4px / 3px —— 图标是主 affordance,不能被角标吃光;
+   多出来的部分正好落在活动栏 8px 的按钮间隙里。 */
 .git-sync-badge {
   position: absolute;
   bottom: -5px;
@@ -610,8 +662,8 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   align-items: center;
   justify-content: center;
   /* 字号比其余徽标低一档(--font-size-xs 是 11px):这一枚要并排塞下
-     「↑N ↓M」两个数,11px 时两位数形态实测 51px,比 48px 的活动栏还宽。
-     10px 下(探针实测)单数 ↑2 ↓3 = 33px、两位数 ↑12 ↓34 = 45px,都留得住余量。
+     「↑N ↓M」两个数,10px 下(探针实测)单数 ↑2 ↓3 = 33px、两位数 ↑12 ↓34 = 45px,
+     在 56px 的活动栏里都留得住余量。
      代价是「两边都 ≥ 100」的极端情况下(↑99+ ↓99+ 约 55px)会略微溢出活动栏 ——
      正常仓库不会同时领先又落后三位数,真到那一步左侧面板里的蓝条仍给完整信息。 */
   font-size: 10px;
@@ -647,7 +699,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
    与 Git 的品牌色"未提交"徽标形成视觉区分。 */
 .editor-dirty-badge {
   position: absolute;
-  top: -2px;
+  top: -4px;
   right: -4px;
   min-width: 16px;
   height: 16px;
@@ -690,8 +742,8 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
     animation: none;
   }
   .activity-btn,
-  .activity-btn svg,
-  .activity-btn.active svg {
+  .act-ico,
+  .activity-btn.active .act-ico {
     transition: none;
   }
 }

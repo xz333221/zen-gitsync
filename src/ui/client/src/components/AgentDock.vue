@@ -467,7 +467,7 @@ onBeforeUnmount(() => {
      最大化（fixed inset:0）时徽标就穿透面板挂到右下角了（2026-12-08 反馈）。 */
   z-index: 1;
 
-  /* 最大化：铺满主工作区，让出顶栏（64px）、左侧活动栏（48px）与底部状态栏（32px）。
+  /* 最大化：铺满主工作区，让出顶栏（64px）、左侧活动栏（--activity-bar-width）与底部状态栏（32px）。
      2026-12-16 用户反馈「全屏之后盖住了左侧 tab 切换和上方 header」——
      原先 fixed inset:0 连 shell 一起盖掉，现在只占 .main-container 里活动栏右侧的内容区：
      顶栏 / 活动栏 / footer 保持可见可点（点它们也不会关面板，见 onDocClick 的豁免）。
@@ -476,7 +476,7 @@ onBeforeUnmount(() => {
   &.is-maximized {
     position: fixed;
     top: 64px;
-    left: 48px;
+    left: var(--activity-bar-width, 56px);
     right: 0;
     bottom: 32px;
     width: auto;
