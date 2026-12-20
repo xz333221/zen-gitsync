@@ -61,8 +61,8 @@ interface ScheduleLog {
   ok: boolean
   skipped?: boolean
   error?: string
-  /** 失败发生在哪个阶段,决定日志用「提交失败」还是「推送失败」措辞 */
-  stage?: 'commit' | 'push'
+  /** 失败发生在哪个阶段,决定日志用「提交失败」「拉取失败」还是「推送失败」措辞 */
+  stage?: 'commit' | 'pull' | 'push'
 }
 
 const scheduleEnabled = ref(false)
@@ -129,6 +129,8 @@ const defaultMessagePreview = computed(() =>
 //   --interval=<秒>    提交间隔 —— 注意 CLI 单位是「秒」,界面是分钟/小时/天,需要换算
 //   --path="<dir>"     工作目录
 // 三档信息优先级与 runScheduledCommit 完全对齐:自定义信息 > 全局默认 > 时间戳兜底。
+// 注意:CLI 每一轮(有/无本地变更)都会检查远程更新并在落后时自动 pull,
+// 与界面定时提交的 sync-remote 步骤一致;有变更时顺序同为 add-all → commit → pull → push。
 // ──────────────────────────────────────────────
 const cliEquivalentCommand = computed(() => {
   const parts = ['g']
@@ -211,10 +213,11 @@ function pushLog(entry: ScheduleLog) {
   if (scheduleLogs.value.length > 20) scheduleLogs.value.length = 20
 }
 
-// 日志文案:失败时要区分是提交阶段还是推送阶段挂的,否则会显示成「提交失败: 推送失败」
+// 日志文案:失败时要区分是提交、拉取还是推送阶段挂的,否则会显示成「提交失败: 推送失败」
 function logText(log: ScheduleLog) {
   if (log.ok) return log.message
   if (log.stage === 'push') return $t('@CMDPANEL:推送失败')
+  if (log.stage === 'pull') return `${$t('@CMDPANEL:拉取失败')}: ${log.error || ''}`
   return `${$t('@CMDPANEL:提交失败')}: ${log.error || ''}`
 }
 
@@ -239,6 +242,42 @@ const countdownText = computed(() => {
 async function commitOnceNow() {
   if (scheduleBusy.value) return
   await runScheduledCommit()
+}
+
+interface SyncRemoteResult {
+  ok: boolean
+  pulled: boolean
+  behind: number
+  error?: string
+}
+
+// 与 CLI judgeRemote 对齐:检查远程更新,落后则 git pull。
+// 任何网络/解析错误都收敛成结果对象,不让异常打断定时调度链。
+async function syncRemoteUpdates(): Promise<SyncRemoteResult> {
+  try {
+    const resp = await fetch('/api/sync-remote', { method: 'POST' })
+    const data = await resp.json().catch(() => ({}))
+    if (!data?.success) {
+      return {
+        ok: false,
+        pulled: false,
+        behind: Number(data?.behind) || 0,
+        error: data?.error || $t('@CMDPANEL:拉取远程更新失败')
+      }
+    }
+    return {
+      ok: true,
+      pulled: !!data.pulled,
+      behind: Number(data.behind) || 0
+    }
+  } catch (e: any) {
+    return {
+      ok: false,
+      pulled: false,
+      behind: 0,
+      error: e?.message || $t('@CMDPANEL:拉取远程更新失败')
+    }
+  }
 }
 
 async function runScheduledCommit() {
@@ -266,10 +305,31 @@ async function runScheduledCommit() {
       return
     }
 
-    // 1. 刷新工作区状态,没有变更就跳过这一轮(不报错,定时任务静默空转很正常)
+    // 1. 刷新工作区状态
     await gitStore.fetchStatusPorcelain()
     if (gitStore.fileList.length === 0) {
-      pushLog({ time: Date.now(), message: $t('@CMDPANEL:无变更，跳过本次提交'), ok: true, skipped: true })
+      // 无本地变更也同步远程更新（与 CLI judgeRemote 一致）：落后则 pull,再记跳过日志
+      const noChangeSync = await syncRemoteUpdates()
+      if (!noChangeSync.ok) {
+        pushLog({
+          time: Date.now(),
+          message: '',
+          ok: false,
+          stage: 'pull',
+          error: noChangeSync.error
+        })
+        return
+      }
+      pushLog({
+        time: Date.now(),
+        message: noChangeSync.pulled
+          ? $t('@CMDPANEL:无变更，跳过本次提交（已拉取远程更新 {count} 个提交）', {
+              count: noChangeSync.behind
+            })
+          : $t('@CMDPANEL:无变更，跳过本次提交'),
+        ok: true,
+        skipped: true
+      })
       return
     }
 
@@ -308,10 +368,31 @@ async function runScheduledCommit() {
     // 4. 提交(commitChanges 会顺带刷新状态和历史;锁定文件由后端 /api/commit 自动排除)
     const ok = await gitStore.commitChanges(message, false)
     pushLog({ time: Date.now(), message, ok })
+    if (!ok) return
 
-    // 5. 自动推送:仅在提交成功后才推;推送失败不影响定时继续(记一条日志即可,
+    // 5. 提交后同步远程更新（CLI 顺序:commit → pull → push）
+    const syncResult = await syncRemoteUpdates()
+    if (!syncResult.ok) {
+      pushLog({
+        time: Date.now(),
+        message,
+        ok: false,
+        stage: 'pull',
+        error: syncResult.error
+      })
+      return
+    }
+    if (syncResult.pulled) {
+      pushLog({
+        time: Date.now(),
+        message: $t('@CMDPANEL:已拉取远程更新 {count} 个提交', { count: syncResult.behind }),
+        ok: true
+      })
+    }
+
+    // 6. 自动推送:仅在提交/同步成功后推;推送失败不影响定时继续(记一条日志即可,
     //    没有配置远程/无上游是很常见的状态,不该中断整个调度链)
-    if (ok && scheduleAutoPush.value) {
+    if (scheduleAutoPush.value) {
       const pushed = await gitStore.pushToRemote()
       if (!pushed) {
         pushLog({ time: Date.now(), message, ok: false, stage: 'push' })
