@@ -393,6 +393,14 @@
     justify-content: flex-end;
     margin-top: var(--spacing-md);
     padding: 0;
+
+    /* gap 已经给了 12px，必须清掉 Element Plus 默认的
+       `.el-button + .el-button { margin-left: 12px }`，否则两个按钮之间变成
+       12 + 12 = 24px。main.css 里那句复位加载在 EP 样式之前，同权重被后加载的
+       EP 规则盖掉，所以这里在覆盖层（unified-dialogs 晚于 EP 注入）补一条。 */
+    .el-button + .el-button {
+      margin-left: 0;
+    }
   }
 }
 
