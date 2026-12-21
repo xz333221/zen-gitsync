@@ -737,10 +737,12 @@ defineExpose({
   min-height: 0;
   height: 100%;
   padding: var(--spacing-xl);
-  border: 1px solid var(--border-card);
-  border-radius: var(--radius-xl);
-  background: var(--bg-container);
-  box-shadow: var(--shadow-sm);
+  /* 右侧空态已经由 .commit-form-panel 提供底色与边界，这里不再套一层卡片边框
+     （border / radius / shadow），否则会出现内外两层边框 */
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   gap: var(--spacing-base);

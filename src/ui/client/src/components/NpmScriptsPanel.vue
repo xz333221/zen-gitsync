@@ -510,21 +510,20 @@ onMounted(() => {
 }
 
 .packages-container {
-  padding: 4px;
+  padding: 4px 0;
   overflow-y: auto;
   transition: max-height var(--transition-fast) ease;
 }
 
+/* 行式列表（与上方 AI 启动建议同一族语法）：去掉每项的卡片外框/圆角，
+   只留行间细分隔线，悬停整行高亮 */
 .package-item {
-  margin-bottom: 3px;
-  border: 1px solid var(--border-card);
-  border-radius: var(--radius-md);
-  overflow: hidden;
+  border-bottom: 1px solid var(--border-card);
   transition: var(--transition-ui-base);
 }
 
 .package-item:last-child {
-  margin-bottom: 0;
+  border-bottom: none;
 }
 
 .package-header {
