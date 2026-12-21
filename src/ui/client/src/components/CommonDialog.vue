@@ -280,6 +280,11 @@ function handleCancel() {
     min-width: 88px;
     border-radius: var(--btn-radius);
   }
+
+  /* flex gap 已是 12px；清掉 EP 默认相邻按钮 margin-left:12px，避免叠成 24px */
+  :deep(.el-button + .el-button) {
+    margin-left: 0;
+  }
 }
 
 // flex布局弹窗

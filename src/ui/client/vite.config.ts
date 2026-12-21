@@ -120,14 +120,17 @@ export default defineConfig(({ command }) => {
       // 拦截 sprite 请求并直接 res.end,中间件按插件顺序入链,
       // startupTiming 排前面才能包到 svg middleware 的 res.end 计时。
       startupTiming(),
+      // 入口 main.ts 已经静态 import 了 element-plus/dist/index.css（全量样式）。
+      // 这里必须显式 importStyle:false：否则 resolver 仍会把 theme-chalk 的单组件 CSS
+      // 塞进各个异步 chunk，等懒加载视图打开时再以「更晚的同权重规则」覆盖入口里的
+      // 项目全局覆盖（并且与全量 CSS 重复，白白撑大产物）。
       AutoImport({
-        resolvers: [ElementPlusResolver()],
+        resolvers: [ElementPlusResolver({ importStyle: false })],
       }),
       Components({
-        // 走默认 importStyle (theme-chalk 完整包),保证 in-js 样式(segmented 指示器、
-        // collapse 折叠动画等)与 css 都被 resolver 注入,容器高度不会算错 → 滚动条消失。
-        // dev 期间触发 reload 的问题由下面的 optimizeDeps 兜底解决。
-        resolvers: [ElementPlusResolver()],
+        // 同 AutoImport：样式统一由 main.ts 的全量 index.css 在入口注入，
+        // 不再按组件/指令在异步 chunk 里重复注入。
+        resolvers: [ElementPlusResolver({ importStyle: false })],
       }),
       tailwindcss(),
       vue(),

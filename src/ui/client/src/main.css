@@ -51,10 +51,11 @@ body {
     -moz-osx-font-smoothing: grayscale;
 }
 
-/* Element Plus 样式覆盖 - 使用统一变量 */
-.el-button+.el-button {
-    margin-left: 0;
-}
+/* Element Plus 样式覆盖 - 使用统一变量
+   相邻按钮间距**不**在这里做全局清零：EP 默认 `.el-button+.el-button { margin-left: 12px }`
+   是大量普通按钮组（尤其 el-dialog__footer 里直接相邻的按钮）唯一的分隔来源，
+   清零会把它们贴在一起。用 flex gap 的容器（.el-message-box__btns、
+   .common-dialog__footer 等）各自在自身作用域内复位 margin-left。 */
 
 /* 让所有按钮使用统一的过渡效果 */
 .el-button {
