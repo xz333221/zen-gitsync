@@ -129,3 +129,21 @@ test('regression: exec.js GBK 检测用 token 边界,不再误匹配 directory',
     'exec.js 应改用 token 边界判断 (=== builtin 或 firstToken 模式)'
   )
 })
+
+// 5. 回归测试：hub 角色也必须挂 local-file-picker 中间件（/api/fs/*）
+// 2026-12-21 用户报：hub（5599）里「远程仓库 → 克隆到文件夹」弹窗选目录报
+// 「接口不存在: GET /api/fs/list」。根因是新增 hub 角色时把文件选择器当成
+// 文件空间专属，改成 if (!isHub) 跳过；但公共板块的远程仓库 / 项目管理 /
+// 思维导图里的 FilePicker 都依赖它。
+test('regression: /api/fs/* 中间件在 hub 角色下也要挂载', async () => {
+  const fs = await import('node:fs/promises')
+  const src = await fs.readFile(path.join(projectRoot, 'src/ui/server/index.js'), 'utf-8')
+  assert.ok(
+    /app\.use\(\s*['"]\/api['"]\s*,\s*createFilePickerMiddleware\(\)\s*\)/.test(src),
+    'index.js 必须挂载 createFilePickerMiddleware'
+  )
+  assert.ok(
+    !/if\s*\(\s*!isHub\s*\)\s*app\.use\(\s*['"]\/api['"]\s*,\s*createFilePickerMiddleware\(\)/.test(src),
+    'hub 角色同样要挂文件选择器中间件，不能再用 if (!isHub) 跳过'
+  )
+})

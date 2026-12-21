@@ -537,9 +537,12 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
     getAiContextSnapshotter: () => aiContextSnapshotter
   });
 
-  // local-file-picker 中间件，提供 /api/fs/* 文件浏览路由
-  // local-file-picker 中间件，提供 /api/fs/* 文件浏览路由（文件空间板块，hub 不挂）
-  if (!isHub) app.use('/api', createFilePickerMiddleware());
+  // local-file-picker 中间件，提供 /api/fs/* 文件浏览路由。
+  // hub 也必须挂：公共板块里的「远程仓库 → 克隆到文件夹」、项目管理添加项目、
+  // 思维导图选目录都用 FilePicker，全走 /api/fs/*；只挂项目窗口会让 hub 里这些
+  // 弹窗直接报「接口不存在: GET /api/fs/list」（2026-12-21 实测）。
+  // 安全面不变：主服务仅监听 127.0.0.1，且前面已有 createOriginGuard。
+  app.use('/api', createFilePickerMiddleware());
 
   // ai-model-form 中间件：提供 /api/ai-model/* 路由（模型列表/测试/暂存保存）
   app.use('/api', createAiModelMiddleware());
