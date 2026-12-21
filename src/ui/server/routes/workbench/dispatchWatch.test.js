@@ -525,3 +525,37 @@ test('连续被抢占：重排有上限，不会无限刷', async () => {
   // 首次 + MAX_PREEMPT_REQUEUE(2) 次重排 = 3；再多就是无限刷
   assert.equal(attempts, 3, `重排必须有上限，实际跑了 ${attempts} 次`);
 });
+
+// ── 唤醒轮跑完必须真的放闸（2026-12-21 用户报「派两个任务只收到一条通知」）──
+//
+// 生产里 acquireTurn 返回的是 sessionGate 的 turn 对象 { token: 数字 }，而
+// releaseSession 校验的是数字 token；dispatchWatch 原来把整个 turn 对象传进去，
+// `current.token !== token` 恒真 → releaseSession 静默返回 false，闸永久泄漏。
+// 第一条唤醒跑完后闸仍挂着 wake-report，第二条任务完成时 acquire 失败，只能排队
+// 等放闸事件 / 轮询到 20 分钟后放弃，于是用户只收到一条系统通知。
+// 这里必须用真实 sessionGate（假闸的 releaseTurn 不看 token，抓不到这个错）。
+test('真实 sessionGate：唤醒轮结束后必须放闸，第二条任务才能接着汇报', async () => {
+  const { acquireSessionTurn, releaseSession, isSessionBusy, getSessionTurn } = await import('./sessionGate.js');
+  const sid = 'sess-gate-token-regression';
+  const { deps, sessions } = makeDeps({
+    acquireTurn: (id, opts) => acquireSessionTurn(id, opts),
+    releaseTurn: (id, token) => releaseSession(id, token),
+    checkpointMs: 0,
+  });
+  sessions.set(sid, makeSession(sid));
+  const watch = createDispatchWatch(deps);
+
+  watch.register({ taskId: 'task-1', sessionId: sid });
+  const first = await watch.handleJobUpdate(DONE_JOB);
+  assert.equal(first.woken, true);
+  assert.equal(isSessionBusy(sid), false, '唤醒轮结束必须放闸（不能把 turn 对象当数字 token 传）');
+  assert.equal(getSessionTurn(sid), null, '闸上不能残留已结束的 turn');
+
+  watch.register({ taskId: 'task-2', sessionId: sid });
+  const second = await watch.handleJobUpdate({ ...DONE_JOB, taskId: 'task-2', output: '第二条完成' });
+  assert.equal(second.woken, true, '第二条任务应能立刻占闸唤醒，不应排队');
+  assert.equal(isSessionBusy(sid), false, '第二条唤醒结束后同样要放闸');
+  const notified = sessions.get(sid).messages.filter(m => m.role === 'user'
+    && typeof m.content === 'string' && m.content.includes('taskId=task-2'));
+  assert.equal(notified.length, 1, '第二条任务的通知只落一次');
+});

@@ -283,7 +283,10 @@ export function createDispatchWatch({
             logger.warn(`[dispatch-watch] 唤醒会话失败(${entry.sessionId}, taskId=${taskId}): ${err?.message || err}`);
             result = { failed: 'threw', error: String(err?.message || err) };
           } finally {
-            releaseTurn(entry.sessionId, token);
+            // releaseSession 校验的是 turn.token（数字），不是 acquireTurn 返回的 turn 对象：
+            // 传对象会静默返回 false，闸永久泄漏。第一条唤醒跑完后会话一直显示「生成中」，
+            // 后续任务的唤醒只能排队到 20 分钟后放弃（2026-12-21 用户报：派两个任务只收到一条通知）。
+            releaseTurn(entry.sessionId, token?.token);
           }
           // 被抢占：这一轮的通知与回复都没落盘（用户消息那一轮从更早的快照接管了会话）。
           // 不能就这么算"唤醒过" —— 用户常常正是发了句"做完了吗"把它顶掉的，
