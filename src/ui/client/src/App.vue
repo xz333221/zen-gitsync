@@ -88,6 +88,7 @@ import { useServerLifecycle } from '@/composables/useServerLifecycle'
 import { useAppRole } from '@/composables/useAppRole'
 import { providerLogoUrlForBaseURL } from '@/utils/providerLogo'
 import { buildMindmapAiNote } from '@/utils/mindmapAiNote'
+import { resolveViewAfterDirectoryLoad } from '@/utils/initialView'
 
 const configInfo = ref('')
 // 添加组件实例类型
@@ -263,6 +264,14 @@ onMounted(async () => {
     // 设置Git仓库状态
     gitStore.isGitRepo = dirData.isGitRepo === true
     gitStore.lastCheckedTime = Date.now()
+
+    // 非 Git 仓库目录默认落到「文件空间」视图（仅 project 角色、且用户还没手动切过视图）
+    const nextView = resolveViewAfterDirectoryLoad({
+      role: appRole.value,
+      isGitRepo: gitStore.isGitRepo,
+      activeView: activeView.value,
+    })
+    if (nextView) activeView.value = nextView
 
     // Git 用户信息(user.name / user.email)是用户级/全局属性,与当前目录
     // 是否为 Git 仓库无关 —— 后端走 `git config user.name`(不带 --global),

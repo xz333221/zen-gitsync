@@ -152,8 +152,15 @@ async function main() {
       !t0.btnInsideScroller, `insideScroller=${t0.btnInsideScroller}`)
 
     // ── P4 按钮真的能用 ─────────────────────────────────────────────────
+    // Markdown / HTML 现在打开后默认自动全屏预览：若预览已自动打开，先点按钮关掉再点开，验证双向可用
+    const paneSelector = '.preview-markdown, .preview-panel'
+    const autoPreviewOpen = await waitFor(async () => (await page.locator(paneSelector).count()) > 0, 3000)
+    if (autoPreviewOpen) {
+      await page.locator('.editor-tabs-actions .preview-toggle-btn').first().click()
+      await waitFor(async () => (await page.locator(paneSelector).count()) === 0, 4000)
+    }
     await page.locator('.editor-tabs-actions .preview-toggle-btn').first().click()
-    const previewOpen = await waitFor(async () => (await page.locator('.preview-markdown, .preview-panel').count()) > 0, 8000)
+    const previewOpen = await waitFor(async () => (await page.locator(paneSelector).count()) > 0, 8000)
     check('P4 点按钮能打开预览面板', previewOpen)
     await page.screenshot({ path: SHOT }).catch(() => {})
 

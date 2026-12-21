@@ -256,6 +256,10 @@ async function main() {
   }
 
   if (NONGIT) {
+    // 非 Git 目录现在默认落到「文件空间」视图；本模式验证的是 Git 视图里的非 Git 空态卡片，先切回 Git 视图
+    await page.locator('.activity-btn--git').first().click().catch(() => {})
+    await page.waitForSelector('.not-git-repo', { state: 'visible', timeout: 8000 }).catch(() => {})
+
     // ── N1 非 Git 空态卡片在 ──────────────────────────────────────────
     const nonGitCard = await page.locator('.not-git-repo').first().isVisible().catch(() => false)
     check('N1 "当前目录不是Git仓库"空态卡片在(证明确实造出了非 Git 形态)', nonGitCard)

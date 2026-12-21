@@ -34,6 +34,17 @@ export const VIDEO_EXTS = new Set([
 
 export const MEDIA_EXTS = new Set([...AUDIO_EXTS, ...VIDEO_EXTS])
 
+/** 打开后默认全屏预览的文本扩展名（Markdown / HTML；SVG 保持原行为，不在此列） */
+export const AUTO_FULLSCREEN_PREVIEW_EXTS = new Set(['md', 'html', 'htm'])
+
+/** 根据文件名/路径判断打开后是否应自动进入全屏预览 */
+export function isAutoFullscreenPreviewFile(pathOrName: string): boolean {
+  if (!pathOrName) return false
+  const name = pathOrName.split(/[\\/]/).pop() || pathOrName
+  const ext = name.split('.').pop()?.toLowerCase() ?? ''
+  return AUTO_FULLSCREEN_PREVIEW_EXTS.has(ext)
+}
+
 /** 根据文件扩展名判断是否为图片 */
 export function isImageFile(path: string): boolean {
   if (!path) return false

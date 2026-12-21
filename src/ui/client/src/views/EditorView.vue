@@ -32,7 +32,7 @@ import SvgIcon from '@/components/SvgIcon/index.vue'
 import { useThemeObserver } from '@/composables/useThemeObserver'
 import { PREVIEW_IFRAME_SANDBOX, injectHtmlPreviewShims } from '@/utils/previewSandbox'
 import { isOfficeFile } from '@/utils/officeFile'
-import { MEDIA_EXTS } from '@/utils/fileKind'
+import { MEDIA_EXTS, isAutoFullscreenPreviewFile } from '@/utils/fileKind'
 import { prepareHtml, prepareRichText } from '@/utils/markdownClipboard'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { relativeTimeFromIso } from '@/utils/relativeTime'
@@ -869,6 +869,12 @@ async function openFile(node: TreeNode) {
     console.log('[debug-open-in-editor] EditorView pushing tab:', { path: tab.path, name: tab.name, contentLen: tab.content.length, lang: tab.language })
     tabs.value.push(tab)
     activeTabPath.value = node.path
+    // Markdown / HTML 默认直接全屏预览
+    if (isAutoFullscreenPreviewFile(node.name)) {
+      showMindmap.value = false
+      showPreview.value = true
+      previewFullscreen.value = true
+    }
     console.log('[debug-open-in-editor] EditorView tabs after push:', tabs.value.length, 'activeTabPath=', activeTabPath.value)
   } catch (e: any) {
     console.log('[debug-open-in-editor] EditorView fetch threw:', e)
@@ -1012,6 +1018,11 @@ async function restoreWorkspace() {
         const tab = activeTab()
         const ext = (tab?.name.split('.').pop() || '').toLowerCase()
         if (tab && (IMAGE_EXTS.has(ext) || isOfficeFile(tab.name))) showPreview.value = true
+        if (tab && isAutoFullscreenPreviewFile(tab.name)) {
+          showMindmap.value = false
+          showPreview.value = true
+          previewFullscreen.value = true
+        }
       }
     } finally {
       workspaceRestoring = false
@@ -1996,8 +2007,14 @@ async function scrollActiveTabIntoView() {
 
 // 切换文件时,若当前文件不可预览则自动关闭预览 / 思维导图
 watch(activeTabPath, () => {
-  if (showPreview.value && !isPreviewable.value) showPreview.value = false
-  if (showMindmap.value && !isMindmapable.value) showMindmap.value = false
+  if (showPreview.value && !isPreviewable.value) {
+    showPreview.value = false
+    previewFullscreen.value = false
+  }
+  if (showMindmap.value && !isMindmapable.value) {
+    showMindmap.value = false
+    previewFullscreen.value = false
+  }
   scrollActiveTabIntoView()
 })
 
