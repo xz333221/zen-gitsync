@@ -67,6 +67,17 @@ export default {
   '@PEER:已复制机器人 open_id': 'Bot open_id copied',
   '@PEER:复制失败，请手动复制': 'Copy failed, please copy manually',
   '@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。': 'The Feishu long connection is outbound only — no open port, and it is not limited to the LAN. Create one Feishu self-built app per machine, add both bots to the same group; required scopes: im:message:send_as_bot and im:message.group_at_msg.include_bot:readonly, and subscribe to im.message.receive_v1.',
+  '@PEER:查看创建步骤': 'Show setup steps',
+  '@PEER:收起创建步骤': 'Hide setup steps',
+  '@PEER:每台机器各建一个飞书企业自建应用（长连接是集群模式：同一个应用多条连接时事件只随机推给其中一条），两个机器人都拉进同一个私有群。': 'Create one Feishu self-built app per machine (long connections are clustered: with multiple connections for one app, each event is delivered to only one random connection), and add both bots to the same private group.',
+  '@PEER:打开 open.feishu.cn/app → 创建企业自建应用': 'Open open.feishu.cn/app → create a self-built app',
+  '@PEER:应用详情 → 添加应用能力 → 开启「机器人」': 'App details → Add app capabilities → enable Bot',
+  '@PEER:权限管理添加 im:message:send_as_bot（以应用身份发消息）与 im:message.group_at_msg.include_bot:readonly（接收其他机器人和用户提到当前机器人的消息）': 'Permissions: add im:message:send_as_bot (send messages as the app) and im:message.group_at_msg.include_bot:readonly (receive group messages mentioning this bot from users and other bots)',
+  '@PEER:版本管理与发布 → 创建版本并发布（企业管理员审批通过）': 'Version management & release → create a version and publish it (tenant admin approval required)',
+  '@PEER:建一个私有群（只放自己和两个机器人），把两个机器人都拉进群；群右上角 → 群设置 → 复制群 ID（oc_ 开头）': 'Create a private group (only you and both bots) and add both bots to it; top-right menu → Group settings → copy the group ID (starts with oc_)',
+  '@PEER:在每台机器上填好上面的 App ID / App Secret / 群 Chat ID 并保存，然后启动 g ui（它会主动连上飞书长连接）': 'On each machine fill in App ID / App Secret / Group Chat ID above and save, then start g ui (it connects the Feishu long connection)',
+  '@PEER:回到开发者后台 → 事件与回调 → 订阅方式选「使用长连接接收事件」并保存（需已有 g ui 连着才能保存）→ 添加事件 im.message.receive_v1 → 再发布一次版本': 'Back in the developer console → Events & Callbacks → subscription mode: "Receive events through persistent connection" and save (g ui must already be connected) → add event im.message.receive_v1 → publish a new version',
+  '@PEER:配对：在 B 机器复制上面的「本机机器人」open_id 和令牌；在 A 机器「添加对端」填 feishu://<open_id> 和令牌': 'Pairing: on machine B copy the "This bot" open_id and token shown above; on machine A use Add peer with feishu://<open_id> and the token',
 
   // @F13B4: file path: App.vue
   '@F13B4:编辑项目配置': 'Edit project configuration',

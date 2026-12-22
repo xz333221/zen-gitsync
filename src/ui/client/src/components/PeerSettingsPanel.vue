@@ -64,6 +64,9 @@
         <span class="peer-run" :class="feishu.enabled && feishu.status?.connected ? 'is-on' : 'is-off'">
           {{ feishuStateLabel() }}
         </span>
+        <button class="peer-btn peer-btn--ghost peer-guide-toggle" type="button" @click="feishuGuideOpen = !feishuGuideOpen">
+          {{ feishuGuideOpen ? $t('@PEER:收起创建步骤') : $t('@PEER:查看创建步骤') }}
+        </button>
       </div>
 
       <div class="peer-form">
@@ -100,6 +103,23 @@
       <p class="peer-hint">
         {{ $t('@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。') }}
       </p>
+
+      <div v-if="feishuGuideOpen" class="peer-guide">
+        <p class="peer-guide-intro">
+          {{ $t('@PEER:每台机器各建一个飞书企业自建应用（长连接是集群模式：同一个应用多条连接时事件只随机推给其中一条），两个机器人都拉进同一个私有群。') }}
+          <a class="peer-guide-link" href="https://open.feishu.cn/app" target="_blank" rel="noopener noreferrer">open.feishu.cn/app ↗</a>
+        </p>
+        <ol class="peer-guide-list">
+          <li>{{ $t('@PEER:打开 open.feishu.cn/app → 创建企业自建应用') }}</li>
+          <li>{{ $t('@PEER:应用详情 → 添加应用能力 → 开启「机器人」') }}</li>
+          <li>{{ $t('@PEER:权限管理添加 im:message:send_as_bot（以应用身份发消息）与 im:message.group_at_msg.include_bot:readonly（接收其他机器人和用户提到当前机器人的消息）') }}</li>
+          <li>{{ $t('@PEER:版本管理与发布 → 创建版本并发布（企业管理员审批通过）') }}</li>
+          <li>{{ $t('@PEER:建一个私有群（只放自己和两个机器人），把两个机器人都拉进群；群右上角 → 群设置 → 复制群 ID（oc_ 开头）') }}</li>
+          <li>{{ $t('@PEER:在每台机器上填好上面的 App ID / App Secret / 群 Chat ID 并保存，然后启动 g ui（它会主动连上飞书长连接）') }}</li>
+          <li>{{ $t('@PEER:回到开发者后台 → 事件与回调 → 订阅方式选「使用长连接接收事件」并保存（需已有 g ui 连着才能保存）→ 添加事件 im.message.receive_v1 → 再发布一次版本') }}</li>
+          <li>{{ $t('@PEER:配对：在 B 机器复制上面的「本机机器人」open_id 和令牌；在 A 机器「添加对端」填 feishu://<open_id> 和令牌') }}</li>
+        </ol>
+      </div>
 
       <div class="peer-actions">
         <button class="peer-btn peer-btn--primary" type="button" :disabled="savingFeishu || !loaded" @click="saveFeishu">
@@ -234,6 +254,7 @@ const feishu = reactive({
   status: null as FeishuStatus | null
 })
 const savingFeishu = ref(false)
+const feishuGuideOpen = ref(false)
 
 /** 把服务端返回的飞书视图套到表单上（appSecret 不回显，也不清空用户正在输入的内容）。 */
 function applyFeishu(info: any) {
@@ -603,6 +624,39 @@ onMounted(async () => {
 
 .peer-hint--error {
   color: #e5484d;
+}
+
+.peer-guide-toggle {
+  margin-left: auto;
+}
+
+.peer-guide {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.peer-guide-intro {
+  margin: 0 0 6px;
+}
+
+.peer-guide-link {
+  color: var(--color-primary-dark);
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+.peer-guide-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.peer-guide-list li {
+  margin: 2px 0;
 }
 
 .peer-hint-inline {
