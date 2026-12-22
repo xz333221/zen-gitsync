@@ -90,6 +90,13 @@
 
         <label class="peer-label">{{ $t('@PEER:群 Chat ID') }}</label>
         <input v-model="feishu.chatId" class="peer-input" placeholder="oc_xxxxxxxxxxxx" />
+
+        <label class="peer-label">{{ $t('@PEER:允许的用户 open_id') }}</label>
+        <input
+          v-model="feishu.allowedUsersText"
+          class="peer-input"
+          :placeholder="$t('@PEER:留空不限制；多个用逗号分隔')"
+        />
       </div>
 
       <div v-if="feishu.botOpenId" class="peer-token">
@@ -102,6 +109,9 @@
 
       <p class="peer-hint">
         {{ $t('@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。') }}
+      </p>
+      <p class="peer-hint">
+        {{ $t('@PEER:现在也能用手机飞书直接给这台机器的 g ai 发指令：私聊机器人，或在群里艾特机器人，回复会发回飞书。') }}
       </p>
 
       <div v-if="feishuGuideOpen" class="peer-guide">
@@ -250,6 +260,7 @@ const feishu = reactive({
   appSecret: '',
   botOpenId: '',
   botName: '',
+  allowedUsersText: '',
   hasSecret: false,
   status: null as FeishuStatus | null
 })
@@ -264,6 +275,7 @@ function applyFeishu(info: any) {
   feishu.chatId = info.chatId || ''
   feishu.botOpenId = info.botOpenId || ''
   feishu.botName = info.botName || ''
+  feishu.allowedUsersText = Array.isArray(info.allowedUsers) ? info.allowedUsers.join(', ') : ''
   feishu.hasSecret = info.hasSecret === true
   feishu.status = info.status || null
 }
@@ -376,7 +388,8 @@ async function saveFeishu() {
         enabled: feishu.enabled,
         appId: feishu.appId,
         appSecret: feishu.appSecret,
-        chatId: feishu.chatId
+        chatId: feishu.chatId,
+        allowedUsers: feishu.allowedUsersText.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
       })
     }))
     feishu.appSecret = ''

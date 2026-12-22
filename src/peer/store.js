@@ -56,7 +56,9 @@ export function defaultFeishuConfig() {
     chatId: '',
     // 由长连接建立后调 /open-apis/bot/v3/info 自报并缓存，供「把本机信息给对方」时展示
     botOpenId: '',
-    botName: ''
+    botName: '',
+    // 允许通过飞书给本机 g ai 发指令的用户 open_id；空数组 = 不限制（能私聊/在群里 @ 机器人的用户都可以）
+    allowedUsers: []
   };
 }
 
@@ -142,13 +144,20 @@ function normalizeState(raw) {
   }
 
   const feishu = raw.feishu && typeof raw.feishu === 'object' ? raw.feishu : {};
+  const allowedUsers = Array.isArray(feishu.allowedUsers)
+    ? [...new Set(feishu.allowedUsers
+      .filter((v) => typeof v === 'string')
+      .map((v) => v.trim())
+      .filter(Boolean))]
+    : [];
   base.feishu = {
     enabled: feishu.enabled === true,
     appId: typeof feishu.appId === 'string' ? feishu.appId.trim() : '',
     appSecret: typeof feishu.appSecret === 'string' ? feishu.appSecret.trim() : '',
     chatId: typeof feishu.chatId === 'string' ? feishu.chatId.trim() : '',
     botOpenId: typeof feishu.botOpenId === 'string' ? feishu.botOpenId.trim() : '',
-    botName: typeof feishu.botName === 'string' ? feishu.botName.trim() : ''
+    botName: typeof feishu.botName === 'string' ? feishu.botName.trim() : '',
+    allowedUsers
   };
   return base;
 }
@@ -248,6 +257,12 @@ export async function updateFeishu(patch = {}, filePath = PEERS_FILE) {
   if (typeof patch.chatId === 'string') next.feishu.chatId = patch.chatId.trim();
   if (typeof patch.botOpenId === 'string') next.feishu.botOpenId = patch.botOpenId.trim();
   if (typeof patch.botName === 'string') next.feishu.botName = patch.botName.trim();
+  if (Array.isArray(patch.allowedUsers)) {
+    next.feishu.allowedUsers = [...new Set(patch.allowedUsers
+      .filter((v) => typeof v === 'string')
+      .map((v) => v.trim())
+      .filter(Boolean))];
+  }
   return writeState(next, filePath);
 }
 

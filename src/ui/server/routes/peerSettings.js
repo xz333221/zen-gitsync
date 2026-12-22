@@ -136,6 +136,7 @@ export function registerPeerSettingsRoutes({
       chatId: cfg.chatId || '',
       botOpenId: cfg.botOpenId || status?.botOpenId || '',
       botName: cfg.botName || status?.botName || '',
+      allowedUsers: Array.isArray(cfg.allowedUsers) ? cfg.allowedUsers : [],
       hasSecret: !!cfg.appSecret,
       status: status || getFeishuPeerStatus()
     };
@@ -315,8 +316,24 @@ export function registerPeerSettingsRoutes({
     if (enabled && (!appId || !chatId || !hasSecret)) {
       throw new HttpError(400, '开启飞书连接需要填齐 App ID、App Secret 与群 Chat ID');
     }
+    // 允许发指令的用户名单：数组或逗号/空白分隔的字符串；不传 = 不动旧值
+    let allowedUsers;
+    if (body.allowedUsers !== undefined) {
+      const list = Array.isArray(body.allowedUsers)
+        ? body.allowedUsers
+        : String(body.allowedUsers || '').split(/[,\s]+/);
+      allowedUsers = [...new Set(list.map((v) => String(v || '').trim()).filter(Boolean))].slice(0, 50);
+      const bad = allowedUsers.find((v) => !v.startsWith('ou_'));
+      if (bad) throw new HttpError(400, `用户 open_id 应以 ou_ 开头：${bad}`);
+    }
 
-    const state = await updateFeishu({ enabled, appId, appSecret: secretIn, chatId });
+    const state = await updateFeishu({
+      enabled,
+      appId,
+      appSecret: secretIn,
+      chatId,
+      ...(allowedUsers !== undefined ? { allowedUsers } : {})
+    });
     let applied = { running: false, port: 0, warning: '', feishu: undefined };
     try {
       applied = await applyConfig(state.self);

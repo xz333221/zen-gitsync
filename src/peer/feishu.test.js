@@ -128,21 +128,23 @@ test('fetchFeishuBotInfo：用 tenant_access_token 查 bot/v3/info', async () =>
 function createFakeGroup() {
   const channels = new Map(); // openId → channel
   const sent = [];
+  const edits = [];
   const group = {
     sent,
+    edits,
     register(openId, channel) {
       channels.set(openId, channel);
     },
     unregister(openId) {
       channels.delete(openId);
     },
-    deliver(fromOpenId, toOpenId, text, { senderType = 'bot' } = {}) {
+    deliver(fromOpenId, toOpenId, text, { senderType = 'bot', chatId = CHAT_ID, chatType = 'group' } = {}) {
       const target = channels.get(toOpenId);
       if (!target || !target.handlers.message) return;
       const msg = {
         messageId: `om_${Date.now()}_${Math.random().toString(36).slice(2)}`,
-        chatId: CHAT_ID,
-        chatType: 'group',
+        chatId,
+        chatType,
         senderId: fromOpenId,
         senderType,
         content: text,
@@ -168,17 +170,23 @@ function makeFakeChannelFactory(group, { openId, name }) {
       async disconnect() { group.unregister?.(openId); },
       getConnectionStatus() { return { state: 'connected' }; },
       async send(to, input, opts = {}) {
-        assert.equal(to, CHAT_ID, '必须发到约定的群');
+        assert.ok(to, '必须指定目标会话');
         const text = String(input?.text || '');
+        const messageId = `om_sent_${group.sent.length + 1}`;
         const mention = (opts.mentions || [])[0];
         if (!mention?.openId) {
-          // 不带 @ 的消息（例如给人类的提示）：只落在群里，不触发任何机器人事件
-          group.sent.push({ from: openId, to: 'chat', text });
-          return { messageId: `om_sent_${group.sent.length}` };
+          // 不带 @ 的消息（例如回给人类的提示/答案）：只落在会话里，不触发任何机器人事件
+          group.sent.push({ messageId, from: openId, to: 'chat', chatId: to, text });
+          return { messageId };
         }
-        group.sent.push({ from: openId, to: mention.openId, text });
-        group.deliver(openId, mention.openId, text);
-        return { messageId: `om_sent_${group.sent.length}` };
+        group.sent.push({ messageId, from: openId, to: mention.openId, chatId: to, text });
+        group.deliver(openId, mention.openId, text, { chatId: to });
+        return { messageId };
+      },
+      async editMessage(messageId, text) {
+        const entry = group.sent.find((s) => s.messageId === messageId);
+        if (entry) entry.text = text;
+        group.edits.push({ from: openId, messageId, text });
       }
     };
     return channel;
@@ -203,7 +211,7 @@ async function setupTwoPeers() {
   return { selfA, selfB, peerForA, peerForB };
 }
 
-async function startRuntime(self, group, { openId, name, ask }) {
+async function startRuntime(self, group, { openId, name, ask, allowedUsers }) {
   const calls = [];
   const rt = new FeishuPeerRuntime({
     self,
@@ -217,7 +225,12 @@ async function startRuntime(self, group, { openId, name, ask }) {
     clearSession: async () => {},
     log: { info: () => {}, warn: () => {} }
   });
-  await rt.start({ appId: 'cli_test_app', appSecret: 'sec', chatId: CHAT_ID });
+  await rt.start({
+    appId: 'cli_test_app',
+    appSecret: 'sec',
+    chatId: CHAT_ID,
+    ...(allowedUsers ? { allowedUsers } : {})
+  });
   return { rt, calls };
 }
 
@@ -324,21 +337,85 @@ test('提问方超时/取消时发 cancel，对端正在跑的那一轮被中止
   }
 });
 
-test('人类在群里 @ 机器人发普通消息 → 回一句提示；机器人发的普通消息不回（防循环）', async () => {
+test('人类在群里 @ 机器人发指令 → 跑本机 g ai 并回答案；机器人发的普通消息不回（防循环）', async () => {
   const { selfB } = await setupTwoPeers();
   const group = createFakeGroup();
-  const B = await startRuntime(selfB, group, { openId: 'ou_bot_b', name: 'botB' });
+  let seen = null;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    ask: async (args) => { seen = args; return { answer: 'git 状态：干净', sessionId: 'sess-h', ms: 5 }; }
+  });
   try {
-    group.deliver('ou_user_1', 'ou_bot_b', '@link-gt16 你好', { senderType: 'user' });
-    await new Promise((r) => setTimeout(r, 100));
-    const hint = group.sent.find((s) => s.from === 'ou_bot_b' && s.to === 'chat');
-    assert.ok(hint, '人类普通 @ 消息应回一条提示（否则用户分不清是没通还是不处理）');
-    assert.match(hint.text, /跨机器 peer/);
+    group.deliver('ou_user_1', 'ou_bot_b', '看下 git 状态', { senderType: 'user' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.from === 'ou_bot_b' && /git 状态：干净/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(seen, '人类 @ 消息应该交给本机 g ai');
+    assert.match(seen.question, /飞书消息/);
+    assert.ok(seen.question.endsWith('看下 git 状态'));
+    assert.equal(seen.from, 'feishu:ou_user_1');
+    const reply = group.sent.find((s) => s.from === 'ou_bot_b' && s.chatId === CHAT_ID && /git 状态：干净/.test(s.text));
+    assert.ok(reply, '答案应发回群聊（短答案改写「收到」那条消息）');
 
     const before = group.sent.length;
     group.deliver('ou_other_bot', 'ou_bot_b', '普通聊天', { senderType: 'bot' });
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(group.sent.length, before, '机器人发的普通消息绝不能回（防 bot 互相刷屏）');
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('手机上私聊机器人也能发指令；配置 allowedUsers 后名单外用户被拒并提示 open_id', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  let askCount = 0;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    allowedUsers: ['ou_allowed'],
+    ask: async () => { askCount += 1; return { answer: '私聊答案', sessionId: 's-dm', ms: 3 }; }
+  });
+  try {
+    // 名单内用户私聊
+    group.deliver('ou_allowed', 'ou_bot_b', '帮我查下磁盘', { senderType: 'user', chatId: 'oc_dm_1', chatType: 'p2p' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.chatId === 'oc_dm_1' && /私聊答案/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(askCount, 1);
+    assert.ok(group.sent.some((s) => s.chatId === 'oc_dm_1' && /私聊答案/.test(s.text)), '私聊答案应发回私聊会话');
+
+    // 名单外用户：被拒 + 告知自己的 open_id
+    group.deliver('ou_stranger', 'ou_bot_b', '帮我删库', { senderType: 'user', chatId: 'oc_dm_2', chatType: 'p2p' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.chatId === 'oc_dm_2' && /不在允许名单/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(askCount, 1, '名单外用户不能触发本机 g ai');
+    const denied = group.sent.find((s) => s.chatId === 'oc_dm_2' && /不在允许名单/.test(s.text));
+    assert.ok(denied);
+    assert.match(denied.text, /ou_stranger/);
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('只 @ 机器人不打字 → 回一句用法提示，不调用本机 g ai', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  let called = false;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    ask: async () => { called = true; return { answer: 'x', sessionId: '', ms: 1 }; }
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '   ', { senderType: 'user' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.from === 'ou_bot_b' && /直接发指令/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(called, false);
+    assert.ok(group.sent.some((s) => s.from === 'ou_bot_b' && /直接发指令/.test(s.text)));
   } finally {
     await B.rt.stop();
   }

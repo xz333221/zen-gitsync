@@ -58,6 +58,17 @@ const MAX_TASKS = 100;
 /** 入站 ask 的 reqId 去重表上限（飞书可能重复投递同一条事件） */
 const MAX_SEEN_REQ_IDS = 500;
 
+/** 人类在飞书里发指令时，问题前给本机 agent 的上下文说明 */
+const FEISHU_HUMAN_PREFIX = '〔飞书消息 · 用户正在飞书上给你发指令（可能来自手机），你在这台机器上直接执行/回答；'
+  + '回复会原样发回飞书聊天，请尽量简洁、适合手机阅读〕';
+
+/** 飞书回复给人类的正文上限（超过就截断；完整内容在 g ui 会话里看） */
+const HUMAN_MAX_ANSWER_CHARS = 12000;
+/** 飞书 editMessage 改写「收到，正在处理…」为最终答案时的长度上限（超过就另发一条） */
+const HUMAN_EDIT_MAX_CHARS = 3500;
+/** 提示类消息的节流窗口（同一会话同一类提示 5 秒内不重复发） */
+const HINT_THROTTLE_MS = 5000;
+
 let current = null;
 
 /** 当前进程里的飞书长连接运行时（没启动就是 null）。client.js 用它判断"本进程能否直接用"。 */
@@ -89,8 +100,9 @@ async function defaultChannelFactory({ appId, appSecret, chatId }) {
   return createLarkChannel({
     appId,
     appSecret,
-    // 只处理这个群里 @ 本机器人的消息（群名单把范围圈死，requireMention 挡住普通聊天）
-    policy: { requireMention: true, groupAllowlist: [chatId], dmMode: 'disabled' },
+    // 群聊：只处理约定的群里 @ 本机器人的消息（requireMention 挡住普通群聊）；
+    // 私聊：开放接收（手机上直接私聊机器人发指令；谁能用由「可用范围」+ allowedUsers 名单控制）
+    policy: { requireMention: true, groupAllowlist: [chatId], dmMode: 'open' },
     // 我们的正文是签名 JSON，必须整条发出去，不能被 SDK 按 3500 字切成多条
     outbound: { textChunkLimit: 60000 },
     // 需要 raw 里的 sender 信息（机器人 open_id / sender_type）
@@ -175,6 +187,18 @@ export class FeishuPeerRuntime {
       getSessionStats,
       clearSession
     });
+    // 人类从飞书发来的指令走同一套会话闸/续聊逻辑，但前缀换成「飞书消息」而不是「跨机器提问」
+    this.humanCore = createInboundCore({
+      self,
+      getLocalPort,
+      ask,
+      timeoutMs: DEFAULT_ASK_TIMEOUT_MS,
+      getSession,
+      setSession,
+      getSessionStats,
+      clearSession,
+      buildPrefix: () => FEISHU_HUMAN_PREFIX
+    });
 
     this.config = null;
     this.channel = null;
@@ -192,8 +216,8 @@ export class FeishuPeerRuntime {
     this.seenReqIds = new Set();
     /** 正在跑的入站 ask：reqId → AbortController（对端发 cancel 时中止） */
     this.inflightAsks = new Map();
-    /** 上一次给人类回提示的时间（节流用） */
-    this.lastHintAt = 0;
+    /** 提示类消息的节流表：`${chatId}:${kind}` → 上次发送时间 */
+    this.hintThrottle = new Map();
   }
 
   isRunning() {
@@ -217,7 +241,7 @@ export class FeishuPeerRuntime {
 
   /**
    * 启动（或重启）长连接。
-   * @param {{appId:string,appSecret:string,chatId:string,botOpenId?:string,botName?:string}} config
+   * @param {{appId:string,appSecret:string,chatId:string,botOpenId?:string,botName?:string,allowedUsers?:string[]}} config
    */
   async start(config) {
     await this.stop();
@@ -226,7 +250,10 @@ export class FeishuPeerRuntime {
       appSecret: String(config?.appSecret || '').trim(),
       chatId: String(config?.chatId || '').trim(),
       botOpenId: String(config?.botOpenId || '').trim(),
-      botName: String(config?.botName || '').trim()
+      botName: String(config?.botName || '').trim(),
+      allowedUsers: Array.isArray(config?.allowedUsers)
+        ? config.allowedUsers.filter((v) => typeof v === 'string').map((v) => v.trim()).filter(Boolean)
+        : []
     };
     if (!this.config.appId || !this.config.appSecret || !this.config.chatId) {
       this.lastError = '飞书配置不完整（需要 App ID / App Secret / 群 Chat ID）';
@@ -472,19 +499,25 @@ export class FeishuPeerRuntime {
   async handleIncoming(msg) {
     const cfg = this.config;
     if (!cfg || !msg) return;
-    if (String(msg.chatId || '') !== cfg.chatId) return;
-    if (msg.mentionedBot === false) return;
+    const chatId = String(msg.chatId || '');
+    const isGroupChat = chatId === cfg.chatId;
+    const isDm = msg.chatType === 'p2p';
+    if (!isGroupChat && !isDm) return;
+    if (isGroupChat && msg.mentionedBot === false) return;
     const content = String(msg.content || '');
     const senderOpenId = String(msg.senderId || msg.raw?.sender?.sender_id?.open_id || '').trim();
     if (!senderOpenId) return;
     const botOpenId = this.botIdentity?.openId || cfg.botOpenId || '';
     if (botOpenId && senderOpenId === botOpenId) return;
     if (!content.includes(FEISHU_MESSAGE_MARKER)) {
-      // 普通 @ 消息（人类在群里 @ 机器人）：peer 通道不处理，但回一句提示 ——
-      // 否则用户看到的是"完全没反应"，分不清是通道没通还是协议不匹配。
-      await this.replyHumanHint(msg, senderOpenId);
+      // 人类在飞书里给机器人发指令（手机上私聊机器人，或在约定的群里 @ 机器人）：
+      // 丢到后台跑本机 g ai，立刻返回（飞书要求 3 秒内 ack）。
+      void this.answerHuman(msg, senderOpenId, content).catch((err) => {
+        this.log.warn?.(`[peer-feishu] 处理飞书指令失败: ${err?.message || err}`);
+      });
       return;
     }
+    if (!isGroupChat) return; // 带签名标记的 peer 协议消息只在约定的群里走
 
     // 先按本机令牌验签（对方问我们 / 通知取消 / ping 用）；失败再按已登记对端的令牌验（reply / pong）
     let payload = decodeFeishuPayload(content, this.self.token);
@@ -623,23 +656,101 @@ export class FeishuPeerRuntime {
    * 只回 `sender_type === 'user'` 的消息（机器人发的一律忽略，避免 bot 互相刷屏）；
    * 5 秒内只回一次，防止连发刷屏。
    */
-  async replyHumanHint(msg, senderOpenId) {
+  async replyHint(chatId, kind, text) {
+    if (!this.channel) return;
+    const key = `${chatId}:${kind}`;
+    const now = Date.now();
+    if (now - (this.hintThrottle.get(key) || 0) < HINT_THROTTLE_MS) return;
+    this.hintThrottle.set(key, now);
+    try {
+      await this.channel.send(chatId, { text });
+    } catch (err) {
+      this.log.warn?.(`[peer-feishu] 回提示失败: ${err?.message || err}`);
+    }
+  }
+
+  /**
+   * 人类在飞书里给机器人发指令（手机上私聊，或群里 @ 机器人）：
+   * 交给本机 g ai 跑一轮，再把答案发回同一个会话。
+   *
+   * 只处理 `sender_type === 'user'`（机器人发的普通消息一律忽略，避免 bot 互相刷屏）。
+   * 配了 allowedUsers 时只放行名单里的 open_id；名单为空则不限（由飞书应用可用范围 +
+   * 私有群成员把关）。
+   */
+  async answerHuman(msg, senderOpenId, content) {
     const senderType = String(msg.raw?.sender?.sender_type || msg.senderType || '').toLowerCase();
     if (senderType !== 'user') {
       this.log.debug?.(`[peer-feishu] 忽略非 peer 消息（sender_type=${senderType || '未知'}）`);
       return;
     }
     if (!this.channel) return;
-    const now = Date.now();
-    if (now - (this.lastHintAt || 0) < 5000) return;
-    this.lastHintAt = now;
-    const text = '我是 g ai 的跨机器 peer 机器人：只处理另一台机器上的 g ai 发来的带签名 peer 消息，普通聊天不会回复。'
-      + '配对与使用见 g ui「跨机器 → 飞书连接」，或命令行 `g peer feishu help`。';
+    const chatId = String(msg.chatId || '');
+    const text = String(content || '').trim();
+    const allowed = Array.isArray(this.config?.allowedUsers) ? this.config.allowedUsers : [];
+    if (allowed.length && !allowed.includes(senderOpenId)) {
+      await this.replyHint(
+        chatId,
+        'denied',
+        `你（open_id: ${senderOpenId}）不在允许名单里，不能给这台机器发指令。`
+          + '把它填进 g ui「跨机器 → 飞书连接 → 允许的用户 open_id」即可。'
+      );
+      return;
+    }
+    if (!text) {
+      await this.replyHint(
+        chatId,
+        'help',
+        '在的，直接发指令就行（例如「看下 xxx 项目的 git 状态」）；回复由这台机器上的 g ai 生成。'
+      );
+      return;
+    }
+
+    this.log.info?.(`[peer-feishu] 收到飞书指令 from=${senderOpenId} len=${text.length}`);
+    // 先回一条「收到」，手机上能立刻看到反馈；答案短时直接改写这条消息
+    let ackId = '';
     try {
-      await this.channel.send(this.config.chatId, { text });
-      this.log.info?.(`[peer-feishu] 收到普通 @ 消息（from=${senderOpenId}），已回提示`);
+      const ack = await this.channel.send(chatId, { text: '收到，正在处理…' });
+      ackId = ack?.messageId || '';
     } catch (err) {
-      this.log.warn?.(`[peer-feishu] 回提示失败: ${err?.message || err}`);
+      this.log.warn?.(`[peer-feishu] 发送"收到"失败: ${err?.message || err}`);
+    }
+
+    let answer = '';
+    try {
+      const prep = await this.humanCore.prepareQuestion({
+        question: text,
+        from: `feishu:${senderOpenId}`,
+        fromName: ''
+      });
+      const result = await this.humanCore.runQuestion(prep, undefined);
+      answer = String(result?.answer || '').trim() || '（没有返回内容）';
+    } catch (err) {
+      answer = `处理失败：${String(err?.message || err)}`;
+    }
+    if (answer.length > HUMAN_MAX_ANSWER_CHARS) {
+      answer = `${answer.slice(0, HUMAN_MAX_ANSWER_CHARS)}\n…（内容过长已截断，完整内容见 g ui 会话）`;
+    }
+    await this.deliverHumanAnswer(chatId, ackId, answer);
+  }
+
+  /** 把答案发回飞书：短答案直接改写「收到，正在处理…」那条；长答案另发一条。 */
+  async deliverHumanAnswer(chatId, ackId, answer) {
+    if (!this.channel) return;
+    const canEdit = Boolean(ackId) && typeof this.channel.editMessage === 'function';
+    if (canEdit && answer.length <= HUMAN_EDIT_MAX_CHARS) {
+      try {
+        await this.channel.editMessage(ackId, answer);
+        return;
+      } catch (err) {
+        this.log.warn?.(`[peer-feishu] 改写回执失败，改为另发: ${err?.message || err}`);
+      }
+    } else if (canEdit) {
+      try { await this.channel.editMessage(ackId, '处理完成，答案较长，见下方 ↓'); } catch {}
+    }
+    try {
+      await this.channel.send(chatId, { text: answer });
+    } catch (err) {
+      this.log.warn?.(`[peer-feishu] 发送答案失败: ${err?.message || err}`);
     }
   }
 

@@ -101,6 +101,8 @@ export function buildPeerQuestionPrefix({ from, fromName, fromOs } = {}) {
  * @param {(key:string,id:string)=>Promise<void>} [opts.setSession]
  * @param {(sessionId:string)=>Promise<{messages:number}|null>} [opts.getSessionStats]
  * @param {(key:string)=>Promise<void>} [opts.clearSession]
+ * @param {(opts:{from:string,fromName?:string,fromOs?:string})=>string} [opts.buildPrefix]
+ *   问题前的前缀；默认是「跨机器提问」前缀（飞书人类指令会传自己的前缀）
  */
 export function createInboundCore({
   self,
@@ -110,7 +112,8 @@ export function createInboundCore({
   getSession = getSessionId,
   setSession = setSessionId,
   getSessionStats = readSessionStats,
-  clearSession = clearSessionId
+  clearSession = clearSessionId,
+  buildPrefix = buildPeerQuestionPrefix
 } = {}) {
   if (!self || !self.token) throw new Error('createInboundCore 需要带令牌的本机身份（先 ensureSelf）');
 
@@ -131,7 +134,7 @@ export function createInboundCore({
 
     // 前缀放在问题之前交给本机 agent：它默认只把自己当"本机"，不告诉它这是跨机器
     // 提问、双方各是什么系统，模型就会按错误的那套命令写法回答（详见函数注释）。
-    const prefix = buildPeerQuestionPrefix({
+    const prefix = buildPrefix({
       from,
       fromName: body?.fromName,
       fromOs: body?.fromOs

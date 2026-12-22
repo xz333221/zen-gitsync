@@ -57,8 +57,9 @@ const USAGE = `
 
 飞书连接(不用开端口、跨网也能用,本机主动出站长连接):
   g peer feishu                   查看飞书连接状态与配对信息(机器人 open_id / 令牌)
-  g peer feishu set --app-id <cli_xxx> --app-secret <secret> --chat-id <oc_xxx>
+  g peer feishu set --app-id <cli_xxx> --app-secret <secret> --chat-id <oc_xxx> [--allow-users ou_a,ou_b]
                                   填飞书自建应用凭证与群 ID,并开启飞书连接
+                                  (--allow-users 限制谁能用飞书给本机发指令;留空/none 表示不限)
   g peer feishu on | off          开启 / 关闭飞书长连接
   g peer feishu test              用当前凭证调飞书接口验证(查本机机器人身份)
   g peer feishu help              查看飞书应用的创建步骤
@@ -98,6 +99,8 @@ const FEISHU_USAGE = `
          (或直接在 g ui「跨机器」设置里把 feishu://ou_xxx 填进地址栏)
 
 之后 g peer ask / g ai 的 peer_ask / peer_task 会自动走飞书通道。
+另外,直接私聊机器人(或在上面的群里 @ 机器人)就能用手机给这台机器的 g ai 发指令,回复会发回飞书。
+默认不限制谁能发指令(由飞书应用可用范围 + 私有群成员把关);要收紧可用 --allow-users ou_xxx,ou_yyy。
 `.trim();
 
 /** 列出本机可能对外的 IPv4 地址（给用户抄地址用，跳过回环与虚拟网卡）。 */
@@ -330,6 +333,8 @@ async function cmdFeishuStatus() {
   console.log(`  App ID ${f.appId || chalk.gray('（未填）')}`);
   console.log(`  密钥   ${f.appSecret ? maskToken(f.appSecret) : chalk.gray('（未填）')}`);
   console.log(`  群 ID  ${f.chatId || chalk.gray('（未填）')}`);
+  const allowedUsers = Array.isArray(f.allowedUsers) ? f.allowedUsers : [];
+  console.log(`  指令用户 ${allowedUsers.length ? allowedUsers.join('、') : chalk.gray('不限制（能私聊/在群里 @ 机器人的用户都可以）')}`);
   const live = await readFeishuLiveStatus();
   if (live) {
     const label = live.connected
@@ -362,9 +367,20 @@ async function cmdFeishuSet(flags) {
   if (typeof flags['app-id'] === 'string') patch.appId = flags['app-id'];
   if (typeof flags['app-secret'] === 'string') patch.appSecret = flags['app-secret'];
   if (typeof flags['chat-id'] === 'string') patch.chatId = flags['chat-id'];
-  if (!patch.appId && !patch.appSecret && !patch.chatId) {
-    console.error(chalk.red('至少提供 --app-id / --app-secret / --chat-id 之一'));
-    console.error(chalk.gray('用法: g peer feishu set --app-id cli_xxx --app-secret xxx --chat-id oc_xxx'));
+  if (typeof flags['allow-users'] === 'string') {
+    const raw = flags['allow-users'].trim();
+    const list = (raw === 'none' || raw === '-') ? [] : raw.split(/[,\s]+/).map((v) => v.trim()).filter(Boolean);
+    const bad = list.find((v) => !v.startsWith('ou_'));
+    if (bad) {
+      console.error(chalk.red(`用户 open_id 应以 ou_ 开头：${bad}`));
+      process.exitCode = 1;
+      return;
+    }
+    patch.allowedUsers = list;
+  }
+  if (!patch.appId && !patch.appSecret && !patch.chatId && patch.allowedUsers === undefined) {
+    console.error(chalk.red('至少提供 --app-id / --app-secret / --chat-id / --allow-users 之一'));
+    console.error(chalk.gray('用法: g peer feishu set --app-id cli_xxx --app-secret xxx --chat-id oc_xxx [--allow-users ou_a,ou_b]'));
     process.exitCode = 1;
     return;
   }
