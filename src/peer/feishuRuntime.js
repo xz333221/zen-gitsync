@@ -192,6 +192,8 @@ export class FeishuPeerRuntime {
     this.seenReqIds = new Set();
     /** 正在跑的入站 ask：reqId → AbortController（对端发 cancel 时中止） */
     this.inflightAsks = new Map();
+    /** 上一次给人类回提示的时间（节流用） */
+    this.lastHintAt = 0;
   }
 
   isRunning() {
@@ -473,11 +475,16 @@ export class FeishuPeerRuntime {
     if (String(msg.chatId || '') !== cfg.chatId) return;
     if (msg.mentionedBot === false) return;
     const content = String(msg.content || '');
-    if (!content.includes(FEISHU_MESSAGE_MARKER)) return;
     const senderOpenId = String(msg.senderId || msg.raw?.sender?.sender_id?.open_id || '').trim();
     if (!senderOpenId) return;
     const botOpenId = this.botIdentity?.openId || cfg.botOpenId || '';
     if (botOpenId && senderOpenId === botOpenId) return;
+    if (!content.includes(FEISHU_MESSAGE_MARKER)) {
+      // 普通 @ 消息（人类在群里 @ 机器人）：peer 通道不处理，但回一句提示 ——
+      // 否则用户看到的是"完全没反应"，分不清是通道没通还是协议不匹配。
+      await this.replyHumanHint(msg, senderOpenId);
+      return;
+    }
 
     // 先按本机令牌验签（对方问我们 / 通知取消 / ping 用）；失败再按已登记对端的令牌验（reply / pong）
     let payload = decodeFeishuPayload(content, this.self.token);
@@ -608,6 +615,31 @@ export class FeishuPeerRuntime {
       });
     } catch (err) {
       this.log.warn?.(`[peer-feishu] 回答案失败（req=${reqId}）: ${err?.message || err}`);
+    }
+  }
+
+  /**
+   * 人类在群里 @ 机器人发了普通消息（不是带签名标记的 peer 消息）时回一句提示。
+   * 只回 `sender_type === 'user'` 的消息（机器人发的一律忽略，避免 bot 互相刷屏）；
+   * 5 秒内只回一次，防止连发刷屏。
+   */
+  async replyHumanHint(msg, senderOpenId) {
+    const senderType = String(msg.raw?.sender?.sender_type || msg.senderType || '').toLowerCase();
+    if (senderType !== 'user') {
+      this.log.debug?.(`[peer-feishu] 忽略非 peer 消息（sender_type=${senderType || '未知'}）`);
+      return;
+    }
+    if (!this.channel) return;
+    const now = Date.now();
+    if (now - (this.lastHintAt || 0) < 5000) return;
+    this.lastHintAt = now;
+    const text = '我是 g ai 的跨机器 peer 机器人：只处理另一台机器上的 g ai 发来的带签名 peer 消息，普通聊天不会回复。'
+      + '配对与使用见 g ui「跨机器 → 飞书连接」，或命令行 `g peer feishu help`。';
+    try {
+      await this.channel.send(this.config.chatId, { text });
+      this.log.info?.(`[peer-feishu] 收到普通 @ 消息（from=${senderOpenId}），已回提示`);
+    } catch (err) {
+      this.log.warn?.(`[peer-feishu] 回提示失败: ${err?.message || err}`);
     }
   }
 

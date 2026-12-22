@@ -136,7 +136,7 @@ function createFakeGroup() {
     unregister(openId) {
       channels.delete(openId);
     },
-    deliver(fromOpenId, toOpenId, text) {
+    deliver(fromOpenId, toOpenId, text, { senderType = 'bot' } = {}) {
       const target = channels.get(toOpenId);
       if (!target || !target.handlers.message) return;
       const msg = {
@@ -144,11 +144,11 @@ function createFakeGroup() {
         chatId: CHAT_ID,
         chatType: 'group',
         senderId: fromOpenId,
-        senderType: 'bot',
+        senderType,
         content: text,
         mentionedBot: true,
         createTime: Date.now(),
-        raw: { sender: { sender_id: { open_id: fromOpenId }, sender_type: 'bot' } }
+        raw: { sender: { sender_id: { open_id: fromOpenId }, sender_type: senderType } }
       };
       // 真实长连接是异步推送；handler 返回 undefined（不阻塞 ack）
       setImmediate(() => { target.handlers.message?.(msg); });
@@ -171,7 +171,11 @@ function makeFakeChannelFactory(group, { openId, name }) {
         assert.equal(to, CHAT_ID, '必须发到约定的群');
         const text = String(input?.text || '');
         const mention = (opts.mentions || [])[0];
-        assert.ok(mention?.openId, '必须 @ 目标机器人，否则对方收不到事件');
+        if (!mention?.openId) {
+          // 不带 @ 的消息（例如给人类的提示）：只落在群里，不触发任何机器人事件
+          group.sent.push({ from: openId, to: 'chat', text });
+          return { messageId: `om_sent_${group.sent.length}` };
+        }
         group.sent.push({ from: openId, to: mention.openId, text });
         group.deliver(openId, mention.openId, text);
         return { messageId: `om_sent_${group.sent.length}` };
@@ -316,6 +320,26 @@ test('提问方超时/取消时发 cancel，对端正在跑的那一轮被中止
     assert.equal(aborted, true, '超时后必须通知对端中止，不能让它一直占着 in:<from> 会话');
   } finally {
     await A.rt.stop();
+    await B.rt.stop();
+  }
+});
+
+test('人类在群里 @ 机器人发普通消息 → 回一句提示；机器人发的普通消息不回（防循环）', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  const B = await startRuntime(selfB, group, { openId: 'ou_bot_b', name: 'botB' });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '@link-gt16 你好', { senderType: 'user' });
+    await new Promise((r) => setTimeout(r, 100));
+    const hint = group.sent.find((s) => s.from === 'ou_bot_b' && s.to === 'chat');
+    assert.ok(hint, '人类普通 @ 消息应回一条提示（否则用户分不清是没通还是不处理）');
+    assert.match(hint.text, /跨机器 peer/);
+
+    const before = group.sent.length;
+    group.deliver('ou_other_bot', 'ou_bot_b', '普通聊天', { senderType: 'bot' });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(group.sent.length, before, '机器人发的普通消息绝不能回（防 bot 互相刷屏）');
+  } finally {
     await B.rt.stop();
   }
 });
