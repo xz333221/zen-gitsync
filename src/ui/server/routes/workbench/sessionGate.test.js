@@ -28,6 +28,7 @@ import {
   acquireSessionTurn,
   releaseSession,
   requestSessionAbort,
+  onSessionAcquired,
   onSessionReleased,
 } from './sessionGate.js';
 
@@ -146,4 +147,27 @@ test('onSessionReleased：宽限兜底强制放闸也要广播（那一轮不会
   await new Promise(r => setTimeout(r, 60));
   assert.deepEqual(seen, [sid], '强制放闸若漏广播，唤醒会一直等到轮询上限');
   off();
+});
+
+// ── 占闸广播（2026-12-22）────────────────────────────────────────
+//
+// 左栏「正在生成中...」原来只认本窗口自己发起的流；飞书 / peer / 定时任务在后台
+// 环回跑的轮次看不见。服务端会话列表带 isGenerating 之外，还要在开跑那一瞬间推
+// 一条 sessions_changed（那时还没落盘、没有文件变化），侧栏才能立刻亮起来。
+
+test('onSessionAcquired：占闸成功广播 sessionId；占闸失败（已被占用）不广播', () => {
+  const seen = [];
+  const off = onSessionAcquired(sid => seen.push(sid));
+  const sid = 'gate-acquired';
+  const turn = acquireSessionTurn(sid);
+  assert.deepEqual(seen, [sid], '开跑就要广播，侧栏不必等下一次落盘');
+
+  assert.equal(acquireSessionTurn(sid), null, '已被占用时再占失败');
+  assert.deepEqual(seen, [sid], '占闸失败不能重复广播');
+
+  releaseSession(sid, turn.token);
+  off();
+  const again = acquireSessionTurn(sid);
+  assert.deepEqual(seen, [sid], '取消订阅后不该再收到');
+  releaseSession(sid, again.token);
 });

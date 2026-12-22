@@ -36,7 +36,9 @@ const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
  * @param {string} opts.question 提问正文
  * @param {string} [opts.sessionId] 续聊用的会话 id；空 = 新会话
  * @param {string} [opts.locale] 'zh' | 'en'
- * @param {number} [opts.timeoutMs]
+ * @param {number} [opts.timeoutMs] 硬超时；`<= 0` 表示**不设超时**（飞书人类指令走这条：
+ *        升级 / 部署这类长任务动辄十几分钟，10 分钟一到就把那一轮掐掉、手机上只收到
+ *        "处理失败：超时 600 秒"，用户 2026-12-22 撞上的就是这个）。
  * @param {AbortSignal} [opts.signal] 上游取消（提问方断开 / 本机 peer 请求被中止）。
  *        它必须打到环回那次 /api/agent/chat 上 —— 那个路由靠 socket close 才知道
  *        "这一轮没人要了"，从而中止并释放会话闸。不接这条线，对端的轮次会继续跑到
@@ -59,13 +61,16 @@ export async function askLocalAgent({
 
   const startedAt = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  timer.unref?.();
+  // timeoutMs <= 0 / 非有限值 = 不设硬超时（timer 为 null，永不因超时 abort）
+  const hasTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0;
+  const timer = hasTimeout ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  timer?.unref?.();
+  const timeoutLabel = hasTimeout ? `${Math.round(timeoutMs / 1000)}s` : '';
   const onUpstreamAbort = () => { try { controller.abort(); } catch {} };
   if (signal?.aborted) onUpstreamAbort();
   else signal?.addEventListener?.('abort', onUpstreamAbort, { once: true });
   const stop = () => {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
     signal?.removeEventListener?.('abort', onUpstreamAbort);
   };
 
@@ -92,7 +97,7 @@ export async function askLocalAgent({
     stop();
     if (err?.name === 'AbortError') {
       if (signal?.aborted) throw new Error('提问方已断开，本轮已取消');
-      throw new Error(`本机智能体超时（${Math.round(timeoutMs / 1000)}s）`);
+      throw new Error(`本机智能体超时（${timeoutLabel || '未知'}）`);
     }
     throw new Error(`连不上本机 g ui（127.0.0.1:${port}）：${err?.message || err}`);
   }
@@ -142,7 +147,7 @@ export async function askLocalAgent({
     stop();
     if (err?.name === 'AbortError') {
       if (signal?.aborted) throw new Error('提问方已断开，本轮已取消');
-      throw new Error(`本机智能体超时（${Math.round(timeoutMs / 1000)}s）`);
+      throw new Error(`本机智能体超时（${timeoutLabel || '未知'}）`);
     }
     throw new Error(`读取本机智能体输出失败：${err?.message || err}`);
   }

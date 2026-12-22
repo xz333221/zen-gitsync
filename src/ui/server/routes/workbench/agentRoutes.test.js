@@ -1136,3 +1136,39 @@ test('会话检索：路由注册在 :sessionId 之前（否则 search 会被当
   assert.ok(detailAt !== -1, '会话详情端点必须注册');
   assert.ok(searchAt < detailAt, 'express 按注册顺序匹配：search 必须在 :sessionId 之前');
 });
+
+// 侧栏「正在生成中...」：飞书 / peer / 定时任务在后台环回跑的轮次不在本窗口里，
+// 前端原来只认本窗口自己发起的流（2026-12-22 用户问"我这个会话在进行中吗？看不出来"）。
+// 会话列表带上服务端闸里的 isGenerating，侧栏就能给这些会话也亮徽标。
+test('会话列表带 isGenerating：正在跑的会话（含飞书/peer 后台轮次）标出来', async () => {
+  const { acquireSessionTurn, releaseSession } = await import('./sessionGate.js');
+  const sid = await seedSession({
+    title: '飞书后台在跑',
+    cwd: '/proj/busy-flag',
+    messages: [{ role: 'user', content: '干活' }]
+  });
+  const handlers = new Map();
+  const app = { get(route, h) { handlers.set(route, h); }, post() {}, put() {}, delete() {} };
+  registerAgentRoutes({
+    app,
+    getCurrentProjectPath: () => path.resolve('active-project'),
+    configManager: null,
+    snapshotter: STUB_SNAPSHOTTER
+  });
+  const listSessions = async () => {
+    let payload;
+    await handlers.get('/api/agent/sessions')({ query: { cwd: '/proj/busy-flag' } }, { json(v) { payload = v; } });
+    return payload.sessions;
+  };
+  const turn = acquireSessionTurn(sid);
+  try {
+    const row = (await listSessions()).find(s => s.sessionId === sid);
+    assert.ok(row, '刚写的会话应该在列表里');
+    assert.equal(row.isGenerating, true, '正在生成的会话必须标出来（飞书/peer 轮次也要）');
+    releaseSession(sid, turn.token);
+    const after = (await listSessions()).find(s => s.sessionId === sid);
+    assert.equal(after.isGenerating, false, '放闸后要标回 false');
+  } finally {
+    releaseSession(sid, turn.token);
+  }
+});

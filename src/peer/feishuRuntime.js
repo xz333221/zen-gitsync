@@ -68,6 +68,16 @@ const HUMAN_MAX_ANSWER_CHARS = 12000;
 const HUMAN_EDIT_MAX_CHARS = 3500;
 /** 提示类消息的节流窗口（同一会话同一类提示 5 秒内不重复发） */
 const HINT_THROTTLE_MS = 5000;
+/**
+ * 飞书人类指令的「慢提示」：跑满这么久还没结果，先发一句"还在处理，稍后发结果"。
+ *
+ * ⚠️ 只是提示，**不中断**这一轮（2026-12-22 之前是 600 秒硬超时把轮次掐掉，
+ * 手机上只收到"处理失败：超时 600 秒"，活干了一半）。真正跑完还是由
+ * deliverHumanAnswer 把结果发回去。
+ */
+export const HUMAN_SLOW_HINT_MS = 10 * 60 * 1000;
+/** 慢提示文案（发到同一个聊天；能改写「收到，正在处理…」那条就改写，不能就另发一条） */
+export const HUMAN_SLOW_HINT_TEXT = '还在处理，稍后发结果…';
 
 let current = null;
 
@@ -169,6 +179,7 @@ export class FeishuPeerRuntime {
     setSession,
     getSessionStats,
     clearSession,
+    humanSlowHintMs = HUMAN_SLOW_HINT_MS,
     log = logger
   } = {}) {
     if (!self || !self.token) throw new Error('FeishuPeerRuntime 需要带令牌的本机身份（先 ensureSelf）');
@@ -188,11 +199,13 @@ export class FeishuPeerRuntime {
       clearSession
     });
     // 人类从飞书发来的指令走同一套会话闸/续聊逻辑，但前缀换成「飞书消息」而不是「跨机器提问」
+    // timeoutMs: 0 —— 不设硬超时。手机上发来的常常是"升级 + 部署"这类长任务，
+    // 600 秒硬超时会把跑到一半的轮次直接掐掉；现在改成后台跑、跑完再发结果（慢提示见 answerHuman）。
     this.humanCore = createInboundCore({
       self,
       getLocalPort,
       ask,
-      timeoutMs: DEFAULT_ASK_TIMEOUT_MS,
+      timeoutMs: 0,
       getSession,
       setSession,
       getSessionStats,
@@ -218,6 +231,8 @@ export class FeishuPeerRuntime {
     this.inflightAsks = new Map();
     /** 提示类消息的节流表：`${chatId}:${kind}` → 上次发送时间 */
     this.hintThrottle = new Map();
+    /** 飞书人类指令的「慢提示」延时（毫秒；<= 0 关掉；单测可传小值） */
+    this.humanSlowHintMs = Number.isFinite(humanSlowHintMs) ? humanSlowHintMs : HUMAN_SLOW_HINT_MS;
   }
 
   isRunning() {
@@ -673,6 +688,11 @@ export class FeishuPeerRuntime {
    * 人类在飞书里给机器人发指令（手机上私聊，或群里 @ 机器人）：
    * 交给本机 g ai 跑一轮，再把答案发回同一个会话。
    *
+   * 后台模式（2026-12-22 起）：先回「收到，正在处理…」→ 这一轮在后台跑，**不设硬超时**
+   * （humanCore timeoutMs=0），跑多久都等；跑满 humanSlowHintMs 只发一句"还在处理"，
+   * 不中断那一轮；跑完由 deliverHumanAnswer 把结果发回同一个聊天。
+   * 以前是 600 秒硬超时，超时直接把轮次掐掉，手机上只收到"处理失败：超时 600 秒"。
+   *
    * 只处理 `sender_type === 'user'`（机器人发的普通消息一律忽略，避免 bot 互相刷屏）。
    * 配了 allowedUsers 时只放行名单里的 open_id；名单为空则不限（由飞书应用可用范围 +
    * 私有群成员把关）。
@@ -716,6 +736,13 @@ export class FeishuPeerRuntime {
     }
 
     let answer = '';
+    // 慢提示：跑满 humanSlowHintMs 还没结果就先发一句"还在处理，稍后发结果…"。
+    // ⚠️ 只提示、**不中断**这一轮 —— 轮次继续在后台跑完，结果照常由 deliverHumanAnswer 发回。
+    let slowTimer = null;
+    if (this.humanSlowHintMs > 0) {
+      slowTimer = setTimeout(() => { void this.sendHumanSlowHint(chatId, ackId); }, this.humanSlowHintMs);
+      slowTimer.unref?.();
+    }
     try {
       const prep = await this.humanCore.prepareQuestion({
         question: text,
@@ -726,11 +753,34 @@ export class FeishuPeerRuntime {
       answer = String(result?.answer || '').trim() || '（没有返回内容）';
     } catch (err) {
       answer = `处理失败：${String(err?.message || err)}`;
+    } finally {
+      if (slowTimer) clearTimeout(slowTimer);
     }
     if (answer.length > HUMAN_MAX_ANSWER_CHARS) {
       answer = `${answer.slice(0, HUMAN_MAX_ANSWER_CHARS)}\n…（内容过长已截断，完整内容见 g ui 会话）`;
     }
     await this.deliverHumanAnswer(chatId, ackId, answer);
+  }
+
+  /**
+   * 慢提示：飞书指令跑得久时先回一句"还在处理，稍后发结果…"。
+   * 能改写「收到，正在处理…」那条就改写（不新增消息），改不了就另发一条。不中断轮次。
+   */
+  async sendHumanSlowHint(chatId, ackId) {
+    if (!this.channel) return;
+    try {
+      if (ackId && typeof this.channel.editMessage === 'function') {
+        await this.channel.editMessage(ackId, HUMAN_SLOW_HINT_TEXT);
+        return;
+      }
+    } catch (err) {
+      this.log.warn?.(`[peer-feishu] 改写慢提示失败，改为另发: ${err?.message || err}`);
+    }
+    try {
+      await this.channel.send(chatId, { text: HUMAN_SLOW_HINT_TEXT });
+    } catch (err) {
+      this.log.warn?.(`[peer-feishu] 发送慢提示失败: ${err?.message || err}`);
+    }
   }
 
   /** 把答案发回飞书：短答案直接改写「收到，正在处理…」那条；长答案另发一条。 */

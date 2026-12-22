@@ -111,7 +111,8 @@ export function buildPeerQuestionPrefix({ from, fromName, fromOs } = {}) {
  * @param {{id:string,name:string,token:string}} opts.self 本机身份
  * @param {() => number|string} opts.getLocalPort 本机 g ui 端口（环回调用用）
  * @param {(args:object)=>Promise<{answer:string,sessionId:string,ms:number}>} [opts.ask]
- * @param {number} [opts.timeoutMs]
+ * @param {number} [opts.timeoutMs] 本机 agent 的硬超时；`<= 0` = 不设超时
+ *   （飞书人类指令用 0：长任务跑多久都等，不再 600 秒把那一轮掐掉）
  * @param {(key:string)=>Promise<string>} [opts.getSession]
  * @param {(key:string,id:string)=>Promise<void>} [opts.setSession]
  * @param {(sessionId:string)=>Promise<{messages:number}|null>} [opts.getSessionStats]

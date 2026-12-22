@@ -49,6 +49,8 @@ import {
   acquireSessionTurn,
   armSessionAbandon,
   getSessionTurn,
+  isSessionBusy,
+  onSessionAcquired,
   onSessionReleased,
   releaseSession,
   requestSessionAbort,
@@ -435,6 +437,10 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
     if (cwdFilter) {
       sessions = sessions.filter(s => sessionBelongsTo(s.cwd, cwdFilter));
     }
+    // 正在生成的会话要标出来 —— 左栏「正在生成中...」原来只认本窗口自己发起的流，
+    // 飞书 / peer / 定时任务在后台环回跑的轮次看不见（用户 2026-12-22 问"看不出来"）。
+    // 闸在同一进程里，直接读它；轮次属于别的 g ui 窗口时这里查不到，仍由前端本地态兜底。
+    sessions = sessions.map(s => ({ ...s, isGenerating: isSessionBusy(s.sessionId) }));
     res.json({ success: true, sessions });
   }));
 
@@ -486,13 +492,20 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       try { res.write(`data: ${JSON.stringify(data)}\n\n`); } catch {}
     };
     send({ type: 'hello' });
-    const dispose = subscribeAgentSessionChanges(() => send({ type: 'sessions_changed' }));
+    const notify = () => send({ type: 'sessions_changed' });
+    const dispose = subscribeAgentSessionChanges(notify);
+    // 开跑 / 放闸的瞬间可能还没落盘（开头那一下没有任何文件变化）：补一条，
+    // 左栏的「正在生成中...」才能即时亮起 / 熄灭，不用等下一次检查点写盘。
+    const disposeAcquired = onSessionAcquired(notify);
+    const disposeReleased = onSessionReleased(notify);
     const keepAlive = setInterval(() => {
       try { res.write(': keep-alive\n\n'); } catch {}
     }, SSE_HEARTBEAT_MS);
     req.on('close', () => {
       clearInterval(keepAlive);
       dispose();
+      disposeAcquired();
+      disposeReleased();
     });
   });
 

@@ -211,7 +211,7 @@ async function setupTwoPeers() {
   return { selfA, selfB, peerForA, peerForB };
 }
 
-async function startRuntime(self, group, { openId, name, ask, allowedUsers, sessions }) {
+async function startRuntime(self, group, { openId, name, ask, allowedUsers, sessions, humanSlowHintMs }) {
   const calls = [];
   const rt = new FeishuPeerRuntime({
     self,
@@ -223,6 +223,7 @@ async function startRuntime(self, group, { openId, name, ask, allowedUsers, sess
     setSession: async (k, v) => { if (sessions) sessions.set(k, v); },
     getSessionStats: async () => ({ messages: 0 }),
     clearSession: async (k) => { if (sessions) sessions.delete(k); },
+    ...(humanSlowHintMs !== undefined ? { humanSlowHintMs } : {}),
     log: { info: () => {}, warn: () => {} }
   });
   await rt.start({
@@ -464,6 +465,51 @@ test('人类发 /new 或「新会话」→ 清掉绑定、不调本机 g ai，�
     assert.equal(askCount, 1);
     assert.deepEqual(seenSessions, ['']);
     assert.equal(sessions.get('in:feishu:ou_user_1'), 'sess-new');
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('飞书指令跑得久：先回「收到，正在处理…」，到点只发慢提示、不中断那一轮，跑完照常发结果', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  let askStarted = false;
+  let askFinished = false;
+  let aborted = false;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    humanSlowHintMs: 40,
+    ask: async ({ signal }) => {
+      askStarted = true;
+      signal?.addEventListener?.('abort', () => { aborted = true; });
+      await new Promise((r) => setTimeout(r, 140));
+      askFinished = true;
+      return { answer: '慢任务做完了', sessionId: 'sess-slow', ms: 140 };
+    }
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '跑一个慢任务', { senderType: 'user' });
+    // 先到的是「收到，正在处理…」
+    for (let i = 0; i < 200 && !group.sent.some((s) => /收到，正在处理/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.ok(group.sent.some((s) => /收到，正在处理/.test(s.text)), '收到指令要先回执');
+
+    // 到点发慢提示（改写回执那条消息）
+    for (let i = 0; i < 200 && !group.edits.some((e) => /还在处理/.test(e.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(group.edits.some((e) => /还在处理，稍后发结果/.test(e.text)), '到点要发"还在处理，稍后发结果"');
+    assert.equal(askFinished, false, '发慢提示时那一轮应该还在跑');
+    assert.equal(aborted, false, '慢提示绝不能中断那一轮');
+
+    // 跑完后结果照常发回
+    for (let i = 0; i < 200 && !group.sent.some((s) => /慢任务做完了/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(askStarted, true);
+    assert.ok(group.sent.some((s) => s.from === 'ou_bot_b' && /慢任务做完了/.test(s.text)), '跑完要把结果发回飞书');
   } finally {
     await B.rt.stop();
   }

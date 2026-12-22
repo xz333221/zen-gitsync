@@ -38,7 +38,7 @@ import { EventEmitter } from 'node:events';
 export const activeSessionTurns = new Set();
 
 /**
- * 「某会话的轮次已经放闸」的广播。
+ * 「某会话的轮次已经放闸 / 开始生成」的广播（事件名 `released` / `acquired`）。
  *
  * 加它的原因（2026-12-11）：派发任务的唤醒轮只能靠 30s 轮询去抢闸，而主 Agent 会话
  * 常连着跑十几分钟一轮 —— 日志里实测到 5 次「会话持续被占用，放弃唤醒」，任务卡片
@@ -61,9 +61,29 @@ export function onSessionReleased(listener) {
   return () => releaseBus.off('released', listener);
 }
 
+/**
+ * 订阅「有会话开始生成」。回调参数是 sessionId。
+ *
+ * 给「会话列表标出正在生成中」用：飞书 / peer / 定时任务发起的轮次不在本窗口里，
+ * 前端只能靠服务端会话列表里的 isGenerating 知道它在跑 —— 而光靠会话目录的
+ * fs.watch 要等到下一次落盘（可能几十秒后）才会刷新，开头那一下没有文件变化。
+ *
+ * @param {(sessionId: string) => void} listener
+ * @returns {() => void} 取消订阅
+ */
+export function onSessionAcquired(listener) {
+  releaseBus.on('acquired', listener);
+  return () => releaseBus.off('acquired', listener);
+}
+
 /** 广播放闸；监听者抛错不能反过来毁掉释放本身 */
 function emitReleased(sessionId) {
   try { releaseBus.emit('released', sessionId); } catch {}
+}
+
+/** 广播占闸（新会话开始生成）；同样不让监听者的异常影响占闸本身 */
+function emitAcquired(sessionId) {
+  try { releaseBus.emit('acquired', sessionId); } catch {}
 }
 
 /** sessionId -> turn（轮次元信息：token / 起始时间 / abort 通道 / 是否被放弃） */
@@ -111,6 +131,7 @@ export function acquireSessionTurn(sessionId, options = {}) {
   };
   activeSessionTurns.add(sessionId);
   turns.set(sessionId, turn);
+  emitAcquired(sessionId);
   return turn;
 }
 
