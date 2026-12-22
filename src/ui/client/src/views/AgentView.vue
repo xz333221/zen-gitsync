@@ -36,6 +36,7 @@ import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
 import { useAgentIdentity } from '@/composables/useAgentIdentity'
+import { usePeerAvatars } from '@/composables/usePeerAvatars'
 import { useAgentFileSpaces, agentFileSpaceLabels } from '@/utils/agentFileSpaces'
 import { resolveAgentPresets, type AgentPresetPrompt } from '@/utils/agentPresets'
 import { subscribeScheduleEvents } from '@/utils/scheduleApi'
@@ -257,8 +258,10 @@ function onFileSpaceChange(value: string) {
 }
 
 // ── 会话列表数据（喂给组件库的 ConversationList，映射逻辑与文件空间面板共用） ──
+// 对端头像表：跨机器提问的会话用那台对端自己的头像做图标（见 usePeerAvatars）
+const peerAvatars = usePeerAvatars()
 const conversationItems = computed(() =>
-  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value)
+  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value, peerAvatars)
 )
 const conversationLabels = agentConversationLabels()
 

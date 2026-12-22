@@ -29,6 +29,7 @@ import { describe, expect, test } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
 import type { ChatMessage } from 'zen-ai-chat-ui'
+import { $t } from '@/lang/static'
 import {
   buildConversationItems,
   isConversationSearchInput,
@@ -356,6 +357,84 @@ describe('buildConversationItems · 文件空间徽标', () => {
       () => false
     )
     expect(items[0].fileSpace).toEqual({ label: 'legacy-app', title: 'D:\\ws\\legacy-app' })
+  })
+})
+
+// 会话列表条目左侧图标：飞书消息用飞书图标；跨机器提问用那台对端自己的头像，
+// 拿不到就回落通用跨机器图标；普通会话不传（用库内默认的对话气泡）。
+describe('buildConversationItems · 条目图标', () => {
+  const FEISHU_TITLE = '〔飞书消息 · 用户正在飞书上给你发指令（可能来自手机）〕 你好'
+  const PEER_TITLE = '〔跨机器提问 · 来自另一台机器「xz_GT16」(Windows 11),不是你本机〕 看下状态'
+
+  test('飞书消息会话 → 飞书图标', () => {
+    const items = buildConversationItems(
+      [{ sessionId: 'f1', title: FEISHU_TITLE, source: 'peer', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 3 }],
+      () => false
+    )
+    expect(items[0].icon?.src).toBeTruthy()
+    expect(items[0].icon?.title).toBe($t('@AGENT:飞书消息'))
+  })
+
+  test('跨机器提问会话 → 用对端自己的头像（图片 / emoji），拿不到回落通用图标', () => {
+    const imgAvatar = 'data:image/png;base64,iVBORw0KGgo='
+    const withImg = buildConversationItems(
+      [{ sessionId: 'p1', title: PEER_TITLE, source: 'peer', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false,
+      null,
+      [],
+      { xz_GT16: imgAvatar }
+    )
+    expect(withImg[0].icon?.src).toBe(imgAvatar)
+    expect(withImg[0].icon?.title).toBe($t('@AGENT:来自 {name}', { name: 'xz_GT16' }))
+
+    const withEmoji = buildConversationItems(
+      [{ sessionId: 'p2', title: PEER_TITLE, source: 'peer', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false,
+      null,
+      [],
+      { xz_GT16: '🐭' }
+    )
+    expect(withEmoji[0].icon).toEqual({ text: '🐭', title: $t('@AGENT:来自 {name}', { name: 'xz_GT16' }) })
+
+    const fallback = buildConversationItems(
+      [{ sessionId: 'p3', title: PEER_TITLE, source: 'peer', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false
+    )
+    expect(fallback[0].icon?.text).toBe('🌐')
+    expect(fallback[0].icon?.title).toBe($t('@AGENT:来自 {name}', { name: 'xz_GT16' }))
+  })
+
+  test('普通会话不产 icon 字段（回落库内默认气泡）', () => {
+    const items = buildConversationItems(
+      [{ sessionId: 'w1', title: '普通对话', source: 'web', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false
+    )
+    expect('icon' in items[0]).toBe(false)
+  })
+
+  test('ConversationList 真的按 icon 画：图片 / 文字 / 不传时默认气泡', () => {
+    const wrapper = mount(ConversationList, {
+      props: {
+        items: [
+          { id: 'a', title: '图片图标', icon: { src: 'data:image/png;base64,AAA', title: '飞书消息' } },
+          { id: 'b', title: '文字图标', icon: { text: '🐭', title: '来自 xz_GT16' } },
+          { id: 'c', title: '默认图标' },
+        ],
+        showNew: false,
+        showSearch: false,
+        collapsible: false,
+      },
+    })
+    try {
+      const customs = wrapper.findAll('.acu-conv-icon--custom')
+      expect(customs).toHaveLength(2)
+      expect(customs[0].find('img').attributes('src')).toBe('data:image/png;base64,AAA')
+      expect(customs[1].text()).toBe('🐭')
+      // 第三条没传 icon → 走库内默认的 svg 气泡
+      expect(wrapper.findAll('svg.acu-conv-icon')).toHaveLength(1)
+    } finally {
+      wrapper.unmount()
+    }
   })
 })
 

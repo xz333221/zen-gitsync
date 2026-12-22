@@ -247,6 +247,7 @@ import {
   MESSAGE_META_CONFIG,
 } from '@/utils/agentConversations'
 import { useAgentIdentity } from '@/composables/useAgentIdentity'
+import { usePeerAvatars } from '@/composables/usePeerAvatars'
 import AgentEngineSelector from '@/components/AgentEngineSelector.vue'
 import CopySessionButton from '@/components/CopySessionButton.vue'
 
@@ -354,8 +355,10 @@ function onEngineSelect(id: AgentEngineId) {
   pickEngine(id)
 }
 
+// 对端头像表：跨机器提问的会话用那台对端自己的头像做图标（见 usePeerAvatars）
+const peerAvatars = usePeerAvatars()
 const conversationItems = computed(() =>
-  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value)
+  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, [], peerAvatars)
 )
 const conversationLabels = agentConversationLabels()
 const questionLabels = agentQuestionLabels()

@@ -2,8 +2,13 @@
 // 「对话」Tab 的侧栏与文件空间里的对话面板共用同一份：
 // 两处的标题兜底、时间格式、生成中徽标、来源角标与文案保持一致，不会各自漂移。
 import { $t } from '@/lang/static'
+import feishuIcon from '@/assets/icons/feishu.png'
 import type { ConversationItem, ConversationListLabels, FileSpaceOption, MessageMetaConfig, MessageRailConfig } from 'zen-ai-chat-ui'
 import { fileSpaceDisplayFor } from '@/utils/agentFileSpaces'
+import { resolveAvatar } from '@/utils/peerAvatar'
+
+/** 会话条目左侧图标（库的 ConversationItem.icon；不传就是库内默认的对话气泡） */
+type ConversationItemIcon = NonNullable<ConversationItem['icon']>
 
 /** 侧栏 / 面板里那份会话（字段来自服务端 SessionMeta，允许本地乐观标记） */
 export interface AgentSessionLike {
@@ -76,20 +81,55 @@ export function isConversationSearchInput(target: EventTarget | null): target is
   return !!el && el.tagName === 'INPUT' && el.type === 'search'
 }
 
+/** 飞书消息会话的标题前缀（见 peer/feishuRuntime.js 的 FEISHU_HUMAN_PREFIX） */
+const FEISHU_TITLE_PREFIX = '〔飞书消息'
+/** 跨机器提问会话的标题前缀（见 peer/core.js 的 buildPeerQuestionPrefix） */
+const PEER_TITLE_PREFIX = '〔跨机器提问'
+
+/**
+ * 会话条目左侧图标：
+ *   · 飞书消息 → 飞书图标
+ *   · 跨机器提问 → 那台对端自己的头像（「跨机器」里设的动物图 / 上传图 / emoji），
+ *     拿不到（对端离线、老会话）就回落成通用跨机器图标
+ *   · 其余会话 → undefined（组件库默认的对话气泡）
+ */
+export function conversationIconOf(
+  session: AgentSessionLike,
+  peerAvatars: Record<string, string> = {}
+): ConversationItemIcon | undefined {
+  const title = String(session.title || '')
+  if (title.startsWith(FEISHU_TITLE_PREFIX)) {
+    return { src: feishuIcon, title: $t('@AGENT:飞书消息') }
+  }
+  if (!title.startsWith(PEER_TITLE_PREFIX) && session.source !== 'peer') return undefined
+  const peerName = /「([^」]+)」/.exec(title)?.[1] || ''
+  const tip = peerName ? $t('@AGENT:来自 {name}', { name: peerName }) : $t('@AGENT:跨机器提问')
+  const avatar = peerName ? peerAvatars[peerName] : ''
+  if (avatar) {
+    const resolved = resolveAvatar(avatar)
+    if (resolved.kind === 'image') return { src: resolved.src, title: tip }
+    if (resolved.kind === 'text') return { text: resolved.text, title: tip }
+  }
+  return { text: '🌐', title: tip }
+}
+
 /** 会话列表数据：搜索/新建/重命名/删除的交互都在组件里，这里只映射字段 */
 export function buildConversationItems(
   sessions: AgentSessionLike[],
   isSessionGenerating: (sessionId: string) => boolean,
   search?: ConversationSearchView | null,
-  fileSpaces: FileSpaceOption[] = []
+  fileSpaces: FileSpaceOption[] = [],
+  peerAvatars: Record<string, string> = {}
 ): ConversationItem[] {
   const items: ConversationItem[] = sessions.map(s => {
     const fileSpace = fileSpaceDisplayFor(s.fileSpace, fileSpaces)
+    const icon = conversationIconOf(s, peerAvatars)
     return {
       id: s.sessionId,
       title: s.title || $t('@AGENT:无标题'),
       meta: `${formatSessionDate(s.updatedAt)} · ${s.messageCount ?? 0} ${$t('@AGENT:条')}`,
       ...(fileSpace ? { fileSpace } : {}),
+      ...(icon ? { icon } : {}),
       generatingText:
         s.isGenerating || isSessionGenerating(s.sessionId) ? $t('@AGENT:正在生成中...') : '',
       // peer：另一台机器问过来的对话（不属于任何项目，见服务端 agentRoutes 的 peerAsk）。
