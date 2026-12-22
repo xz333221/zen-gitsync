@@ -18,6 +18,8 @@ import {
   clearSessionId,
   maskToken,
   tokenEquals,
+  updateFeishu,
+  defaultFeishuConfig,
   PEER_DEFAULT_PORT
 } from './store.js';
 
@@ -54,10 +56,27 @@ test('updateSelf 只认白名单字段，脏端口被忽略', async () => {
 
 test('坏文件 / 缺文件都退回空状态，不抛异常', async () => {
   const file = await tmpFile();
-  assert.deepEqual(await readState(file), { version: 1, self: null, peers: [], sessions: {} });
+  const empty = { version: 1, self: null, peers: [], sessions: {}, feishu: defaultFeishuConfig() };
+  assert.deepEqual(await readState(file), empty);
 
   await fs.writeFile(file, '{ 这不是 json', 'utf-8');
-  assert.deepEqual(await readState(file), { version: 1, self: null, peers: [], sessions: {} });
+  assert.deepEqual(await readState(file), empty);
+});
+
+test('updateFeishu 只认白名单字段；appSecret 留空不覆盖旧值', async () => {
+  const file = await tmpFile();
+  await ensureSelf(file);
+  const a = await updateFeishu({ appId: ' cli_abc ', appSecret: 'sec-1', chatId: 'oc_123', enabled: true, evil: 'x' }, file);
+  assert.equal(a.feishu.appId, 'cli_abc');
+  assert.equal(a.feishu.appSecret, 'sec-1');
+  assert.equal(a.feishu.chatId, 'oc_123');
+  assert.equal(a.feishu.enabled, true);
+  assert.equal(a.feishu.evil, undefined);
+
+  const b = await updateFeishu({ appId: 'cli_abc', appSecret: '   ', chatId: 'oc_456', enabled: false }, file);
+  assert.equal(b.feishu.appSecret, 'sec-1', '留空不能把密钥覆盖成空');
+  assert.equal(b.feishu.chatId, 'oc_456');
+  assert.equal(b.feishu.enabled, false);
 });
 
 test('upsertPeer 按 url 去重，findPeer 认 id / 昵称 / 地址', async () => {

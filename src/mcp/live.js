@@ -55,6 +55,10 @@ export async function listLiveInstances({ maxAgeMs = INSTANCE_STALE_MS } = {}) {
     out.push({
       pid,
       port,
+      // 角色 / peer 端口：飞书长连接由持有 peer 端口的 hub/full 实例持有，
+      // 转发请求时要优先挑它（见 src/peer/client.js 的 instanceScore）。
+      role: entry.role || '',
+      peerPort: Number(entry.peerPort) || 0,
       projectName: entry.projectName || '',
       projectPath: entry.projectPath || '',
       startedAt: Number(entry.startedAt) || 0,

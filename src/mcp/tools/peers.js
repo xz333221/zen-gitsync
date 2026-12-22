@@ -35,7 +35,8 @@ import { asString, asInt, asBool, truncate } from '../util.js';
 
 /** 没有对端时给的那句话(与 client.askPeerByRef 的口径一致:先在对端开,再在本机登记)。 */
 const NO_PEER_HINT = '还没有登记任何对端。在**对端机器**上执行 `g peer on`(会打印地址与令牌),'
-  + '再回到这台机器执行 `g peer add <昵称> <地址> --token <令牌>`。';
+  + '再回到这台机器执行 `g peer add <昵称> <地址> --token <令牌>`。'
+  + '不想开端口/跨网也能用:配飞书长连接(地址写 `feishu://<对方机器人 open_id>`,步骤见 `g peer feishu help`)。';
 
 export const peerTools = [
   {
@@ -47,7 +48,8 @@ export const peerTools = [
       + '先用这个看清能问谁,再用 peer_ask 去问。'
       + '⚠️ 对端系统以 os 字段为准 —— 那是它自报的,别拿本机系统去假设对端'
       + '(本机是 Windows 不代表对端不是 Linux,反之亦然;os 为 null 只说明对方版本旧、没报,不代表没有系统)。'
-      + '在线状态是**现探**的(并发,每台 2 秒超时),不是缓存;不回令牌。',
+      + '在线状态是**现探**的(并发,每台 2 秒超时),不是缓存;不回令牌。'
+      + '对端 url 以 `feishu://` 开头表示走飞书长连接(不需要对端开端口、不局限局域网;由本机运行中的 g ui 持有长连接)。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -109,7 +111,8 @@ export const peerTools = [
       + '⚠️ 对端是另一个正在跑的智能体,一次问答可能几十秒到几分钟:同一件事别反复问,'
       + '也不要拿它当跑命令的通道(本机的活自己干)。问题上限 4000 字。'
       + '问之前先看 peers_list 里的 os:对端 Windows 就用 cmd 的说法,Linux 才用 shell 的说法,别按本机系统假设它。'
-      + '会话自动续接:同一台对端的第二问还记得第一问。先用 peers_list 看清谁在线。',
+      + '会话自动续接:同一台对端的第二问还记得第一问。先用 peers_list 看清谁在线。'
+      + '地址是 feishu:// 的对端走飞书长连接:不受局域网/端口限制,也不受下面 300 秒 HTTP 连接超时的限制。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -165,7 +168,8 @@ export const peerTools = [
           answer: '',
           error: String(err?.message || err),
           note: '⚠️ 这一问**没有拿到回答**,不要当成对端已经答复,也不要向用户承诺那台机器上的事已经做了。'
-            + '先用 peers_list 看谁在线、error 是什么原因(令牌不匹配 / 地址写错 / 对端没开 peer),再决定要不要重试。'
+            + '先用 peers_list 看谁在线、error 是什么原因(令牌不匹配 / 地址写错 / 对端没开 peer;'
+            + '飞书对端则看本机与对端的 g ui 是否在跑、是否开着飞书连接),再决定要不要重试。'
             + '另外先看 error 的措辞:若写的是「已接收请求但没返回完整响应」或「连接中途断开」,说明**请求已经送达**、'
             + '对端可能已经把活干完了,只是回执没回来 —— 这种情况先别重复下发,改成问它「刚才那件事做完了吗」核对结果。',
         };

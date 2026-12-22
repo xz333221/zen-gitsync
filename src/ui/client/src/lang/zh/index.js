@@ -55,6 +55,18 @@ export default {
   '@PEER:移除「{name}」？': '移除「{name}」？',
   '@PEER:移除对端': '移除对端',
   '@PEER:已移除': '已移除',
+  '@PEER:飞书连接': '飞书连接',
+  '@PEER:启用飞书连接': '启用飞书连接',
+  '@PEER:已保存（留空不修改）': '已保存（留空不修改）',
+  '@PEER:开放平台 → 凭证与基础信息': '开放平台 → 凭证与基础信息',
+  '@PEER:群 Chat ID': '群 Chat ID',
+  '@PEER:本机机器人': '本机机器人',
+  '@PEER:已连接': '已连接',
+  '@PEER:连接失败': '连接失败',
+  '@PEER:飞书设置已保存': '飞书设置已保存',
+  '@PEER:已复制机器人 open_id': '已复制机器人 open_id',
+  '@PEER:复制失败，请手动复制': '复制失败，请手动复制',
+  '@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。': '飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。',
 
   // @F13B4: file path: App.vue
   '@F13B4:编辑项目配置': '编辑项目配置',

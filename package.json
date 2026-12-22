@@ -208,6 +208,9 @@
     "src/peer/platform.js",
     "src/peer/client.js",
     "src/peer/server.js",
+    "src/peer/core.js",
+    "src/peer/feishuProtocol.js",
+    "src/peer/feishuRuntime.js",
     "src/peer/localAsk.js",
     "src/utils/**",
     "src/memory/**",
@@ -260,6 +263,7 @@
   },
   "homepage": "https://github.com/xz333221/zen-gitsync#readme",
   "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.78.0",
     "ai-model-form": "^0.3.7",
     "boxen": "^8.0.1",
     "chalk": "^5.4.1",

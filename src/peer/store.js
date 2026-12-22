@@ -17,7 +17,10 @@
 // 形状（version 1）：
 //   self     这台机器的身份 —— id / 昵称 / 头像 / 固定端口 / 是否开启 / 访问令牌
 //   peers    对端清单 —— 每条含 id / 昵称 / url / token（对方的令牌）
+//            url 以 `feishu://<对方机器人 open_id>` 开头表示走飞书长连接，否则走 HTTP peer 端口
 //   sessions 每个对端用于续聊的会话 id（对端 agent 的会话，不是本机的）
+//   feishu   飞书通道配置 —— 本机自建应用的 appId / appSecret / 群 chatId / 开关
+//            （长连接由本机 g ui 主动出站建立，不需要开任何入站端口）
 //
 // 为什么单独一个文件而不是塞进 config.json：
 //   · config.json 是**按项目分片**的（configSplit），而 peer 身份只跟机器有关；
@@ -44,9 +47,22 @@ export const DEFAULT_SELF_NAME = 'g ai';
 /** 早期版本写死的默认昵称，遇到就迁成 DEFAULT_SELF_NAME。 */
 const LEGACY_DEFAULT_NAME = '这台电脑';
 
+/** 飞书通道配置的默认形状（peers.json 的 feishu 段）。 */
+export function defaultFeishuConfig() {
+  return {
+    enabled: false,
+    appId: '',
+    appSecret: '',
+    chatId: '',
+    // 由长连接建立后调 /open-apis/bot/v3/info 自报并缓存，供「把本机信息给对方」时展示
+    botOpenId: '',
+    botName: ''
+  };
+}
+
 /** peers.json 的默认形状（读不到 / 坏文件时的兜底）。 */
 function emptyState() {
-  return { version: 1, self: null, peers: [], sessions: {} };
+  return { version: 1, self: null, peers: [], sessions: {}, feishu: defaultFeishuConfig() };
 }
 
 /** 生成 `node-xxxxxxxx` 形态的节点 id（8 位十六进制，够区分局域网里的几台机器）。 */
@@ -124,6 +140,16 @@ function normalizeState(raw) {
       if (typeof v === 'string' && v) base.sessions[k] = v;
     }
   }
+
+  const feishu = raw.feishu && typeof raw.feishu === 'object' ? raw.feishu : {};
+  base.feishu = {
+    enabled: feishu.enabled === true,
+    appId: typeof feishu.appId === 'string' ? feishu.appId.trim() : '',
+    appSecret: typeof feishu.appSecret === 'string' ? feishu.appSecret.trim() : '',
+    chatId: typeof feishu.chatId === 'string' ? feishu.chatId.trim() : '',
+    botOpenId: typeof feishu.botOpenId === 'string' ? feishu.botOpenId.trim() : '',
+    botName: typeof feishu.botName === 'string' ? feishu.botName.trim() : ''
+  };
   return base;
 }
 
@@ -199,6 +225,29 @@ export async function updateSelf(patch, filePath = PEERS_FILE) {
   if (Number.isInteger(patch.port) && patch.port > 0 && patch.port < 65536) next.self.port = patch.port;
   if (typeof patch.host === 'string' && patch.host) next.self.host = patch.host;
   if (typeof patch.enabled === 'boolean') next.self.enabled = patch.enabled;
+  return writeState(next, filePath);
+}
+
+/**
+ * 改飞书通道配置。只接受白名单字段。
+ *
+ * appSecret 传空串（或 undefined）表示"不动原来的" —— 设置面板回显的是掩码，
+ * 用户只改群 ID / 开关时不会把密钥覆盖成空。
+ *
+ * @param {object} patch
+ * @param {string} [filePath]
+ */
+export async function updateFeishu(patch = {}, filePath = PEERS_FILE) {
+  const state = await ensureSelf(filePath);
+  const next = { ...state, feishu: { ...state.feishu } };
+  if (typeof patch.enabled === 'boolean') next.feishu.enabled = patch.enabled;
+  if (typeof patch.appId === 'string') next.feishu.appId = patch.appId.trim();
+  if (typeof patch.appSecret === 'string' && patch.appSecret.trim()) {
+    next.feishu.appSecret = patch.appSecret.trim();
+  }
+  if (typeof patch.chatId === 'string') next.feishu.chatId = patch.chatId.trim();
+  if (typeof patch.botOpenId === 'string') next.feishu.botOpenId = patch.botOpenId.trim();
+  if (typeof patch.botName === 'string') next.feishu.botName = patch.botName.trim();
   return writeState(next, filePath);
 }
 

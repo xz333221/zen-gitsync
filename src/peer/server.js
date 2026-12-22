@@ -28,80 +28,22 @@ import http from 'node:http';
 import express from 'express';
 
 import { tokenEquals, getSessionId, setSessionId, clearSessionId, maskToken } from './store.js';
-import { askLocalAgent } from './localAsk.js';
 import { describePlatform, describeShell } from './platform.js';
-import { isSessionBusy } from '../ui/server/routes/workbench/sessionGate.js';
-import { agentSessionStore } from '../ui/server/routes/workbench/agentSessionStore.js';
+import {
+  createInboundCore,
+  DEFAULT_ASK_TIMEOUT_MS,
+  buildPeerQuestionPrefix,
+  PEER_SESSION_MAX_MESSAGES
+} from './core.js';
 import logger from '../ui/server/utils/logger.js';
 
-const MAX_QUESTION_CHARS = 4000;
-const DEFAULT_ASK_TIMEOUT_MS = 10 * 60 * 1000;
+export { buildPeerQuestionPrefix, PEER_SESSION_MAX_MESSAGES };
+
 /** 异步任务结果在内存里留多久（结束后开始计时）。过期的任务查不到，但不会拖住内存。 */
 const TASK_TTL_MS = 60 * 60 * 1000;
 /** 内存里最多留多少个任务；超了淘汰最老的（先淘汰已结束的） */
 const MAX_TASKS = 50;
 const STARTED_AT = new Date().toISOString();
-/** 提问方自报字段的上限：够放下"Windows 11 (win32/x64)"这类标签，又不会把前缀撑爆。 */
-const FROM_FIELD_MAX = 64;
-
-/**
- * 一条 peer 会话攒到多少条消息就该换代。
- *
- * 会话按 `in:<from>` 一人一条、**永不轮换**，于是跨机器提问会把几个月里互不相关
- * 的事全塞进同一条会话。实测 2026-11-26：890 条（5.84MB，单次请求约 25 万 token）
- * 的那条，一轮部署要跑 417s 以上；提问方的工具守卫等不及就断开，答案回不去。
- *
- * 300 条足够装几十轮工具循环、连续追问不丢上下文；再长就该让模型从干净的
- * 上下文开始 —— 跨机器提问本来就常常是"新的一件事"。
- */
-export const PEER_SESSION_MAX_MESSAGES = 300;
-
-/**
- * 读一条会话的体量。
- *
- * 返回 null 只代表"这条会话**不可能**再用"：文件被删了，或者 id 本身非法
- * （peers.json 被手改坏过）。调用方据此换新会话，而不是拿一个不存在的 id
- * 去问 —— 那样每一问都会回"会话不存在"，且映射永远不会自愈。
- *
- * 其它读失败（Windows 上偶发 EBUSY / EACCES）**不算缺失**：那种时候宁可
- * 按"0 条"继续用旧会话，也不能因为一次瞬时 IO 错误悄悄把上下文清掉。
- */
-async function readSessionStats(sessionId) {
-  try {
-    const data = await agentSessionStore.read(sessionId);
-    return { messages: Array.isArray(data?.messages) ? data.messages.length : 0 };
-  } catch (err) {
-    if (err?.statusCode === 404 || err?.statusCode === 400 || err?.code === 'ENOENT') return null;
-    logger.warn?.(`[peer] 读会话 ${sessionId} 失败，按"仍在"继续: ${err?.message || err}`);
-    return { messages: 0, unreadable: true };
-  }
-}
-
-/** 清洗提问方自报的字段：去换行（防止伪造前缀的多行结构）、限长。 */
-function cleanFromField(value) {
-  return String(value || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, FROM_FIELD_MAX);
-}
-
-/**
- * 拼跨机器提问的上下文前缀。
- *
- * 对端 agent 默认只会把自己当"本机"——它看不到提问方那边。不写清"这是另一台机器、
- * 对方是什么系统、你自己是什么系统"，模型很容易顺着对方的话把 Windows 当 Linux，
- * 给出 `ls` / `tail` / 单引号路径这种在本机必然报错的命令。
- *
- * 单独抽出来是为了单测能直接断文案，不必起服务。
- *
- * @param {{from?:string, fromName?:string, fromOs?:string}} [opts]
- */
-export function buildPeerQuestionPrefix({ from, fromName, fromOs } = {}) {
-  const who = cleanFromField(fromName) || cleanFromField(from) || '匿名节点';
-  const fromPlatform = cleanFromField(fromOs) || '系统未知';
-  const me = describePlatform();
-  const shell = describeShell();
-  return `〔跨机器提问 · 来自另一台机器「${who}」(${fromPlatform}),不是你本机 · `
-    + `你这台是 ${me.label}(${shell}) —— 涉及命令/路径时先按你自己机器的系统来判断,`
-    + '对方提的路径或命令不一定适用于你这台机器〕';
-}
 
 /**
  * 造 peer 的 express app（不含 listen，方便单测直接 supertest/裸 http 打）。
@@ -127,7 +69,7 @@ export function createPeerApp({
   getVersion = () => '',
   getSession = getSessionId,
   setSession = setSessionId,
-  getSessionStats = readSessionStats,
+  getSessionStats,
   clearSession = clearSessionId
 } = {}) {
   if (!self || !self.token) throw new Error('createPeerApp 需要带令牌的本机身份（先 ensureSelf）');
@@ -174,89 +116,18 @@ export function createPeerApp({
   // ── 共用：问题预处理 / 跑一轮 ────────────────────────────────────────────
   //
   // ask（同步，跟着连接走）与 task（异步，不跟连接走）除了"谁来等结果"不同，
-  // 其余完全一致：同样要拼跨机器前缀、同样要挑一条不忙的会话。抽出来只写一遍，
-  // 否则两边的会话闸策略迟早会走偏。
-
-  /** 校验 + 拼前缀 + 选会话。抛出的 Error 带 status，交给调用方转成 HTTP 码。 */
-  async function prepareQuestion(body) {
-    const question = String(body?.question || '').trim();
-    const from = String(body?.from || '').trim() || 'unknown';
-    if (!question) {
-      const err = new Error('question 不能为空');
-      err.status = 400;
-      throw err;
-    }
-    if (question.length > MAX_QUESTION_CHARS) {
-      const err = new Error(`问题过长（上限 ${MAX_QUESTION_CHARS} 字）`);
-      err.status = 413;
-      throw err;
-    }
-
-    // 前缀放在问题之前交给本机 agent：它默认只把自己当"本机"，不告诉它这是跨机器
-    // 提问、双方各是什么系统，模型就会按错误的那套命令写法回答（详见函数注释）。
-    const prefix = buildPeerQuestionPrefix({
-      from,
-      fromName: body?.fromName,
-      fromOs: body?.fromOs
-    });
-    const questionForAgent = `${prefix}\n${question}`;
-
-    const sessionKey = `in:${from}`;
-    let sessionId = await getSession(sessionKey).catch(() => '');
-
-    // 已经绑定的会话为什么不能接着用 —— 三种情况，处理各不同：
-    //
-    // ① busy：这条会话还在生成中。闸是**按会话**占的，带着这个 id 进去必然撞
-    //    SESSION_BUSY，而这一问的调用方可能早就放弃等待了（客户端有自己的超时，
-    //    到点只是本地不等，跨机器这一跳还在跑）。对端用户在界面上看不到任何在跑的
-    //    对话 —— peer 会话不属于任何项目 —— 于是表现为"我没和它说话，它却一直忙"。
-    //    这里改用一条新会话：宁可这一问丢掉上下文，也不能让一个固定 key 把之后
-    //    每一问都堵死。**先不清映射**：那一轮还在跑，它结束后这条旧绑定仍然有效
-    //    （本问若失败，下一问还能续上）。
-    //
-    // ② missing：会话文件被删了。留着映射的后果是每一问都回"会话不存在"，
-    //    而且映射永远不会自愈 —— 只能让用户去手改 peers.json。
-    //
-    // ③ oversized：会话太长了（见 PEER_SESSION_MAX_MESSAGES）。每条请求都要
-    //    把整包历史重新发一遍，几百条之后一轮动辄十几分钟，提问方等不到就断开。
-    //    换代比"继续拖"更接近用户想要的：跨机器提问大多是新的独立任务。
-    let resetReason = '';
-    if (sessionId) {
-      if (isSessionBusy(sessionId)) {
-        resetReason = 'busy';
-      } else {
-        const stats = await getSessionStats(sessionId).catch(() => null);
-        if (!stats) resetReason = 'missing';
-        else if (stats.messages >= PEER_SESSION_MAX_MESSAGES) resetReason = 'oversized';
-      }
-    }
-    if (resetReason) {
-      const why = resetReason === 'busy'
-        ? '仍在生成中'
-        : resetReason === 'missing'
-          ? '已不存在'
-          : `已有 ${PEER_SESSION_MAX_MESSAGES}+ 条消息`;
-      logger.info?.(`[peer] 会话 ${sessionId || '(空)'} ${why}，本问改用新会话（from=${from}）`);
-      sessionId = '';
-      // busy 那条的绑定要留着（它还在跑）；另外两种已经没救了，清掉才不会再被选中
-      if (resetReason !== 'busy') await clearSession(sessionKey).catch(() => {});
-    }
-    logger.info?.(`[peer] 收到提问 from=${from} len=${question.length}`);
-
-    return { from, questionForAgent, sessionKey, sessionId };
-  }
-
-  /** 真正跑一轮：交给本机 agent，并把新会话 id 写回映射。 */
-  async function runQuestion(prep, signal) {
-    const runner = typeof ask === 'function'
-      ? ask
-      : (args) => askLocalAgent({ ...args, port: getLocalPort(), timeoutMs });
-    const result = await runner({ question: prep.questionForAgent, sessionId: prep.sessionId, from: prep.from, signal });
-    if (result?.sessionId && result.sessionId !== prep.sessionId) {
-      await setSession(prep.sessionKey, result.sessionId).catch(() => {});
-    }
-    return result;
-  }
+  // 其余完全一致：同样要拼跨机器前缀、同样要挑一条不忙的会话。抽出来的内核
+  // 在 core.js —— 飞书长连接入口（feishuRuntime.js）用的是同一份。
+  const { prepareQuestion, runQuestion } = createInboundCore({
+    self,
+    getLocalPort,
+    ask,
+    timeoutMs,
+    getSession,
+    setSession,
+    getSessionStats,
+    clearSession
+  });
 
   // ── 异步任务：接单即可，结果靠轮询 ──────────────────────────────────────
   //

@@ -31,8 +31,14 @@ import {
   ensureSelf
 } from './store.js';
 import { describePlatform } from './platform.js';
+import { isFeishuUrl } from './feishuProtocol.js';
+import { getFeishuRuntime, FEISHU_PING_TIMEOUT_MS } from './feishuRuntime.js';
+import { listLiveInstances } from '../mcp/live.js';
 
 const INFO_TIMEOUT_MS = 4000;
+const FEISHU_RELAY_PATH = '/api/peer-settings/feishu/relay';
+const NO_FEISHU_RUNTIME_HINT = '本机飞书长连接未运行：飞书 peer 由运行中的 g ui 持有（它主动出站连飞书，不需要开端口），'
+  + '请先启动 g ui，并在「跨机器」设置里填好飞书配置、开启飞书连接';
 
 // 单次 ask 的默认等待时间。
 //
@@ -136,12 +142,106 @@ async function callPeer(url, { method = 'GET', token, body, timeoutMs = INFO_TIM
   }
 }
 
+// ── 飞书通道：本进程直连 / 转发给持有长连接的 g ui ─────────────────────────
+//
+// 飞书长连接是"集群模式"：同一个应用多条连接时，事件只会随机推给其中一条。
+// 所以整机只有持有 peer 端口的 hub/full 进程（见 peerRuntime.js）连飞书；
+// `g mcp` 子进程、CLI 这些独立进程不能自己再连，必须通过本机 g ui 的 relay 接口。
+
+/** 只把对端条目里 relay 需要的字段送过去（不泄露无关信息）。 */
+function slimPeer(peer) {
+  return {
+    id: peer?.id || '',
+    name: peer?.name || '',
+    url: peer?.url || '',
+    token: peer?.token || ''
+  };
+}
+
+/** 当前进程里正在运行的飞书长连接运行时（g ui 服务端进程内才有）。 */
+function localFeishuRuntime() {
+  const rt = getFeishuRuntime();
+  return rt && rt.isRunning() ? rt : null;
+}
+
+function instanceScore(inst) {
+  let score = 0;
+  if (inst?.role === 'hub') score += 100;
+  if (Number(inst?.peerPort) > 0) score += 50;
+  return score;
+}
+
+/** 向一个本机 g ui 实例发 relay 请求（支持上游取消：连接一断，对端那一轮也跟着中止）。 */
+async function relayFetch(baseUrl, body, { timeoutMs = 10000, signal } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  const onAbort = () => { try { controller.abort(); } catch {} };
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener?.('abort', onAbort, { once: true });
+  try {
+    const res = await fetch(new URL(FEISHU_RELAY_PATH, baseUrl), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const text = await res.text();
+    let payload = null;
+    try { payload = text.trim() ? JSON.parse(text) : null; } catch { payload = null; }
+    return { ok: res.ok, status: res.status, payload, error: '' };
+  } catch (err) {
+    const abortedByCaller = signal?.aborted === true;
+    const reason = abortedByCaller
+      ? '提问已取消（本机这一轮已结束或工具层放弃等待）'
+      : err?.name === 'AbortError'
+        ? `请求本机 g ui 超时（${Math.round(timeoutMs / 1000)}s）`
+        : String(err?.message || err);
+    return { ok: false, status: 0, payload: null, error: reason, abortedByCaller };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener?.('abort', onAbort);
+  }
+}
+
+/** 找不到本机运行中的 g ui 时的错误文案。 */
+async function relayToLiveInstance(body, opts = {}) {
+  const instances = await listLiveInstances();
+  if (!instances.length) throw new Error(NO_FEISHU_RUNTIME_HINT);
+  const ordered = [...instances].sort((a, b) => instanceScore(b) - instanceScore(a));
+  let lastErr = '';
+  for (const inst of ordered) {
+    const res = await relayFetch(inst.url, body, opts);
+    if (res.abortedByCaller) throw new Error('提问已取消（本机这一轮已结束或工具层放弃等待）');
+    if (res.ok && res.payload?.success !== false) return res.payload || {};
+    const msg = res.payload?.error || res.error || `HTTP ${res.status}`;
+    lastErr = msg;
+    // 业务错误（如对端验签失败 / 任务不存在）直接抛；只有"这个实例没在服务"才换下一个试
+    if (res.status === 400 && res.payload?.error) throw new Error(msg);
+  }
+  throw new Error(lastErr || NO_FEISHU_RUNTIME_HINT);
+}
+
+/** 飞书通道探活（发 ping 等 pong）。 */
+async function fetchFeishuPeerInfo(peer, { timeoutMs = FEISHU_PING_TIMEOUT_MS, signal } = {}) {
+  const wait = Math.max(Number(timeoutMs) || 0, FEISHU_PING_TIMEOUT_MS);
+  const rt = localFeishuRuntime();
+  if (rt) return rt.pingPeer(peer, { timeoutMs: wait, signal });
+  const data = await relayToLiveInstance(
+    { action: 'ping', peer: slimPeer(peer), timeoutMs: wait },
+    { timeoutMs: wait + 4000, signal }
+  );
+  if (!data?.info) throw new Error(data?.error || '对端没有返回身份信息');
+  return data.info;
+}
+
 /**
  * 取对端的身份信息（同时兼作"在不在线"的探活）。
  * @param {{url:string, token:string}} peer
  * @param {{timeoutMs?:number}} [opts]
  */
 export async function fetchPeerInfo(peer, { timeoutMs = INFO_TIMEOUT_MS } = {}) {
+  if (isFeishuUrl(peer?.url)) return fetchFeishuPeerInfo(peer, { timeoutMs });
   return callPeer(`${peer.url}/api/peer/info`, { token: peer.token, timeoutMs });
 }
 
@@ -156,6 +256,27 @@ export async function fetchPeerInfo(peer, { timeoutMs = INFO_TIMEOUT_MS } = {}) 
  * @returns {Promise<{answer:string, sessionId:string, ms:number}>}
  */
 export async function askPeer(peer, self, question, { timeoutMs = ASK_TIMEOUT_MS, signal } = {}) {
+  if (isFeishuUrl(peer?.url)) {
+    const rt = localFeishuRuntime();
+    let result;
+    if (rt) {
+      result = await rt.askPeer(peer, question, { timeoutMs, signal });
+    } else {
+      const data = await relayToLiveInstance(
+        { action: 'ask', peer: slimPeer(peer), question, timeoutMs },
+        { timeoutMs: timeoutMs + 5000, signal }
+      );
+      result = {
+        answer: data?.answer || '',
+        sessionId: data?.sessionId || '',
+        ms: Number(data?.ms) || 0
+      };
+    }
+    if (peer.id && result.sessionId) {
+      await setSessionId(`out:${peer.id}`, result.sessionId).catch(() => {});
+    }
+    return result;
+  }
   const data = await callPeer(`${peer.url}/api/peer/ask`, {
     method: 'POST',
     token: peer.token,
@@ -254,7 +375,8 @@ export async function askPeerByRef(ref, question, opts = {}) {
   // 顺手取一次对端身份里的系统信息（工具层要把它投影给模型看）。**失败一律忽略**：
   // 这一跳纯属锦上添花，绝不能因为"info 探不到"就让真正的提问失败 —— 提问本身
   // 有它自己的错误语义（见 callPeer），别在这里混入第二种失败原因。
-  const peerInfo = await fetchPeerInfo(peer, { timeoutMs: 2000 }).catch(() => null);
+  const infoTimeout = isFeishuUrl(peer.url) ? FEISHU_PING_TIMEOUT_MS : 2000;
+  const peerInfo = await fetchPeerInfo(peer, { timeoutMs: infoTimeout }).catch(() => null);
 
   const result = await askPeer(peer, self, question, opts);
   return { peer, peerInfo, ...result };
@@ -301,6 +423,20 @@ function sleep(ms, signal) {
  * @param {string} question
  */
 export async function submitPeerTask(peer, self, question) {
+  if (isFeishuUrl(peer?.url)) {
+    const rt = localFeishuRuntime();
+    if (rt) return rt.submitTask(peer, question);
+    const data = await relayToLiveInstance(
+      { action: 'task_submit', peer: slimPeer(peer), question },
+      { timeoutMs: 15000 }
+    );
+    return {
+      ok: true,
+      taskId: data?.taskId || '',
+      status: data?.status || 'running',
+      startedAt: Number(data?.startedAt) || Date.now()
+    };
+  }
   const data = await callPeer(`${peer.url}/api/peer/task`, {
     method: 'POST',
     token: peer.token,
@@ -320,6 +456,17 @@ export async function submitPeerTask(peer, self, question) {
 
 /** 查一次任务状态。status 可能是 running / done / error。 */
 export async function fetchPeerTask(peer, taskId) {
+  if (isFeishuUrl(peer?.url)) {
+    const rt = localFeishuRuntime();
+    if (rt) {
+      const state = rt.fetchTask(taskId);
+      if (!state) throw new Error('任务不存在或已过期');
+      return state;
+    }
+    const data = await relayToLiveInstance({ action: 'task_status', taskId }, { timeoutMs: 10000 });
+    if (!data?.task) throw new Error(data?.error || '任务不存在或已过期');
+    return data.task;
+  }
   return callPeer(`${peer.url}/api/peer/task/${encodeURIComponent(taskId)}`, {
     token: peer.token,
     timeoutMs: INFO_TIMEOUT_MS

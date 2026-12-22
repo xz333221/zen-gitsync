@@ -57,6 +57,57 @@
       </div>
     </section>
 
+    <!-- ── 飞书连接 ─────────────────────────────────────────────── -->
+    <section class="peer-sec">
+      <div class="peer-sec-head">
+        <h3>{{ $t('@PEER:飞书连接') }}</h3>
+        <span class="peer-run" :class="feishu.enabled && feishu.status?.connected ? 'is-on' : 'is-off'">
+          {{ feishuStateLabel() }}
+        </span>
+      </div>
+
+      <div class="peer-form">
+        <label class="peer-label">{{ $t('@PEER:启用飞书连接') }}</label>
+        <div class="peer-switch">
+          <el-switch v-model="feishu.enabled" />
+          <span class="peer-hint-inline">{{ feishu.enabled ? $t('@PEER:已开启') : $t('@PEER:已关闭') }}</span>
+        </div>
+
+        <label class="peer-label">App ID</label>
+        <input v-model="feishu.appId" class="peer-input" placeholder="cli_xxxxxxxxxxxx" />
+
+        <label class="peer-label">App Secret</label>
+        <input
+          v-model="feishu.appSecret"
+          class="peer-input"
+          type="password"
+          autocomplete="off"
+          :placeholder="feishu.hasSecret ? $t('@PEER:已保存（留空不修改）') : $t('@PEER:开放平台 → 凭证与基础信息')"
+        />
+
+        <label class="peer-label">{{ $t('@PEER:群 Chat ID') }}</label>
+        <input v-model="feishu.chatId" class="peer-input" placeholder="oc_xxxxxxxxxxxx" />
+      </div>
+
+      <div v-if="feishu.botOpenId" class="peer-token">
+        <span class="peer-label">{{ $t('@PEER:本机机器人') }}</span>
+        <code class="peer-token-value" :title="feishu.botOpenId">{{ feishu.botName || 'bot' }} · {{ feishu.botOpenId }}</code>
+        <button class="peer-btn" type="button" @click="copyBotOpenId">{{ $t('@PEER:复制') }}</button>
+      </div>
+
+      <p v-if="feishu.status?.error" class="peer-hint peer-hint--error">{{ feishu.status.error }}</p>
+
+      <p class="peer-hint">
+        {{ $t('@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。') }}
+      </p>
+
+      <div class="peer-actions">
+        <button class="peer-btn peer-btn--primary" type="button" :disabled="savingFeishu || !loaded" @click="saveFeishu">
+          {{ savingFeishu ? $t('@PEER:保存中…') : $t('@PEER:保存') }}
+        </button>
+      </div>
+    </section>
+
     <!-- ── 对端清单 ─────────────────────────────────────────────── -->
     <section class="peer-sec">
       <div class="peer-sec-head">
@@ -97,7 +148,11 @@
       </div>
       <div class="peer-form">
         <label class="peer-label">{{ $t('@PEER:地址') }}</label>
-        <input v-model="draft.url" class="peer-input" :placeholder="`http://192.168.1.20:${defaultPort}`" />
+        <input
+          v-model="draft.url"
+          class="peer-input"
+          :placeholder="`http://192.168.1.20:${defaultPort}  ·  feishu://ou_xxx`"
+        />
 
         <label class="peer-label">{{ $t('@PEER:令牌') }}</label>
         <input v-model="draft.token" class="peer-input" :placeholder="$t('@PEER:对方「本机节点」里那串令牌')" />
@@ -152,10 +207,52 @@ interface PeerRow {
   error?: string
 }
 
+interface FeishuStatus {
+  running: boolean
+  connected: boolean
+  state: string
+  appId: string
+  chatId: string
+  botOpenId: string
+  botName: string
+  error: string
+  startedAt: number
+}
+
 const self = reactive<SelfInfo>({ id: '', name: '', avatar: '', port: 5600, host: '0.0.0.0', enabled: false, token: '' })
 const peers = ref<PeerRow[]>([])
 const defaultPort = ref(5600)
 const draft = reactive({ url: '', token: '' })
+const feishu = reactive({
+  enabled: false,
+  appId: '',
+  chatId: '',
+  appSecret: '',
+  botOpenId: '',
+  botName: '',
+  hasSecret: false,
+  status: null as FeishuStatus | null
+})
+const savingFeishu = ref(false)
+
+/** 把服务端返回的飞书视图套到表单上（appSecret 不回显，也不清空用户正在输入的内容）。 */
+function applyFeishu(info: any) {
+  if (!info) return
+  feishu.enabled = info.enabled === true
+  feishu.appId = info.appId || ''
+  feishu.chatId = info.chatId || ''
+  feishu.botOpenId = info.botOpenId || ''
+  feishu.botName = info.botName || ''
+  feishu.hasSecret = info.hasSecret === true
+  feishu.status = info.status || null
+}
+
+function feishuStateLabel(): string {
+  if (!feishu.enabled) return $t('@PEER:已关闭')
+  const s = feishu.status
+  if (!s?.running) return s?.error ? $t('@PEER:连接失败') : $t('@PEER:已停止')
+  return s.connected ? $t('@PEER:已连接') : $t('@PEER:连接中…')
+}
 
 /** 把 avatar 值折成模板能直接用的形状；认不出返回 null（不占位）。 */
 function avatarView(value?: string): { img: string; text: string } | null {
@@ -202,6 +299,7 @@ async function load() {
     Object.assign(self, quick.self)
     running.value = quick.running === true
     peers.value = (quick.peers || []).map((p: PeerRow) => ({ ...p, view: avatarView(p.avatar) }))
+    applyFeishu(quick.feishu)
     loaded.value = true
 
     // ② 再后台补一次带探活的（对端在线状态 / 系统 / 版本）。
@@ -211,6 +309,7 @@ async function load() {
       Object.assign(self, full.self)
       running.value = full.running === true
       peers.value = (full.peers || []).map((p: PeerRow) => ({ ...p, view: avatarView(p.avatar) }))
+      applyFeishu(full.feishu)
     } catch {
       /* 探活失败就保留首屏数据（对端显示为离线，name/url 仍在） */
     }
@@ -243,6 +342,40 @@ async function saveSelf() {
     ElMessage.error(String(err?.message || err))
   } finally {
     savingSelf.value = false
+  }
+}
+
+async function saveFeishu() {
+  savingFeishu.value = true
+  try {
+    const data = await readJson(await fetch('/api/peer-settings/feishu', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: feishu.enabled,
+        appId: feishu.appId,
+        appSecret: feishu.appSecret,
+        chatId: feishu.chatId
+      })
+    }))
+    feishu.appSecret = ''
+    applyFeishu(data.feishu)
+    running.value = data.running === true
+    ElMessage.success($t('@PEER:飞书设置已保存'))
+    if (data.warning) ElMessage.warning(String(data.warning))
+  } catch (err: any) {
+    ElMessage.error(String(err?.message || err))
+  } finally {
+    savingFeishu.value = false
+  }
+}
+
+async function copyBotOpenId() {
+  try {
+    await navigator.clipboard.writeText(feishu.botOpenId)
+    ElMessage.success($t('@PEER:已复制机器人 open_id'))
+  } catch {
+    ElMessage.warning($t('@PEER:复制失败，请手动复制'))
   }
 }
 
@@ -466,6 +599,10 @@ onMounted(async () => {
   font-size: 11px;
   line-height: 1.6;
   color: var(--text-secondary);
+}
+
+.peer-hint--error {
+  color: #e5484d;
 }
 
 .peer-hint-inline {

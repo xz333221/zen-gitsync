@@ -1,0 +1,543 @@
+// Copyright 2026 xz333221
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// 飞书 peer 通道的回归测试：协议层（签名/编码/截断）+ 长连接运行时
+// （用内存里的"假飞书群"模拟两条机器人互相 @，不需要真的连飞书）。
+//
+// 为什么要这套假群：真实长连接需要企业自建应用与公网访问 open.feishu.cn，
+// 单测不能依赖它。但 ping / ask / task / cancel / 验签失败 这些分支必须真的跑一遍，
+// 否则只能等线上联调才发现协议对不上（比如签名键顺序、@ 对象、取消语义）。
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// 沙箱 HOME：store.js 的 PEERS_FILE 在模块加载时求值，必须先改 env 再动态 import
+const sandboxHome = await fs.mkdtemp(path.join(os.tmpdir(), 'zen-peer-feishu-'));
+process.env.USERPROFILE = sandboxHome;
+process.env.HOME = sandboxHome;
+await fs.mkdir(path.join(sandboxHome, '.zen-gitsync'), { recursive: true });
+
+const {
+  isFeishuUrl,
+  feishuOpenIdOf,
+  buildFeishuUrl,
+  cleanMentionName,
+  encodeFeishuPayload,
+  decodeFeishuPayload,
+  fitFeishuPayload,
+  FEISHU_MAX_ENCODED_CHARS
+} = await import('./feishuProtocol.js');
+const { FeishuPeerRuntime, fetchFeishuBotInfo, setFeishuRuntime } = await import('./feishuRuntime.js');
+const { writeState, readState, ensureSelf, updateFeishu } = await import('./store.js');
+const { PEERS_FILE } = await import('../paths.js');
+const { registerPeerSettingsRoutes } = await import('../ui/server/routes/peerSettings.js');
+const { askPeer, fetchPeerInfo, submitPeerTask, fetchPeerTask } = await import('./client.js');
+
+assert.ok(PEERS_FILE.startsWith(sandboxHome), `沙箱未生效：${PEERS_FILE}`);
+
+const CHAT_ID = 'oc_test_chat_0001';
+
+// ── 协议层 ──────────────────────────────────────────────────────────────────
+
+test('飞书地址识别：feishu://<机器人 open_id>', () => {
+  assert.equal(isFeishuUrl('feishu://ou_abc'), true);
+  assert.equal(isFeishuUrl('http://192.168.1.2:5600'), false);
+  assert.equal(feishuOpenIdOf('feishu://ou_abc/'), 'ou_abc');
+  assert.equal(feishuOpenIdOf('http://x'), '');
+  assert.equal(buildFeishuUrl(' ou_abc '), 'feishu://ou_abc');
+  assert.equal(buildFeishuUrl(''), '');
+});
+
+test('签名编码：roundtrip 成功，改一个字节/换密钥/无标记都解不出来', () => {
+  const secret = 's'.repeat(64);
+  const text = encodeFeishuPayload({ kind: 'ask', reqId: 'r1', question: '你好' }, secret);
+  const decoded = decodeFeishuPayload(text, secret);
+  assert.equal(decoded.kind, 'ask');
+  assert.equal(decoded.question, '你好');
+  assert.equal(decoded.v, 1);
+  assert.ok(decoded.sig);
+
+  // 改 payload 不重签 → 验签失败
+  const tampered = text.replace('你好', '改了');
+  assert.equal(decodeFeishuPayload(tampered, secret), null);
+  // 换密钥 → 验签失败
+  assert.equal(decodeFeishuPayload(text, 'x'.repeat(64)), null);
+  // 普通聊天消息 → 不是 peer 消息
+  assert.equal(decodeFeishuPayload('你好呀，今天天气不错', secret), null);
+  assert.equal(decodeFeishuPayload('[[zen-gitsync-peer]]{坏json', secret), null);
+});
+
+test('cleanMentionName 不让对端昵称破坏 <at> 标签', () => {
+  assert.equal(cleanMentionName('服务器'), '服务器');
+  const cleaned = cleanMentionName('</at><at user_id="all">x');
+  assert.ok(!cleaned.includes('<') && !cleaned.includes('>') && !cleaned.includes('"'), cleaned);
+  assert.equal(cleanMentionName(''), 'peer');
+});
+
+test('fitFeishuPayload：超长 answer 截断后编码长度在上限内', () => {
+  const secret = 's'.repeat(64);
+  const huge = '长'.repeat(60000);
+  const fitted = fitFeishuPayload({ kind: 'reply', reqId: 'r', answer: huge });
+  assert.ok(fitted.answer.length < huge.length);
+  assert.ok(fitted.answer.includes('截断'));
+  const text = encodeFeishuPayload(fitted, secret);
+  assert.ok(text.length <= FEISHU_MAX_ENCODED_CHARS + 500, `编码后 ${text.length} 超出上限`);
+  assert.equal(decodeFeishuPayload(text, secret).kind, 'reply');
+});
+
+test('fetchFeishuBotInfo：用 tenant_access_token 查 bot/v3/info', async () => {
+  const calls = [];
+  const fakeFetch = async (url, opts) => {
+    calls.push({ url, opts });
+    if (url.includes('tenant_access_token')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, tenant_access_token: 't-1', expire: 7200 }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ code: 0, bot: { open_id: 'ou_bot_1', app_name: 'g ai bot' } }) };
+  };
+  const info = await fetchFeishuBotInfo({ appId: 'cli_a', appSecret: 'sec', fetchFn: fakeFetch });
+  assert.equal(info.openId, 'ou_bot_1');
+  assert.equal(info.name, 'g ai bot');
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].opts.headers.Authorization, /^Bearer t-1$/);
+
+  const bad = async () => ({ ok: true, status: 200, json: async () => ({ code: 10003, msg: 'app secret invalid' }) });
+  await assert.rejects(() => fetchFeishuBotInfo({ appId: 'cli_a', appSecret: 'bad', fetchFn: bad }), /app secret invalid/);
+});
+
+// ── 内存假飞书群：两个机器人互相 @ ─────────────────────────────────────────
+
+/**
+ * 造一个假群：每个机器人注册一个 channel 对象（与真实 SDK 的 LarkChannel 同形：
+ * on/connect/disconnect/send/getConnectionStatus/botIdentity）。
+ * send 时按 mentions 把消息推给被 @ 的那个机器人（模拟长连接事件）。
+ */
+function createFakeGroup() {
+  const channels = new Map(); // openId → channel
+  const sent = [];
+  const group = {
+    sent,
+    register(openId, channel) {
+      channels.set(openId, channel);
+    },
+    unregister(openId) {
+      channels.delete(openId);
+    },
+    deliver(fromOpenId, toOpenId, text) {
+      const target = channels.get(toOpenId);
+      if (!target || !target.handlers.message) return;
+      const msg = {
+        messageId: `om_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+        chatId: CHAT_ID,
+        chatType: 'group',
+        senderId: fromOpenId,
+        senderType: 'bot',
+        content: text,
+        mentionedBot: true,
+        createTime: Date.now(),
+        raw: { sender: { sender_id: { open_id: fromOpenId }, sender_type: 'bot' } }
+      };
+      // 真实长连接是异步推送；handler 返回 undefined（不阻塞 ack）
+      setImmediate(() => { target.handlers.message?.(msg); });
+    }
+  };
+  return group;
+}
+
+function makeFakeChannelFactory(group, { openId, name }) {
+  return async ({ chatId }) => {
+    const handlers = {};
+    const channel = {
+      handlers,
+      botIdentity: { openId, name },
+      on(event, handler) { handlers[event] = handler; return () => { delete handlers[event]; }; },
+      async connect() { group.register(openId, channel); },
+      async disconnect() { group.unregister?.(openId); },
+      getConnectionStatus() { return { state: 'connected' }; },
+      async send(to, input, opts = {}) {
+        assert.equal(to, CHAT_ID, '必须发到约定的群');
+        const text = String(input?.text || '');
+        const mention = (opts.mentions || [])[0];
+        assert.ok(mention?.openId, '必须 @ 目标机器人，否则对方收不到事件');
+        group.sent.push({ from: openId, to: mention.openId, text });
+        group.deliver(openId, mention.openId, text);
+        return { messageId: `om_sent_${group.sent.length}` };
+      }
+    };
+    return channel;
+  };
+}
+
+/** 写两台机器的 peers.json 视角：A 的 peers 里有 B，B 的 peers 里有 A。 */
+async function setupTwoPeers() {
+  const selfA = { id: 'node-aaaaaaaa', name: '电脑A', avatar: '', token: 'a'.repeat(64), port: 5600, host: '0.0.0.0', enabled: false };
+  const selfB = { id: 'node-bbbbbbbb', name: '电脑B', avatar: '', token: 'b'.repeat(64) };
+  const peerForA = { id: selfB.id, name: selfB.name, url: buildFeishuUrl('ou_bot_b'), token: selfB.token };
+  const peerForB = { id: selfA.id, name: selfA.name, url: buildFeishuUrl('ou_bot_a'), token: selfA.token };
+  // 单测里两个运行时同进程共享一份 peers.json，所以两条对端都写进去
+  // （真实部署时 A / B 各有一份，各自只登记对方）
+  await writeState({
+    version: 1,
+    self: selfA,
+    peers: [peerForA, peerForB],
+    sessions: {},
+    feishu: { enabled: true, appId: 'cli_test_app', appSecret: 'sec', chatId: CHAT_ID }
+  }, PEERS_FILE);
+  return { selfA, selfB, peerForA, peerForB };
+}
+
+async function startRuntime(self, group, { openId, name, ask }) {
+  const calls = [];
+  const rt = new FeishuPeerRuntime({
+    self,
+    getLocalPort: () => 1234,
+    getVersion: () => '9.9.9',
+    ask: ask || (async (args) => { calls.push(args); return { answer: '默认答案', sessionId: 'sess-1', ms: 12 }; }),
+    channelFactory: makeFakeChannelFactory(group, { openId, name }),
+    getSession: async () => '',
+    setSession: async () => {},
+    getSessionStats: async () => ({ messages: 0 }),
+    clearSession: async () => {},
+    log: { info: () => {}, warn: () => {} }
+  });
+  await rt.start({ appId: 'cli_test_app', appSecret: 'sec', chatId: CHAT_ID });
+  return { rt, calls };
+}
+
+test('长连接运行时：ping / ask / task 全链路（内存假群）', async () => {
+  const { selfA, selfB, peerForA, peerForB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  const A = await startRuntime(selfA, group, { openId: 'ou_bot_a', name: 'botA' });
+  let seen = null;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    ask: async (args) => {
+      seen = args;
+      return { answer: `B 收到：${args.question.split('\n').pop()}`, sessionId: 'sess-b-1', ms: 25 };
+    }
+  });
+  try {
+    assert.equal(A.rt.isRunning(), true);
+    assert.equal(A.rt.getStatus().connected, true);
+
+    // 1) ping → pong（探活拿到对端身份）
+    const info = await A.rt.pingPeer(peerForA);
+    assert.equal(info.id, selfB.id);
+    assert.equal(info.name, '电脑B');
+    assert.equal(info.version, '9.9.9');
+    assert.deepEqual(info.capabilities, ['ask', 'task']);
+    assert.ok(info.os?.label, '必须带对端自报的系统');
+
+    // 2) 同步提问：问句前带跨机器前缀，答案原样回来
+    const res = await A.rt.askPeer(peerForA, '你那边有哪些项目？');
+    assert.equal(res.answer, 'B 收到：你那边有哪些项目？');
+    assert.equal(res.sessionId, 'sess-b-1');
+    assert.match(seen.question, /跨机器提问/);
+    assert.match(seen.question, /来自另一台机器「电脑A」/);
+    assert.equal(seen.from, selfA.id);
+
+    // 3) 异步任务：接单即回 taskId，轮询拿到结果
+    const receipt = await A.rt.submitTask(peerForA, '跑一下部署');
+    assert.ok(receipt.taskId);
+    let state = A.rt.fetchTask(receipt.taskId);
+    for (let i = 0; i < 100 && state?.status === 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      state = A.rt.fetchTask(receipt.taskId);
+    }
+    assert.equal(state.status, 'done');
+    assert.equal(state.answer, 'B 收到：跑一下部署');
+    assert.equal(state.sessionId, 'sess-b-1');
+  } finally {
+    await A.rt.stop();
+    await B.rt.stop();
+  }
+});
+
+test('验签失败 / 未登记来源的消息被忽略（不触发本机 agent）', async () => {
+  const { selfA, selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  let called = false;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    ask: async () => { called = true; return { answer: 'x', sessionId: '', ms: 1 }; }
+  });
+  try {
+    // 用错误密钥签的 ask：@ 了 B，但 B 验签失败
+    const forged = encodeFeishuPayload(
+      { kind: 'ask', reqId: 'req-forged', from: selfA.id, fromName: '伪造', question: '偷偷问一句' },
+      'wrong-secret'
+    );
+    group.deliver('ou_unknown_bot', 'ou_bot_b', forged);
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(called, false, '验签失败绝不能进本机 agent');
+
+    // 非 peer 消息（人类聊天）同样忽略
+    group.deliver('ou_unknown_bot', 'ou_bot_b', '随便聊聊');
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(called, false);
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('提问方超时/取消时发 cancel，对端正在跑的那一轮被中止（释放会话闸）', async () => {
+  const { selfA, selfB, peerForA } = await setupTwoPeers();
+  const group = createFakeGroup();
+  let aborted = false;
+  let started = null;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    ask: ({ signal }) => new Promise((resolve, reject) => {
+      started = true;
+      signal?.addEventListener('abort', () => { aborted = true; reject(new Error('aborted')); }, { once: true });
+    })
+  });
+  const A = await startRuntime(selfA, group, { openId: 'ou_bot_a', name: 'botA' });
+  try {
+    await assert.rejects(() => A.rt.askPeer(peerForA, '跑一个很慢的任务', { timeoutMs: 120 }), /超时/);
+    for (let i = 0; i < 100 && !aborted; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(started, true);
+    assert.equal(aborted, true, '超时后必须通知对端中止，不能让它一直占着 in:<from> 会话');
+  } finally {
+    await A.rt.stop();
+    await B.rt.stop();
+  }
+});
+
+test('store：updateFeishu 落盘后 readState 能读回（bot 身份缓存）', async () => {
+  await fs.rm(PEERS_FILE, { force: true });
+  await ensureSelf();
+  await updateFeishu({ appId: 'cli_x', appSecret: 'sec', chatId: CHAT_ID, enabled: true });
+  await updateFeishu({ botOpenId: 'ou_bot_me', botName: '我的机器人' });
+  const state = await readState();
+  assert.equal(state.feishu.appId, 'cli_x');
+  assert.equal(state.feishu.botOpenId, 'ou_bot_me');
+  assert.equal(state.feishu.botName, '我的机器人');
+  assert.equal(state.feishu.enabled, true);
+});
+
+// ── 跨进程桥接（`g mcp` 子进程 / CLI 经本机 g ui 的 relay 接口）──────────────
+
+test('client.js 飞书分支：本进程没有长连接时，经本机 g ui 的 relay 接口转发', async () => {
+  setFeishuRuntime(null);
+  const http = await import('node:http');
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      const body = raw ? JSON.parse(raw) : {};
+      calls.push(body);
+      res.setHeader('Content-Type', 'application/json');
+      if (body.action === 'ping') {
+        res.end(JSON.stringify({ success: true, info: { id: 'node-bbbbbbbb', name: '电脑B', version: '9.9.9', os: { label: 'Linux' }, shell: 'bash' } }));
+      } else if (body.action === 'ask') {
+        res.end(JSON.stringify({ success: true, answer: '来自 hub 的答案', sessionId: 's-hub', ms: 7 }));
+      } else if (body.action === 'task_submit') {
+        res.end(JSON.stringify({ success: true, taskId: 'req-task-1', status: 'running', startedAt: 1 }));
+      } else if (body.action === 'task_status') {
+        res.end(JSON.stringify({ success: true, task: { ok: true, taskId: 'req-task-1', status: 'done', answer: '任务完成', sessionId: 's-2' } }));
+      } else {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ success: false, error: 'unknown action' }));
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const instDir = path.join(sandboxHome, '.zen-gitsync', 'instances');
+  await fs.mkdir(instDir, { recursive: true });
+  const instFile = path.join(instDir, `${process.pid}.json`);
+  await fs.writeFile(instFile, JSON.stringify({
+    pid: process.pid, port, role: 'hub', peerPort: 0, projectName: 't', projectPath: sandboxHome,
+    startedAt: Date.now(), lastHeartbeat: Date.now()
+  }), 'utf-8');
+
+  const selfA = { id: 'node-aaaaaaaa', name: '电脑A', token: 'a'.repeat(64) };
+  const peer = { id: 'node-bbbbbbbb', name: '电脑B', url: buildFeishuUrl('ou_bot_b'), token: 'b'.repeat(64) };
+  try {
+    const info = await fetchPeerInfo(peer);
+    assert.equal(info.name, '电脑B');
+    assert.equal(info.version, '9.9.9');
+
+    const ans = await askPeer(peer, selfA, '帮我看看服务器');
+    assert.equal(ans.answer, '来自 hub 的答案');
+    assert.equal(ans.sessionId, 's-hub');
+
+    const receipt = await submitPeerTask(peer, selfA, '跑部署');
+    assert.equal(receipt.taskId, 'req-task-1');
+    const state = await fetchPeerTask(peer, 'req-task-1');
+    assert.equal(state.status, 'done');
+    assert.equal(state.answer, '任务完成');
+
+    const askCall = calls.find((c) => c.action === 'ask');
+    assert.equal(askCall.peer.url, 'feishu://ou_bot_b');
+    assert.equal(askCall.peer.token, peer.token);
+    assert.equal(askCall.question, '帮我看看服务器');
+  } finally {
+    await fs.rm(instFile, { force: true });
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('relay 路由：hub 角色直接调本地长连接；校验地址/未知 action', async () => {
+  const routes = new Map();
+  const app = {
+    get(p, h) { routes.set(`GET ${p}`, h); },
+    post(p, h) { routes.set(`POST ${p}`, h); },
+    delete(p, h) { routes.set(`DELETE ${p}`, h); }
+  };
+  registerPeerSettingsRoutes({
+    app,
+    role: 'hub',
+    runtime: { applyPeerRuntime: async () => {}, isPeerRunning: () => false, getPeerPort: () => 0 },
+    query: { findHubInstance: async () => null, findPeerOwner: async () => null }
+  });
+  const request = async (key, body) => {
+    const res = {
+      code: 200, body: null,
+      status(c) { this.code = c; return this; },
+      json(v) { this.body = v; return this; }
+    };
+    await routes.get(key)({ method: 'POST', path: key, body, query: {} }, res, () => {});
+    return res;
+  };
+
+  const fakeRuntime = {
+    isRunning: () => true,
+    getStatus: () => ({ running: true, connected: true, state: 'connected' }),
+    pingPeer: async (peer, opts) => ({ ok: true, id: peer.id, name: peer.name, version: '1.2.3', os: null, shell: '', capabilities: ['ask', 'task'] }),
+    askPeer: async (peer, question, opts) => ({ answer: `答：${question}`, sessionId: 's-1', ms: 3 }),
+    submitTask: async (peer, question) => ({ ok: true, taskId: 'req-9', status: 'running', startedAt: 123 }),
+    fetchTask: (id) => (id === 'req-9' ? { ok: true, taskId: 'req-9', status: 'done', answer: 'ok' } : null)
+  };
+  setFeishuRuntime(fakeRuntime);
+  try {
+    const status = await request('POST /api/peer-settings/feishu/relay', { action: 'status' });
+    assert.equal(status.code, 200);
+    assert.equal(status.body.status.connected, true);
+
+    const ping = await request('POST /api/peer-settings/feishu/relay', {
+      action: 'ping',
+      peer: { id: 'node-b', name: 'B', url: 'feishu://ou_b', token: 't' }
+    });
+    assert.equal(ping.code, 200);
+    assert.equal(ping.body.info.version, '1.2.3');
+
+    const ask = await request('POST /api/peer-settings/feishu/relay', {
+      action: 'ask',
+      peer: { id: 'node-b', name: 'B', url: 'feishu://ou_b', token: 't' },
+      question: '在吗'
+    });
+    assert.equal(ask.code, 200);
+    assert.equal(ask.body.answer, '答：在吗');
+
+    const submit = await request('POST /api/peer-settings/feishu/relay', {
+      action: 'task_submit',
+      peer: { id: 'node-b', name: 'B', url: 'feishu://ou_b', token: 't' },
+      question: '跑'
+    });
+    assert.equal(submit.body.taskId, 'req-9');
+
+    const task = await request('POST /api/peer-settings/feishu/relay', { action: 'task_status', taskId: 'req-9' });
+    assert.equal(task.body.task.status, 'done');
+
+    const missing = await request('POST /api/peer-settings/feishu/relay', { action: 'task_status', taskId: 'req-nope' });
+    assert.equal(missing.code, 404);
+
+    const badPeer = await request('POST /api/peer-settings/feishu/relay', {
+      action: 'ping',
+      peer: { url: 'http://192.168.1.2:5600', token: 't' }
+    });
+    assert.equal(badPeer.code, 400);
+    assert.match(badPeer.body.error, /feishu:\/\//);
+
+    const unknown = await request('POST /api/peer-settings/feishu/relay', { action: 'nope' });
+    assert.equal(unknown.code, 400);
+  } finally {
+    setFeishuRuntime(null);
+  }
+});
+
+test('飞书配置路由：校验 App ID / 群 Chat ID / 密钥必填；GET 不回显 appSecret', async () => {
+  await fs.rm(PEERS_FILE, { force: true });
+  await ensureSelf();
+  const routes = new Map();
+  const app = {
+    get(p, h) { routes.set(`GET ${p}`, h); },
+    post(p, h) { routes.set(`POST ${p}`, h); },
+    delete(p, h) { routes.set(`DELETE ${p}`, h); }
+  };
+  const applied = [];
+  registerPeerSettingsRoutes({
+    app,
+    role: 'hub',
+    runtime: {
+      applyPeerRuntime: async (self) => { applied.push(self); return { running: false, port: null, feishu: { running: true, connected: true } }; },
+      isPeerRunning: () => false,
+      getPeerPort: () => 0
+    },
+    query: { findHubInstance: async () => null, findPeerOwner: async () => null }
+  });
+  const request = async (key, { body, query } = {}) => {
+    const res = {
+      code: 200, body: null,
+      status(c) { this.code = c; return this; },
+      json(v) { this.body = v; return this; }
+    };
+    await routes.get(key)({ method: key.split(' ')[0], path: key.split(' ')[1], body, query: query || {} }, res, () => {});
+    return res;
+  };
+
+  const badApp = await request('POST /api/peer-settings/feishu', { body: { appId: 'nope', chatId: 'oc_1', appSecret: 's', enabled: true } });
+  assert.equal(badApp.code, 400);
+  assert.match(badApp.body.error, /cli_/);
+
+  const badChat = await request('POST /api/peer-settings/feishu', { body: { appId: 'cli_1', chatId: 'nope', appSecret: 's', enabled: true } });
+  assert.equal(badChat.code, 400);
+  assert.match(badChat.body.error, /oc_/);
+
+  const noSecret = await request('POST /api/peer-settings/feishu', { body: { appId: 'cli_1', chatId: 'oc_1', enabled: true } });
+  assert.equal(noSecret.code, 400);
+  assert.match(noSecret.body.error, /App Secret/);
+
+  const ok = await request('POST /api/peer-settings/feishu', {
+    body: { appId: 'cli_1', chatId: 'oc_1', appSecret: 'super-secret', enabled: true }
+  });
+  assert.equal(ok.code, 200);
+  assert.equal(ok.body.success, true);
+  assert.equal(applied.length, 1, '保存后必须重启监听（含飞书长连接）');
+  assert.equal(ok.body.feishu.hasSecret, true);
+  assert.ok(!JSON.stringify(ok.body).includes('super-secret'), '响应里不许回显 appSecret');
+
+  // 再保存一次、密钥留空 → 不能把旧密钥覆盖成空
+  const again = await request('POST /api/peer-settings/feishu', {
+    body: { appId: 'cli_1', chatId: 'oc_2', appSecret: '', enabled: true }
+  });
+  assert.equal(again.code, 200);
+  const state = await readState();
+  assert.equal(state.feishu.appSecret, 'super-secret');
+  assert.equal(state.feishu.chatId, 'oc_2');
+
+  const got = await request('GET /api/peer-settings', { query: { probe: '0' } });
+  assert.equal(got.code, 200);
+  assert.equal(got.body.feishu.enabled, true);
+  assert.equal(got.body.feishu.hasSecret, true);
+  assert.ok(!JSON.stringify(got.body).includes('super-secret'));
+});

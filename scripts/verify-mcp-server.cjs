@@ -651,7 +651,9 @@ async function inProcess() {
     getVersion: () => '9.9.9',
     ask: async ({ question, sessionId }) => {
       askCalls.push({ question, sessionId })
-      return { answer: `PEER_ANSWER_MARKER:${question}`, sessionId: 'remote-sess-1', ms: 12 }
+      // peer 的会话续接会读 agent-sessions 判断这条会话还在不在（2026-11-26 加的换代逻辑）：
+      // 这里必须返回沙箱里真实存在、且符合 ag- 命名规则的会话 id，否则第二问会被判"已不存在"而换代。
+      return { answer: `PEER_ANSWER_MARKER:${question}`, sessionId: 'ag-probe-1', ms: 12 }
     },
   })
   const peerServer = http.createServer(peerApp)
@@ -704,7 +706,7 @@ async function inProcess() {
     assert(r.ran === true, `应该真跑完了：${r.error}`)
     mustInclude(r.answer, 'PEER_ANSWER_MARKER', '对端回答')
     mustInclude(r.answer, '你那边有哪些项目', '问题原文（确认问的是这一句）')
-    assert(r.session_id === 'remote-sess-1', `应该带回对端会话 id，实际 ${r.session_id}`)
+    assert(r.session_id === 'ag-probe-1', `应该带回对端会话 id，实际 ${r.session_id}`)
     assert(r.elapsed_ms === 12, `耗时应该用对端报的 ms，实际 ${r.elapsed_ms}`)
     assert(r.peer.url === peerUrl && r.peer.name === '探针服务器', 'peer 摘要不对')
     mustExclude(r, PEER_TOKEN, 'peer_ask 结果')
@@ -716,7 +718,7 @@ async function inProcess() {
     const r = await call('peer_ask', { peer: 'node-remote1', question: '第二问' })
     assert(r.ran === true, `第二问也该成功：${r.error}`)
     assert(askCalls.length === 2, `对端应该被问了 2 次，实际 ${askCalls.length}`)
-    assert(askCalls[1].sessionId === 'remote-sess-1', `第二问该续接上一轮会话，实际 ${askCalls[1].sessionId}`)
+    assert(askCalls[1].sessionId === 'ag-probe-1', `第二问该续接上一轮会话，实际 ${askCalls[1].sessionId}`)
     return '按 id 指名可用 · 会话已续接'
   })
 

@@ -55,6 +55,18 @@ export default {
   '@PEER:移除「{name}」？': 'Remove 「{name}」?',
   '@PEER:移除对端': 'Remove peer',
   '@PEER:已移除': 'Removed',
+  '@PEER:飞书连接': 'Feishu connection',
+  '@PEER:启用飞书连接': 'Enable Feishu connection',
+  '@PEER:已保存（留空不修改）': 'Saved (leave blank to keep)',
+  '@PEER:开放平台 → 凭证与基础信息': 'Open Platform → Credentials & basic info',
+  '@PEER:群 Chat ID': 'Group Chat ID',
+  '@PEER:本机机器人': 'This bot',
+  '@PEER:已连接': 'Connected',
+  '@PEER:连接失败': 'Connection failed',
+  '@PEER:飞书设置已保存': 'Feishu settings saved',
+  '@PEER:已复制机器人 open_id': 'Bot open_id copied',
+  '@PEER:复制失败，请手动复制': 'Copy failed, please copy manually',
+  '@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。': 'The Feishu long connection is outbound only — no open port, and it is not limited to the LAN. Create one Feishu self-built app per machine, add both bots to the same group; required scopes: im:message:send_as_bot and im:message.group_at_msg.include_bot:readonly, and subscribe to im.message.receive_v1.',
 
   // @F13B4: file path: App.vue
   '@F13B4:编辑项目配置': 'Edit project configuration',
