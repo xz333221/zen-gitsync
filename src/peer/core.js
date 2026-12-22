@@ -43,6 +43,21 @@ export const FROM_FIELD_MAX = 64;
 export const PEER_SESSION_MAX_MESSAGES = 300;
 
 /**
+ * 「开新会话」指令：`/new`（容忍全角斜杠、大小写）或 `新会话`。
+ *
+ * 飞书人类指令与 peer 入站共用这一条规则：收到就清掉 `in:<from>` 的会话绑定、
+ * 不跑本机 agent，下一问/下一句自然从头开一条新会话（prepareQuestion 里
+ * sessionId 为空 → 本机 agent 新建）。用户不用去手改 peers.json，也不必等 300 条自动换代。
+ */
+export function isSessionResetCommand(text) {
+  const t = String(text || '').trim().replace(/／/g, '/').toLowerCase();
+  return t === '/new' || t === '新会话';
+}
+
+/** 收到「开新会话」指令时原样回给提问方/飞书用户的固定回复。 */
+export const SESSION_RESET_REPLY = '已清空这条会话的上下文，下一条消息会开新会话。';
+
+/**
  * 读一条会话的体量。
  *
  * 返回 null 只代表"这条会话**不可能**再用"：文件被删了，或者 id 本身非法
@@ -142,6 +157,15 @@ export function createInboundCore({
     const questionForAgent = `${prefix}\n${question}`;
 
     const sessionKey = `in:${from}`;
+
+    // 「/new」或「新会话」：只清掉这条绑定的会话，不跑本机 agent（下一问即开新会话）。
+    // 放在选会话之前：不管旧会话是忙、被删还是超长，这一问都只做「清绑定 + 回执」。
+    if (isSessionResetCommand(question)) {
+      await clearSession(sessionKey).catch(() => {});
+      logger.info?.(`[peer] 收到开新会话指令，已清掉 ${sessionKey} 的会话绑定（from=${from}）`);
+      return { from, questionForAgent: question, sessionKey, sessionId: '', cannedAnswer: SESSION_RESET_REPLY };
+    }
+
     let sessionId = await getSession(sessionKey).catch(() => '');
 
     // 已经绑定的会话为什么不能接着用 —— 三种情况，处理各不同：
@@ -188,6 +212,10 @@ export function createInboundCore({
 
   /** 真正跑一轮：交给本机 agent，并把新会话 id 写回映射。 */
   async function runQuestion(prep, signal) {
+    // 「开新会话」这类预置回复：不调用本机 agent，直接返回固定答案
+    if (prep?.cannedAnswer !== undefined) {
+      return { answer: prep.cannedAnswer, sessionId: '', ms: 0 };
+    }
     const runner = typeof ask === 'function'
       ? ask
       : (args) => askLocalAgent({ ...args, port: getLocalPort(), timeoutMs });

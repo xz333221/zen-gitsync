@@ -700,7 +700,7 @@ export class FeishuPeerRuntime {
       await this.replyHint(
         chatId,
         'help',
-        '在的，直接发指令就行（例如「看下 xxx 项目的 git 状态」）；回复由这台机器上的 g ai 生成。'
+        '在的，直接发指令就行（例如「看下 xxx 项目的 git 状态」）；回复由这台机器上的 g ai 生成。发 /new 或「新会话」可以清空上下文、重开一条会话。'
       );
       return;
     }

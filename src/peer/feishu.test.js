@@ -211,7 +211,7 @@ async function setupTwoPeers() {
   return { selfA, selfB, peerForA, peerForB };
 }
 
-async function startRuntime(self, group, { openId, name, ask, allowedUsers }) {
+async function startRuntime(self, group, { openId, name, ask, allowedUsers, sessions }) {
   const calls = [];
   const rt = new FeishuPeerRuntime({
     self,
@@ -219,10 +219,10 @@ async function startRuntime(self, group, { openId, name, ask, allowedUsers }) {
     getVersion: () => '9.9.9',
     ask: ask || (async (args) => { calls.push(args); return { answer: '默认答案', sessionId: 'sess-1', ms: 12 }; }),
     channelFactory: makeFakeChannelFactory(group, { openId, name }),
-    getSession: async () => '',
-    setSession: async () => {},
+    getSession: async (k) => (sessions ? (sessions.get(k) || '') : ''),
+    setSession: async (k, v) => { if (sessions) sessions.set(k, v); },
     getSessionStats: async () => ({ messages: 0 }),
-    clearSession: async () => {},
+    clearSession: async (k) => { if (sessions) sessions.delete(k); },
     log: { info: () => {}, warn: () => {} }
   });
   await rt.start({
@@ -416,6 +416,54 @@ test('只 @ 机器人不打字 → 回一句用法提示，不调用本机 g ai'
     }
     assert.equal(called, false);
     assert.ok(group.sent.some((s) => s.from === 'ou_bot_b' && /直接发指令/.test(s.text)));
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('人类发 /new 或「新会话」→ 清掉绑定、不调本机 g ai，下一句开新会话', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  const sessions = new Map([['in:feishu:ou_user_1', 'sess-old']]);
+  const seenSessions = [];
+  let askCount = 0;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    sessions,
+    ask: async ({ sessionId }) => {
+      askCount += 1;
+      seenSessions.push(sessionId);
+      return { answer: '新会话答案', sessionId: sessionId || 'sess-new', ms: 5 };
+    }
+  });
+  try {
+    // 群里 @ 机器人发 /new
+    group.deliver('ou_user_1', 'ou_bot_b', '/new', { senderType: 'user' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.from === 'ou_bot_b' && /新会话/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(group.sent.some((s) => s.from === 'ou_bot_b' && /新会话/.test(s.text)), '要回执说明已开新会话');
+    assert.equal(askCount, 0, '重置指令不该调用本机 g ai');
+    assert.equal(sessions.has('in:feishu:ou_user_1'), false, '绑定必须清掉');
+
+    // 私聊发「新会话」同样生效
+    sessions.set('in:feishu:ou_user_1', 'sess-old2');
+    group.deliver('ou_user_1', 'ou_bot_b', ' 新会话 ', { senderType: 'user', chatId: 'oc_dm_9', chatType: 'p2p' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.chatId === 'oc_dm_9' && /新会话/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(askCount, 0);
+    assert.equal(sessions.has('in:feishu:ou_user_1'), false);
+
+    // 下一句从空会话开始，新会话 id 记回绑定
+    group.deliver('ou_user_1', 'ou_bot_b', '你好，新话题', { senderType: 'user' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.from === 'ou_bot_b' && /新会话答案/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.equal(askCount, 1);
+    assert.deepEqual(seenSessions, ['']);
+    assert.equal(sessions.get('in:feishu:ou_user_1'), 'sess-new');
   } finally {
     await B.rt.stop();
   }

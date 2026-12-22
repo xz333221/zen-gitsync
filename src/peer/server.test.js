@@ -367,6 +367,56 @@ test('绑定的会话已经不存在时自动换新会话（不再永久回「�
   }
 });
 
+// 用户要的「开新会话」指令：/new 或「新会话」—— 清掉 in:<from> 的绑定、不调本机 agent，
+// 下一问从空会话开始（= 本机 agent 新建一条），不用等 300 条自动换代、也不用手改 peers.json。
+test('「/new」/「新会话」清掉绑定并开新会话，不调用本机执行器', async () => {
+  const seenSessions = [];
+  let askCount = 0;
+  const { app, sessions } = makeApp({
+    ask: async ({ sessionId }) => {
+      askCount += 1;
+      seenSessions.push(sessionId);
+      return { answer: '全新开始', sessionId: sessionId || 'sess-new', ms: 1 };
+    }
+  });
+  sessions.set('in:node-reset', 'sess-old');
+  const { url, close } = await serve(app);
+  const headers = { Authorization: `Bearer ${SELF.token}`, 'Content-Type': 'application/json' };
+  const ask = (question) => fetch(`${url}/api/peer/ask`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ question, from: 'node-reset' })
+  });
+  try {
+    const res = await ask('/new');
+    assert.equal(res.status, 200);
+    const data = await res.json();
+    assert.equal(data.ok, true);
+    assert.match(data.answer, /新会话/, '要回执说明已开新会话');
+    assert.equal(askCount, 0, '重置指令不该跑本机 agent');
+    assert.equal(sessions.has('in:node-reset'), false, '绑定必须清掉');
+    assert.equal(data.sessionId, '');
+
+    // 中文「新会话」（带前后空格）同样生效
+    sessions.set('in:node-reset', 'sess-old2');
+    const res2 = await ask('  新会话  ');
+    assert.equal(res2.status, 200);
+    assert.equal((await res2.json()).ok, true);
+    assert.equal(sessions.has('in:node-reset'), false);
+    assert.equal(askCount, 0);
+
+    // 下一问从空会话开始，并把新会话 id 写回绑定
+    const res3 = await ask('你好，新话题');
+    assert.equal(res3.status, 200);
+    const data3 = await res3.json();
+    assert.equal(data3.sessionId, 'sess-new');
+    assert.deepEqual(seenSessions, ['']);
+    assert.equal(sessions.get('in:node-reset'), 'sess-new');
+  } finally {
+    await close();
+  }
+});
+
 // ── 异步任务（2026-12-12）────────────────────────────────────────────────────
 //
 // 同步 ask 把"任务要跑多久"绑在"HTTP 连接能挂多久"上：超过网络栈的 300s 就被掐断，
