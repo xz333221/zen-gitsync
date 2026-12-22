@@ -14,6 +14,7 @@ import {
   engineLabel,
   isAgentEngine,
   isExternalEngine,
+  isPeerEngine,
   normalizeAgentEngine,
 } from './agentEngines.js';
 import { TASK_EXECUTORS } from '../../../../config.js';
@@ -62,4 +63,18 @@ test('engineLabel:未知值回落内置引擎名（不显示 undefined）', () =
   assert.equal(engineLabel('claude'), 'Claude Code');
   assert.equal(engineLabel('gai'), 'g ai');
   assert.equal(engineLabel('whatever'), 'g ai');
+});
+
+test('跨机器 g ai 引擎：peer:<对端 id> 认作合法引擎但不在静态清单里', () => {
+  assert.equal(isPeerEngine('peer:node-3fb83eea'), true);
+  assert.equal(isPeerEngine('peer:'), false);
+  assert.equal(isPeerEngine('claude'), false);
+  // 动态的（对端随时增删）→ 不进 AGENT_ENGINES 静态表
+  assert.equal(AGENT_ENGINES.includes('peer:node-3fb83eea'), false);
+  assert.equal(isAgentEngine('peer:node-3fb83eea'), true);
+  assert.equal(isExternalEngine('peer:node-3fb83eea'), false, '不是外部 CLI，不能走 spawn 链路');
+  // 归一化不能把它当成未知值回落成 gai（那会把这一轮发给本机模型）
+  assert.equal(normalizeAgentEngine('peer:node-3fb83eea'), 'peer:node-3fb83eea');
+  assert.equal(normalizeAgentEngine(' PEER:node-3fb83eea '), 'peer:node-3fb83eea');
+  assert.equal(engineLabel('peer:node-3fb83eea'), '跨机器 g ai');
 });

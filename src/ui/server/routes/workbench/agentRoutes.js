@@ -28,7 +28,8 @@ import { asyncRoute, HttpError } from '../../utils/asyncRoute.js';
 import { agentSessionStore, searchAgentSessions } from './agentSessionStore.js';
 import { runAgentTurn, buildWorkspaceFocusBlock } from './agentChat.js';
 import { runExternalTurn } from './runExternalTurn.js';
-import { normalizeAgentEngine, isExternalEngine, engineLabel } from './agentEngines.js';
+import { normalizeAgentEngine, isExternalEngine, isPeerEngine, engineLabel } from './agentEngines.js';
+import { runPeerTurn } from './runPeerTurn.js';
 import { saveAgentAttachments, MAX_ATTACHMENTS } from '../../utils/agentAttachments.js';
 import { registerAgentMarketplaceRoutes } from './agentMarketplace.js';
 import { createProjectListProvider } from './projectTool.js';
@@ -1053,10 +1054,13 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       //  deepseek-v4.1-flash）。为外部引擎要求"先在设置里配模型"是错的：
       // 明明能跑，却先被一道无关的校验拦住。
       const useExternal = isExternalEngine(session.engine);
+      // 跨机器 g ai：engine 形如 `peer:<对端 id>` —— 这一轮直接问对端（见 runPeerTurn.js）。
+      const usePeer = isPeerEngine(session.engine);
       // 外部 CLI 引擎没有"续跑半轮"这回事：每一轮都是新 spawn 一个进程，会话状态在它自己那边
       //（engineSessionId），服务端手上没有可回灌的中途状态。与其装作能重试、把整段 prompt
       // 再喂一遍（模型会把活重干一次），不如明确告诉用户走"重新发一条"。
-      if (resume && useExternal) {
+      // 跨机器 g ai 同理：对端是一问一答，本机没有"半轮"可续。
+      if (resume && (useExternal || usePeer)) {
         send({ type: 'error', error: `${engineLabel(session.engine)} 引擎暂不支持重试上一轮，请重新发送这条消息。`, code: 'ENGINE_NO_RETRY' });
         finished = true;
         return res.end();
@@ -1068,7 +1072,8 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       // loadConfig **不会**补默认值（它只在整段 ui 缺失时回 defaultConfig.ui）。
       let dispatchProactive = true;
       let dispatchPriority = [];
-      if (!useExternal) {
+      // 跨机器 g ai 不需要本机模型配置（对端用它对端自己的模型）
+      if (!useExternal && !usePeer) {
         try {
           if (!configManager) throw new Error('configManager 不可用');
           const rawConfig = await configManager.readRawConfigFile();
@@ -1291,6 +1296,14 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           signal: abortController.signal,
           send,
           onChild: (child) => { activeChild = child; },
+        });
+      } else if (usePeer) {
+        // 跨机器 g ai：这一轮直接问对端机器上的 g ai（见 runPeerTurn.js）
+        await runPeerTurn({
+          session,
+          userMessage,
+          signal: abortController.signal,
+          send,
         });
       } else {
         // 运行 agent 循环（内置 g ai：服务端跑 LLM + 工具）

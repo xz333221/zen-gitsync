@@ -23,6 +23,7 @@ import {
   getSelectedAgentEngine,
   setSelectedAgentEngine,
   isAgentEngineId,
+  isPeerEngineId,
   type AgentEngineId,
 } from '@/utils/agentEngine'
 // 正文内嵌图片：模型写 `![](c:\…\a.png)` 这类本机路径时，浏览器直接裂图 ——
@@ -2016,7 +2017,9 @@ export function useAgentChat() {
     const sessionEngine = sessions.value.find(s => s.sessionId === run.sessionId)?.engine
     const engine = (sessionEngine || currentEngine.value) as AgentEngineId
     if (engine !== 'gai') {
-      ElMessage.warning($t('@AGENT:该会话由外部 CLI 引擎运行，不支持重试上一轮，请重新发送'))
+      ElMessage.warning(isPeerEngineId(engine)
+        ? $t('@AGENT:该会话由跨机器 g ai 运行，不支持重试上一轮，请重新发送')
+        : $t('@AGENT:该会话由外部 CLI 引擎运行，不支持重试上一轮，请重新发送'))
       return false
     }
 

@@ -65,11 +65,24 @@ export const ENGINE_LABELS = {
 };
 
 export function isAgentEngine(value) {
-  return typeof value === 'string' && AGENT_ENGINES.includes(value);
+  return (typeof value === 'string' && AGENT_ENGINES.includes(value)) || isPeerEngine(value);
 }
 
 export function isExternalEngine(value) {
   return typeof value === 'string' && EXTERNAL_ENGINES.includes(value);
+}
+
+/**
+ * 跨机器 g ai 引擎：`peer:<对端 id>` —— 这一轮不发本机模型，直接问那台对端机器上的 g ai
+ * （走 peer 链路，与 ask_peer 工具同一套；对端 id 就是 peers.json / /api/peer-settings 里的 id）。
+ *
+ * 与外部 CLI 引擎一样，会话建立时锁死（换对端要新建会话）；
+ * 引擎清单是**动态的**（对端随时增删），所以不进 AGENT_ENGINES 静态表。
+ */
+const PEER_ENGINE_RE = /^peer:[\w.-]+$/i;
+
+export function isPeerEngine(value) {
+  return typeof value === 'string' && PEER_ENGINE_RE.test(value.trim());
 }
 
 /**
@@ -82,9 +95,12 @@ export function isExternalEngine(value) {
 export function normalizeAgentEngine(value) {
   if (typeof value !== 'string') return BUILTIN_ENGINE;
   const v = value.trim().toLowerCase();
+  if (isPeerEngine(v)) return v;
   return isAgentEngine(v) ? v : BUILTIN_ENGINE;
 }
 
 export function engineLabel(id) {
+  // 对端不在静态表里：给一个通用称呼（具体对端名由前端从对端清单里查）
+  if (isPeerEngine(id)) return '跨机器 g ai';
   return ENGINE_LABELS[normalizeAgentEngine(id)];
 }

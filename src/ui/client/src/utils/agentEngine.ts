@@ -27,9 +27,29 @@
 //   · 内置 g ai → sprite，`<svg-icon icon-class="g-ai">`（BUILTIN_ENGINE_ICON）
 //   · 外部五家 → 品牌彩色 SVG，`<TaskExecutorIcon>`（utils/taskExecutor.ts 那一批）
 
+import { $t } from '@/lang/static'
 import { TASK_EXECUTOR_OPTIONS, isTaskExecutorId, type TaskExecutorId } from './taskExecutor'
 
-export type AgentEngineId = 'gai' | TaskExecutorId
+/** 跨机器 g ai 的引擎 id：`peer:<对端 id>`（对端 id 见 /api/peer-settings 的 peers[].id） */
+export type PeerEngineId = `peer:${string}`
+export type AgentEngineId = 'gai' | TaskExecutorId | PeerEngineId
+
+const PEER_ENGINE_RE = /^peer:[\w.-]+$/i
+
+/** 是否是「跨机器 g ai」引擎（连着的那台对端机器上的 g ai，不是本机引擎） */
+export function isPeerEngineId(value: unknown): value is PeerEngineId {
+  return typeof value === 'string' && PEER_ENGINE_RE.test(value.trim())
+}
+
+/** 对端 id → 引擎 id（`peer:<id>`） */
+export function peerEngineIdOf(peerId: string): PeerEngineId {
+  return `peer:${String(peerId || '').trim()}`
+}
+
+/** 引擎 id → 对端 id（不是跨机器引擎时返回空串） */
+export function peerIdOfEngine(id?: string | null): string {
+  return isPeerEngineId(id) ? String(id).trim().slice(5) : ''
+}
 
 /** 内置引擎的展示名。产品名，中英文一致，不走 i18n（与 TASK_EXECUTOR_OPTIONS 同一条判断） */
 export const BUILTIN_ENGINE_NAME = 'g ai'
@@ -54,11 +74,13 @@ const STORAGE_KEY = 'zen-gitsync-agent-engine'
 
 export function isAgentEngineId(value: unknown): value is AgentEngineId {
   if (value === 'gai') return true
+  if (isPeerEngineId(value)) return true
   return isTaskExecutorId(value)
 }
 
-/** 按 id 取展示名。未知/缺省回落内置 g ai */
+/** 按 id 取展示名。未知/缺省回落内置 g ai；跨机器引擎给通用称呼（具体对端名由选择器查对端清单） */
 export function agentEngineName(id?: string | null): string {
+  if (isPeerEngineId(id)) return $t('@AGENT:跨机器 g ai')
   return AGENT_ENGINE_OPTIONS.find(o => o.id === id)?.name || BUILTIN_ENGINE_NAME
 }
 

@@ -10,8 +10,12 @@ import {
   getSelectedAgentEngine,
   isAgentEngineId,
   isExternalAgentEngine,
+  isPeerEngineId,
+  peerEngineIdOf,
+  peerIdOfEngine,
   setSelectedAgentEngine,
 } from './agentEngine'
+import { $t } from '@/lang/static'
 import { TASK_EXECUTOR_OPTIONS } from './taskExecutor'
 
 describe('agentEngine 注册表', () => {
@@ -70,6 +74,26 @@ describe('agentEngine 判定与兜底', () => {
     expect(agentEngineName('nope')).toBe(BUILTIN_ENGINE_NAME)
     expect(agentEngineName(undefined)).toBe(BUILTIN_ENGINE_NAME)
     expect(agentEngineName('claude')).toBe('Claude Code')
+  })
+})
+
+describe('跨机器 g ai 引擎（peer:<对端 id>）', () => {
+  it('isPeerEngineId / 转换 helper', () => {
+    expect(isPeerEngineId('peer:node-3fb83eea')).toBe(true)
+    expect(isPeerEngineId('gai')).toBe(false)
+    expect(isPeerEngineId('peer:')).toBe(false)
+    expect(peerEngineIdOf('node-3fb83eea')).toBe('peer:node-3fb83eea')
+    expect(peerIdOfEngine('peer:node-3fb83eea')).toBe('node-3fb83eea')
+    expect(peerIdOfEngine('gai')).toBe('')
+  })
+
+  it('isAgentEngineId 认跨机器引擎（但不算外部 CLI）', () => {
+    expect(isAgentEngineId('peer:node-3fb83eea')).toBe(true)
+    expect(isExternalAgentEngine('peer:node-3fb83eea')).toBe(false)
+  })
+
+  it('展示名：跨机器引擎给通用称呼（具体对端名由选择器查对端清单）', () => {
+    expect(agentEngineName('peer:node-3fb83eea')).toBe($t('@AGENT:跨机器 g ai'))
   })
 })
 

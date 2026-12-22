@@ -247,7 +247,7 @@ import {
   MESSAGE_META_CONFIG,
 } from '@/utils/agentConversations'
 import { useAgentIdentity } from '@/composables/useAgentIdentity'
-import { usePeerAvatars } from '@/composables/usePeerAvatars'
+import { usePeerAvatars } from '@/composables/usePeers'
 import AgentEngineSelector from '@/components/AgentEngineSelector.vue'
 import CopySessionButton from '@/components/CopySessionButton.vue'
 

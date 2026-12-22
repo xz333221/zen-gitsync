@@ -29,6 +29,10 @@
           :executor="engine as TaskExecutorId"
           class="agent-engine__icon"
         />
+        <span v-else-if="isPeerEngineId(engine)" class="agent-engine__icon agent-engine__peer-icon">
+          <img v-if="currentPeerView?.img" :src="currentPeerView.img" alt="" />
+          <template v-else>{{ currentPeerView?.text || '🌐' }}</template>
+        </span>
         <svg-icon v-else :icon-class="BUILTIN_ENGINE_ICON" class="agent-engine__icon" />
         <span class="agent-engine__name">{{ engineName }}</span>
         <el-icon class="agent-engine__caret"><ArrowDown /></el-icon>
@@ -52,6 +56,29 @@
               <span v-else-if="!engineAvailability[opt.id]" class="agent-engine__item-missing">{{ $t('@42BB9:未安装') }}</span>
             </span>
           </el-dropdown-item>
+
+          <!-- 跨机器 g ai：连着的另一台机器上的 g ai（/api/peer-settings 的对端清单）。
+               选了就把这一轮发给那台对端（engine = peer:<对端 id>）。 -->
+          <template v-if="peers.length">
+            <el-dropdown-item divided disabled class="agent-engine__group">
+              {{ $t('@AGENT:跨机器 g ai') }}
+            </el-dropdown-item>
+            <el-dropdown-item
+              v-for="peer in peers"
+              :key="peerEngineIdOf(peer.id)"
+              :command="peerEngineIdOf(peer.id)"
+            >
+              <span class="agent-engine__item">
+                <span class="agent-engine__item-icon agent-engine__peer-icon">
+                  <img v-if="peerView(peer.avatar)?.img" :src="peerView(peer.avatar)!.img" alt="" />
+                  <template v-else>{{ peerView(peer.avatar)?.text || '🌐' }}</template>
+                </span>
+                <span class="agent-engine__item-name">{{ peer.name }}</span>
+                <el-icon v-if="engine === peerEngineIdOf(peer.id)" class="agent-engine__item-check"><Check /></el-icon>
+                <span v-else-if="!peer.online" class="agent-engine__item-missing">{{ $t('@AGENT:未连接') }}</span>
+              </span>
+            </el-dropdown-item>
+          </template>
         </el-dropdown-menu>
       </template>
     </el-dropdown>
@@ -72,8 +99,13 @@ import {
   BUILTIN_ENGINE_ICON,
   agentEngineName,
   isExternalAgentEngine,
+  isPeerEngineId,
+  peerEngineIdOf,
+  peerIdOfEngine,
   type AgentEngineId,
 } from '@/utils/agentEngine'
+import { usePeers } from '@/composables/usePeers'
+import { resolveAvatar } from '@/utils/peerAvatar'
 import type { TaskExecutorId } from '@/utils/taskExecutor'
 import SvgIcon from '@/components/SvgIcon/index.vue'
 import TaskExecutorIcon from '@/components/TaskExecutorIcon.vue'
@@ -90,7 +122,32 @@ const emit = defineEmits<{ (e: 'select', id: AgentEngineId): void }>()
 
 const { availability: executorAvailability } = useTaskExecutorSelection()
 
-const engineName = computed(() => agentEngineName(props.engine))
+// 跨机器 g ai：对端清单来自 /api/peer-settings（与「跨机器」设置同一份，模块级缓存）
+const peers = usePeers()
+
+/** 直接把 peers.json 的 avatar 值（builtin:xxx / data:image / emoji）折成模板能画的形状 */
+function peerView(value?: string): { img: string; text: string } | null {
+  const resolved = resolveAvatar(value)
+  if (resolved.kind === 'image') return { img: resolved.src, text: '' }
+  if (resolved.kind === 'text') return { img: '', text: resolved.text }
+  return null
+}
+
+/** 当前引擎是跨机器时，按钮图标用那台对端自己的头像（查不到就通用 🌐） */
+const currentPeerView = computed(() => {
+  const peerId = peerIdOfEngine(props.engine)
+  if (!peerId) return null
+  const peer = peers.find(p => p.id === peerId)
+  return peerView(peer?.avatar)
+})
+
+const engineName = computed(() => {
+  if (isPeerEngineId(props.engine)) {
+    const peer = peers.find(p => p.id === peerIdOfEngine(props.engine))
+    return peer?.name || $t('@AGENT:跨机器 g ai')
+  }
+  return agentEngineName(props.engine)
+})
 
 /**
  * 未安装的项在下拉里置灰并标「未安装」——与工作台 OrchestratorConsole 同一口径
@@ -112,6 +169,11 @@ const installTool = ref<ToolId | null>(null)
 function onCommand(id: AgentEngineId) {
   // 已落盘的会话不允许中途换引擎（服务端也会拦 ENGINE_LOCKED）
   if (props.locked) return
+  // 跨机器 g ai 不在"未安装"口径里：对端离线也允许选（发出去时服务端会报连不上）
+  if (isPeerEngineId(id)) {
+    emit('select', id)
+    return
+  }
   if (!engineAvailability.value[id]) {
     // g ai 是内置的、没有安装器；能走到「未安装」的必然是外部各家
     if (!isExternalAgentEngine(id)) return
@@ -162,6 +224,32 @@ function onCommand(id: AgentEngineId) {
 .agent-engine__item-icon {
   font-size: 14px;
   flex: none;
+}
+
+/* 跨机器对端的头像/emoji 图标：和品牌 SVG 占同一个 1em 盒子 */
+.agent-engine__peer-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15em;
+  height: 1.15em;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 3px;
+  }
+}
+
+.agent-engine__group {
+  opacity: 0.6;
+  font-size: var(--font-size-sm);
+  cursor: default;
 }
 
 .agent-engine__caret {
