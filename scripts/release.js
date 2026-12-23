@@ -32,6 +32,7 @@
  *   npm run release -- --poll-fast-window=600 --poll-slow-interval=60  # 600s 后退避到 60s 一跳
  *   npm run release -- --install-timeout=900               # 单次 npm install 上限(秒),0 = 不限时(默认)
  *   npm run release -- --no-notify                         # 结束时不再弹系统通知 / 弹窗 / 提示音
+ *   npm run release -- --no-reopen                         # 发版成功后不自动开新终端把 g ui 重新打开
  *   npm run release -- --notify-test                       # 只发一次提醒就退出(验证提醒能不能用)
  *
  * 发布后自更新:每轮看两个就绪信号(packument 里有没有这个版本 / tarball 能不能取),
@@ -52,6 +53,9 @@
  *
  * 自更新前置步骤:先把运行中的 UI 实例停掉(见 stopRunningInstances 处注释)——
  * Windows 上全局包目录被实例占着时,npm 删旧目录会 EPERM,装不上或装出半成品。
+ * 发版**成功**后在新的终端窗口里把它们重新打开(每个被停掉的实例一个窗口:
+ * hub → `g ui --role=hub --port=…`,项目 → `g ui --path="…"`,见 src/utils/reopenTerminal.js);
+ * `--no-reopen` 可关掉。
  */
 
 import fs from 'node:fs'
@@ -71,6 +75,7 @@ import {
   FORCE_INSTALL_EVERY,
 } from '../src/utils/selfUpdatePolicy.js'
 import { notifyDesktop, setTerminalTitle } from '../src/utils/desktopNotify.js'
+import { buildReopenPlan, openInNewTerminal } from '../src/utils/reopenTerminal.js'
 import { matchFilesPattern, splitFilesEntries } from './npm-files-glob.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -82,6 +87,8 @@ const DRY_RUN = argv.includes('--dry-run')
 const SKIP_SELF_UPDATE = argv.includes('--skip-self-update')
 const SKIP_PUSH = argv.includes('--skip-push')
 const KEEP_INSTANCES = argv.includes('--keep-instances')
+// 发版成功后不自动在新终端窗口重新打开被停掉的 g ui 实例（默认会自动打开）
+const NO_REOPEN = argv.includes('--no-reopen')
 // 关掉结束时的桌面提醒(系统通知 / 提示音 / 终端标题)。环境变量那份是给
 // "通过 npm script 起、不方便追加参数"的场景留的口子(CI / 别的工具代跑)。
 const NO_NOTIFY = argv.includes('--no-notify') || process.env.ZEN_NO_NOTIFY === '1'
@@ -766,6 +773,8 @@ const LOCK_SETTLE_MS = 1200      // 实例退出后留给 Windows 释放句柄 /
 
 // 本轮被停掉的实例数(结尾提示用户重新起)。--skip-self-update / --dry-run / --keep-instances 时为 0。
 let stoppedInstanceCount = 0
+// 被停掉的实例条目(注册表原文)。发版成功后按它们在新的终端窗口里重新打开 g ui。
+const stoppedInstances = []
 
 // 存活性检查:信号 0 只做检查不发信号。EPERM = 进程存在但没权限,按存活处理
 // (与 instanceRegistry.defaultIsProcessAlive 同一判定)。
@@ -853,12 +862,39 @@ async function stopRunningInstances({ quiet = false } = {}) {
     ))
   }
   if (stopped.length > 0) {
+    stoppedInstances.push(...stopped)
     console.log(chalk.green(`已停止 ${stopped.length} 个实例`))
     // 进程没了 ≠ 目录马上能删:Windows 上杀软 / 索引器可能还捏着句柄一小会儿
     await sleep(LOCK_SETTLE_MS)
     stoppedInstanceCount += stopped.length
   }
   return stopped
+}
+
+/**
+ * 发版成功后，在新的终端窗口里把刚才停掉的 g ui 实例重新拉起来（用户要的：release 跑完
+ * 自己开个新终端打开 g ui，别再手动去起）。
+ *
+ * 返回成功打开的窗口数。--no-reopen / dry-run / 没有停过实例时什么都不做。
+ * 打不开只提示、不报错 —— 发版本身已经成功了。
+ */
+function reopenStoppedInstances() {
+  if (NO_REOPEN || DRY_RUN || stoppedInstances.length === 0) return 0
+  const plan = buildReopenPlan(stoppedInstances)
+  if (plan.length === 0) return 0
+  console.log(chalk.blue('\n=== 在新终端窗口重新打开 g ui ==='))
+  let opened = 0
+  for (const spec of plan) {
+    if (openInNewTerminal(spec)) {
+      opened += 1
+      console.log(chalk.green(`  已打开: ${spec.title}  (${spec.command})`))
+    } else {
+      console.log(chalk.yellow(
+        `  ⚠ 没能打开新终端: ${spec.title} —— 可手动到 ${spec.cwd} 执行 g ui`
+      ))
+    }
+  }
+  return opened
 }
 
 // "文件占用"的判定不再用整串正则扫输出(v2.17.25 教训:npm warn cleanup 的
@@ -1254,6 +1290,7 @@ async function main() {
   }
   if (SKIP_SELF_UPDATE) console.log(chalk.yellow('--skip-self-update: 发版后不自动 npm install -g'))
   if (KEEP_INSTANCES) console.log(chalk.yellow('--keep-instances: 装全局前不停运行中的实例'))
+  if (NO_REOPEN) console.log(chalk.yellow('--no-reopen: 发版成功后不自动开新终端把 g ui 重新打开'))
   if (SKIP_PUSH) console.log(chalk.yellow('--skip-push: 不 push git'))
   if (NO_NOTIFY) console.log(chalk.yellow('--no-notify: 结束时不再弹系统通知 / 响提示音'))
 
@@ -1271,9 +1308,9 @@ async function main() {
     await commitChanges(currentVersion)
     const { selfUpdate, reason } = await publishToNpm(currentVersion)
 
-    if (stoppedInstanceCount > 0) {
+    if (stoppedInstanceCount > 0 && NO_REOPEN) {
       console.log(chalk.yellow(
-        `提示:刚才停掉的 ${stoppedInstanceCount} 个实例不会自动恢复,`
+        `提示:刚才停掉的 ${stoppedInstanceCount} 个实例不会自动恢复(--no-reopen),`
         + '需要时到对应目录重新执行 `g ui`。'
       ))
     }
@@ -1283,6 +1320,12 @@ async function main() {
     if (selfUpdate === 'failed') {
       console.log(chalk.yellow(`\n⚠️ v${currentVersion} 已经发布到 npm,但全局版本没装上。`))
       console.log(chalk.yellow('   重发没有意义(版本已经占掉了),按上面的命令手动装一次即可。'))
+      if (stoppedInstanceCount > 0) {
+        console.log(chalk.yellow(
+          `   刚才停掉的 ${stoppedInstanceCount} 个实例没有自动恢复,`
+          + '需要时到对应目录重新执行 `g ui`。'
+        ))
+      }
       await announceRelease(releaseOutcome({
         status: 'partial',
         version: currentVersion,
@@ -1296,6 +1339,9 @@ async function main() {
     if (selfUpdate === 'skipped' && !DRY_RUN) {
       console.log(chalk.gray('(全局版本没动,见上面的 --skip-self-update)'))
     }
+    // 装全局那步把运行中的 g ui 实例停掉了 —— 发版成功后在新终端窗口里把它们重新打开
+    //（--no-reopen 可关;失败/跳过时不在这里,上面各自有提示）
+    if (selfUpdate === 'ok') reopenStoppedInstances()
     await announceRelease(releaseOutcome({
       status: selfUpdate === 'skipped' ? 'ok-skipped' : 'ok',
       version: currentVersion,
