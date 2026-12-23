@@ -137,6 +137,8 @@ export function createInboundCore({
   async function prepareQuestion(body) {
     const question = String(body?.question || '').trim();
     const from = String(body?.from || '').trim() || 'unknown';
+    // 附在问题后面的上下文（可选；如飞书群聊最近消息）—— 原样拼给本机 agent，不参与校验/会话判断
+    const context = String(body?.context || '').trim();
     if (!question) {
       const err = new Error('question 不能为空');
       err.status = 400;
@@ -155,7 +157,7 @@ export function createInboundCore({
       fromName: body?.fromName,
       fromOs: body?.fromOs
     });
-    const questionForAgent = `${prefix}\n${question}`;
+    const questionForAgent = context ? `${prefix}\n${question}\n\n${context}` : `${prefix}\n${question}`;
 
     const sessionKey = `in:${from}`;
 

@@ -41,7 +41,14 @@ const {
   fitFeishuPayload,
   FEISHU_MAX_ENCODED_CHARS
 } = await import('./feishuProtocol.js');
-const { FeishuPeerRuntime, fetchFeishuBotInfo, setFeishuRuntime } = await import('./feishuRuntime.js');
+const {
+  FeishuPeerRuntime,
+  fetchFeishuBotInfo,
+  setFeishuRuntime,
+  fetchFeishuChatHistory,
+  formatFeishuGroupContext,
+  extractFeishuMessageText
+} = await import('./feishuRuntime.js');
 const { writeState, readState, ensureSelf, updateFeishu } = await import('./store.js');
 const { PEERS_FILE } = await import('../paths.js');
 const { registerPeerSettingsRoutes } = await import('../ui/server/routes/peerSettings.js');
@@ -211,18 +218,20 @@ async function setupTwoPeers() {
   return { selfA, selfB, peerForA, peerForB };
 }
 
-async function startRuntime(self, group, { openId, name, ask, allowedUsers, sessions, humanSlowHintMs }) {
+async function startRuntime(self, group, { openId, name, ask, allowedUsers, sessions, humanSlowHintMs, fetchChatHistory }) {
   const calls = [];
   const rt = new FeishuPeerRuntime({
     self,
     getLocalPort: () => 1234,
     getVersion: () => '9.9.9',
-    ask: ask || (async (args) => { calls.push(args); return { answer: '默认答案', sessionId: 'sess-1', ms: 12 }; }),
+    ask: ask || (async (args) => { calls.push({ ...args }); return { answer: '默认答案', sessionId: 'sess-1', ms: 12 }; }),
     channelFactory: makeFakeChannelFactory(group, { openId, name }),
     getSession: async (k) => (sessions ? (sessions.get(k) || '') : ''),
     setSession: async (k, v) => { if (sessions) sessions.set(k, v); },
     getSessionStats: async () => ({ messages: 0 }),
     clearSession: async (k) => { if (sessions) sessions.delete(k); },
+    // 单测默认不联网拉群历史（要测上下文的用例自己传）
+    fetchChatHistory: fetchChatHistory || (async () => []),
     ...(humanSlowHintMs !== undefined ? { humanSlowHintMs } : {}),
     log: { info: () => {}, warn: () => {} }
   });
@@ -366,6 +375,158 @@ test('人类在群里 @ 机器人发指令 → 跑本机 g ai 并回答案；机
   } finally {
     await B.rt.stop();
   }
+});
+
+test('群里 @ 机器人发指令：自动带上群里最近的消息当上下文（机器人自己和协议消息不进上下文）', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  const now = Date.now();
+  const historyCalls = [];
+  // 飞书接口返回「新 → 旧」
+  const items = [
+    { message_id: 'om_now', msg_type: 'text', create_time: String(now), sender: { id: 'ou_user_1', sender_type: 'user' }, body: { content: JSON.stringify({ text: '@_user_1 帮我看看这个' }) }, mentions: [{ key: '@_user_1', name: 'xz服务器' }] },
+    { message_id: 'om_bot', msg_type: 'text', create_time: String(now - 1000), sender: { id: 'ou_bot_b', sender_type: 'app' }, body: { content: JSON.stringify({ text: '收到，正在处理…' }) } },
+    { message_id: 'om_peer', msg_type: 'text', create_time: String(now - 2000), sender: { id: 'ou_bot_a', sender_type: 'app' }, body: { content: JSON.stringify({ text: '[[zen-gitsync-peer]]{"x":1}' }) } },
+    { message_id: 'om_2', msg_type: 'text', create_time: String(now - 60000), sender: { id: 'ou_friend', sender_type: 'user' }, body: { content: JSON.stringify({ text: '今晚发版吗' }) } },
+    { message_id: 'om_1', msg_type: 'text', create_time: String(now - 120000), sender: { id: 'ou_user_1', sender_type: 'user' }, body: { content: JSON.stringify({ text: '明天要上线任务系统' }) } }
+  ];
+  let seen = null;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    fetchChatHistory: async (args) => { historyCalls.push(args); return items; },
+    ask: async (args) => { seen = args; return { answer: '好的', sessionId: 'sess-g', ms: 4 }; }
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '帮我看下群里刚才聊了什么', { senderType: 'user' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.from === 'ou_bot_b' && /好的/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(seen, '人类 @ 消息应该交给本机 g ai');
+    assert.equal(historyCalls.length, 1, '群聊指令应该拉一次群历史');
+    assert.equal(historyCalls[0].chatId, CHAT_ID);
+    assert.match(seen.question, /飞书群聊上下文/);
+    assert.ok(seen.question.startsWith('〔飞书消息'), '指令本身仍在最前面');
+    assert.ok(seen.question.includes('帮我看下群里刚才聊了什么'));
+    assert.ok(seen.question.includes('明天要上线任务系统'));
+    assert.ok(seen.question.includes('今晚发版吗'));
+    assert.ok(seen.question.includes('@xz服务器 帮我看看这个'), '@_user_1 应换成 @名字');
+    assert.ok(seen.question.endsWith('〔群聊上下文结束〕'), '上下文附在指令后面');
+    assert.ok(!seen.question.includes('收到，正在处理'), '机器人自己的消息不进上下文');
+    assert.ok(!seen.question.includes('zen-gitsync-peer'), 'peer 协议消息不进上下文');
+    const iOld = seen.question.indexOf('明天要上线任务系统');
+    const iMid = seen.question.indexOf('今晚发版吗');
+    assert.ok(iOld < iMid, '上下文按时间正序');
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('单聊不发群聊上下文（群历史只在群聊里拉）', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  let historyCalls = 0;
+  let seen = null;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    fetchChatHistory: async () => { historyCalls += 1; return []; },
+    ask: async (args) => { seen = args; return { answer: '私聊答案', sessionId: 's-dm', ms: 3 }; }
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '磁盘还剩多少', { senderType: 'user', chatId: 'oc_dm_ctx', chatType: 'p2p' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.chatId === 'oc_dm_ctx' && /私聊答案/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(seen);
+    assert.equal(historyCalls, 0, '单聊不该拉群历史');
+    assert.ok(!seen.question.includes('飞书群聊上下文'));
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('拉群历史失败（没权限/网络问题）不影响指令照常执行', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  let seen = null;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    fetchChatHistory: async () => { throw new Error('拉群历史消息失败：Access denied'); },
+    ask: async (args) => { seen = args; return { answer: '照常执行', sessionId: 'sess-e', ms: 2 }; }
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '看下 git 状态', { senderType: 'user' });
+    for (let i = 0; i < 100 && !group.sent.some((s) => s.from === 'ou_bot_b' && /照常执行/.test(s.text)); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.ok(seen, '拉不到上下文也必须跑指令');
+    assert.ok(seen.question.endsWith('看下 git 状态'));
+    assert.ok(!seen.question.includes('飞书群聊上下文'));
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('fetchFeishuChatHistory：先换 tenant_access_token 再按群拉历史；错误如实抛出', async () => {
+  const calls = [];
+  const fetchFn = async (url, opts = {}) => {
+    calls.push({ url, opts });
+    if (String(url).includes('tenant_access_token')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, tenant_access_token: 't-123', expire: 7200 }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ code: 0, data: { items: [{ message_id: 'm1' }, { message_id: 'm2' }] } }) };
+  };
+  const items = await fetchFeishuChatHistory({ appId: 'cli_ctx_ok', appSecret: 'sec', chatId: 'oc_abc', limit: 5, fetchFn });
+  assert.equal(items.length, 2);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /container_id_type=chat/);
+  assert.match(calls[1].url, /container_id=oc_abc/);
+  assert.match(calls[1].url, /sort_type=ByCreateTimeDesc/);
+  assert.match(calls[1].url, /page_size=5/);
+  assert.equal(calls[1].opts.headers.Authorization, 'Bearer t-123');
+
+  const deniedFn = async (url) => {
+    if (String(url).includes('tenant_access_token')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, tenant_access_token: 't-9', expire: 7200 }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ code: 99991672, msg: 'Access denied. scopes required' }) };
+  };
+  await assert.rejects(
+    () => fetchFeishuChatHistory({ appId: 'cli_ctx_denied', appSecret: 'sec', chatId: 'oc_abc', fetchFn: deniedFn }),
+    /拉群历史消息失败：Access denied/
+  );
+});
+
+test('formatFeishuGroupContext / extractFeishuMessageText：时间正序、占位符、排除当前消息、超长截断', () => {
+  const items = [
+    { message_id: 'b', msg_type: 'text', create_time: '1700000060000', sender: { id: 'ou_me' }, body: { content: JSON.stringify({ text: '@_user_1 看下' }) }, mentions: [{ key: '@_user_1', name: 'xz服务器' }] },
+    { message_id: 'img', msg_type: 'image', create_time: '1700000000000', sender: { id: 'ou_x' }, body: { content: '{}' } },
+    { message_id: 'bot', msg_type: 'text', create_time: '1700000090000', sender: { id: 'ou_bot' }, body: { content: JSON.stringify({ text: '收到，正在处理…' }) } },
+    { message_id: 'peer', msg_type: 'text', create_time: '1700000080000', sender: { id: 'ou_other' }, body: { content: JSON.stringify({ text: '[[zen-gitsync-peer]]{"kind":"ask"}' }) } },
+    { message_id: 'post', msg_type: 'post', create_time: '1700000070000', sender: { id: 'ou_x' }, body: { content: JSON.stringify({ zh_cn: { title: '标题', content: [[{ tag: 'text', text: '正文' }, { tag: 'at', user_name: '张三' }], [{ tag: 'img' }]] } }) } }
+  ];
+  const out = formatFeishuGroupContext(items, { botOpenId: 'ou_bot', askedByOpenId: 'ou_me' });
+  assert.match(out, /飞书群聊上下文/);
+  assert.ok(out.endsWith('〔群聊上下文结束〕'));
+  assert.ok(out.includes('我: @xz服务器 看下'), '发指令的人标成「我」，@_user_1 换成 @名字');
+  assert.ok(out.includes('[图片]'));
+  assert.ok(out.includes('标题 正文@张三 [图片]'), '富文本拼成纯文本');
+  assert.ok(!out.includes('收到，正在处理'));
+  assert.ok(!out.includes('zen-gitsync-peer'));
+  assert.ok(out.indexOf('[图片]') < out.indexOf('@xz服务器 看下'), '按时间正序');
+  assert.equal(extractFeishuMessageText({ msg_type: 'file', body: { content: '{}' } }), '[文件]');
+
+  const without = formatFeishuGroupContext(items, { botOpenId: 'ou_bot', askedByOpenId: 'ou_me', excludeMessageIds: ['b'] });
+  assert.ok(!without.includes('@xz服务器 看下'), 'excludeMessageIds 排除当前指令那条');
+
+  // maxChars：字符数不够时只留更近的那条，但至少保留一条
+  const capped = formatFeishuGroupContext(items, { botOpenId: 'ou_bot', askedByOpenId: 'ou_me', maxChars: 40 });
+  assert.ok(capped.includes('看下'));
+  assert.ok(!capped.includes('[图片]'));
+
+  assert.equal(formatFeishuGroupContext([], {}), '');
 });
 
 test('手机上私聊机器人也能发指令；配置 allowedUsers 后名单外用户被拒并提示 open_id', async () => {
