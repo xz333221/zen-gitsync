@@ -80,6 +80,7 @@ import { normalizeProjectPath } from './utils/pathGuard.js';
 import { ensureHubRunning, HUB_DEFAULT_PORT } from './utils/ensureHub.js';
 import { createFilePickerMiddleware } from 'local-file-picker';
 import { createAiModelMiddleware } from 'ai-model-form';
+import { registerAiModelConfigRoutes } from './routes/aiModelStore.js';
 
 // peer 握手时报给对端的版本号（只用来在 CLI/工具输出里区分"对面是谁"）。
 // 从模块自身位置往上找 package.json，不受 cwd 影响 —— 与 utils/aiEndpoint.js 同一手法。
@@ -544,7 +545,12 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
   // 安全面不变：主服务仅监听 127.0.0.1，且前面已有 createOriginGuard。
   app.use('/api', createFilePickerMiddleware());
 
-  // ai-model-form 中间件：提供 /api/ai-model/* 路由（模型列表/测试/暂存保存）
+  // ai-model-form 中间件：提供 /api/ai-model/* 路由（模型列表/服务商预设/测试）
+  // 挂载顺序：先挂 config.json 适配层（SavedModelList 的模型 CRUD / 导入导出 / 额度），
+  // 它只接管 /ai-model/models/* 与 /ai-model/test，其余路径 next() 给下面的包中间件。
+  // 原因见 routes/aiModelStore.js 文件头：包中间件把已保存模型放内存，重启即丢，
+  // 本仓库的真相源是 config.json 的 models[]。
+  registerAiModelConfigRoutes({ app, configManager });
   app.use('/api', createAiModelMiddleware());
 
   registerCodeAnalysisRoutes({ app, configManager, getCurrentProjectPath: () => currentProjectPath });

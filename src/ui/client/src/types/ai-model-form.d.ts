@@ -38,5 +38,22 @@ declare module 'ai-model-form/client' {
     object,
     object
   >
-  export { AddModelForm }
+
+  /** 已保存模型列表：增删改 / 连通性测试 / 额度 / 导入导出 / 自动切换默认模型 */
+  const SavedModelList: DefineComponent<
+    {
+      apiBase?: string
+      theme?: 'dark' | 'light'
+      locale?: 'zh-CN' | 'en-US'
+      autoTest?: boolean
+      checkInterval?: number
+    },
+    object,
+    {
+      refresh: (opts?: { autoTest?: boolean }) => Promise<void>
+      testAll: () => Promise<void>
+    }
+  >
+
+  export { AddModelForm, SavedModelList }
 }

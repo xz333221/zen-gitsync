@@ -1,0 +1,193 @@
+// Copyright 2026 xz333221
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// SavedModelList 后端适配层（aiModelStore.js）的接口测试：
+// 列表脱敏、编辑留空保 Key、连通性测试取回存储 Key、复制/设默认/删除提升默认、
+// 导出含明文 Key、导入去重与默认覆盖、额度透传。
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { once } from 'node:events'
+import express from 'express'
+import { createAiModelConfigRouter } from './aiModelStore.js'
+
+function makeConfigManager(models) {
+  // 空列表要带 modelsSeeded=true：否则 resolveModels 会回落内置默认模型（与真实配置一致）
+  let raw = { models: structuredClone(models), ...(models.length === 0 ? { modelsSeeded: true } : {}) }
+  return {
+    get raw() { return raw },
+    async readRawConfigFile() { return structuredClone(raw) },
+    async writeRawConfigFile(obj) { raw = structuredClone(obj) },
+  }
+}
+
+async function startUpstream() {
+  const seenAuth = []
+  const server = http.createServer((req, res) => {
+    let body = ''
+    req.on('data', (c) => { body += c })
+    req.on('end', () => {
+      seenAuth.push(req.headers.authorization || '')
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }))
+    })
+  })
+  server.listen(0)
+  await once(server, 'listening')
+  return { server, port: server.address().port, seenAuth }
+}
+
+async function startApp(configManager) {
+  const app = express()
+  app.use(express.json())
+  app.use('/api', createAiModelConfigRouter({ configManager }))
+  const server = app.listen(0)
+  await once(server, 'listening')
+  const base = `http://127.0.0.1:${server.address().port}`
+  return { server, base }
+}
+
+test('列表脱敏 + 编辑留空保 Key + 测试取回存储 Key', async () => {
+  const upstream = await startUpstream()
+  const configManager = makeConfigManager([
+    {
+      id: 'm-a', name: 'Model A', baseURL: `http://127.0.0.1:${upstream.port}/v1`,
+      model: 'a', apiKey: 'sk-1234567890abcdef', isDefault: true,
+    },
+  ])
+  const { server, base } = await startApp(configManager)
+  try {
+    const list = await (await fetch(`${base}/api/ai-model/models/saved`)).json()
+    assert.equal(list.models.length, 1)
+    const m = list.models[0]
+    assert.equal(typeof m.id, 'number')
+    assert.equal(m.apiKeyMasked, 'sk-123****cdef')
+    assert.equal(m.displayName, 'Model A')
+    assert.equal(m.isDefault, true)
+
+    // 编辑：apiKey 留空不覆盖；改显示名生效
+    const put = await fetch(`${base}/api/ai-model/models/${m.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: `http://127.0.0.1:${upstream.port}/v1`, modelName: 'a', displayName: 'Renamed', apiKey: '' }),
+    })
+    assert.equal(put.status, 200)
+    assert.equal(configManager.raw.models[0].name, 'Renamed')
+    assert.equal(configManager.raw.models[0].apiKey, 'sk-1234567890abcdef')
+
+    // 测试已保存模型：用配置里存的 Key 打通本地假上游
+    const testRes = await (await fetch(`${base}/api/ai-model/models/${m.id}/test`, { method: 'POST' })).json()
+    assert.equal(testRes.ok, true)
+    assert.equal(upstream.seenAuth.at(-1), 'Bearer sk-1234567890abcdef')
+  } finally {
+    server.close(); upstream.server.close()
+  }
+})
+
+test('复制不抢默认；设默认；删除默认时提升剩余第一个', async () => {
+  const configManager = makeConfigManager([
+    { id: 'm-a', name: 'A', baseURL: 'https://a.example/v1', model: 'a', apiKey: 'ka', isDefault: true },
+    { id: 'm-b', name: 'B', baseURL: 'https://b.example/v1', model: 'b', apiKey: 'kb', isDefault: false },
+  ])
+  const { server, base } = await startApp(configManager)
+  try {
+    const list = await (await fetch(`${base}/api/ai-model/models/saved`)).json()
+    const a = list.models.find(x => x.displayName === 'A')
+    const b = list.models.find(x => x.displayName === 'B')
+
+    const copy = await (await fetch(`${base}/api/ai-model/models/${a.id}/copy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'A 副本' }),
+    })).json()
+    assert.ok(copy.id)
+    assert.equal(configManager.raw.models.length, 3)
+    assert.equal(configManager.raw.models.filter(x => x.isDefault).length, 1)
+    assert.equal(configManager.raw.models.find(x => x.id === 'm-a').isDefault, true)
+
+    await fetch(`${base}/api/ai-model/models/${b.id}/default`, { method: 'POST' })
+    assert.equal(configManager.raw.models.find(x => x.id === 'm-b').isDefault, true)
+    assert.equal(configManager.raw.models.find(x => x.id === 'm-a').isDefault, false)
+
+    const del = await (await fetch(`${base}/api/ai-model/models/${b.id}`, { method: 'DELETE' })).json()
+    assert.ok(del.defaultId)
+    assert.equal(configManager.raw.models.filter(x => x.isDefault).length, 1)
+    assert.equal(configManager.raw.models.filter(x => x.isDefault)[0].id, 'm-a')
+  } finally {
+    server.close()
+  }
+})
+
+test('导出含明文 Key；导入去重并尊重 isDefault；额度接口透传 supported', async () => {
+  const configManager = makeConfigManager([
+    { id: 'm-a', name: 'A', baseURL: 'https://a.example/v1', model: 'a', apiKey: 'ka', isDefault: true },
+  ])
+  const { server, base } = await startApp(configManager)
+  try {
+    const exp = await (await fetch(`${base}/api/ai-model/models/export`)).json()
+    assert.equal(exp.version, 1)
+    assert.equal(exp.models[0].apiKey, 'ka')
+    assert.equal(exp.models[0].endpoint, 'https://a.example/v1')
+
+    const imp = await (await fetch(`${base}/api/ai-model/models/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        models: [
+          { endpoint: 'https://a.example/v1', modelName: 'a', displayName: 'A', apiKey: 'ka' }, // 重复
+          { endpoint: 'https://c.example/v1', modelName: 'c', displayName: 'C', apiKey: 'kc', isDefault: true },
+          { endpoint: 'not-a-url', modelName: 'x' }, // 非法
+        ],
+      }),
+    })).json()
+    assert.equal(imp.imported, 1)
+    assert.equal(imp.skipped, 2)
+    assert.equal(configManager.raw.models.length, 2)
+    assert.equal(configManager.raw.models.find(x => x.name === 'C').isDefault, true)
+    assert.equal(configManager.raw.models.find(x => x.name === 'A').isDefault, false)
+
+    const list = await (await fetch(`${base}/api/ai-model/models/saved`)).json()
+    const a = list.models.find(x => x.displayName === 'A')
+    const quota = await (await fetch(`${base}/api/ai-model/models/${a.id}/quota`)).json()
+    assert.equal(quota.ok, true)
+    assert.equal(quota.supported, false)
+  } finally {
+    server.close()
+  }
+})
+
+test('新增校验 + 空列表第一条自动成为默认', async () => {
+  const configManager = makeConfigManager([])
+  const { server, base } = await startApp(configManager)
+  try {
+    const bad = await fetch(`${base}/api/ai-model/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: 'ftp://x', modelName: 'x' }),
+    })
+    assert.equal(bad.status, 400)
+
+    const created = await (await fetch(`${base}/api/ai-model/models`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: 'https://n.example/v1', modelName: 'n', displayName: 'N', apiKey: 'kn' }),
+    })).json()
+    assert.ok(created.id)
+    assert.equal(created.model.isDefault, true)
+    assert.equal(configManager.raw.models[0].isDefault, true)
+    assert.equal(configManager.raw.models[0].apiKey, 'kn')
+  } finally {
+    server.close()
+  }
+})

@@ -495,79 +495,27 @@
           <div class="settings-section">
             <div class="section-title model-section-title">
               <span>{{ $t('@42BB9:已配置模型') }}</span>
-              <button class="add-model-btn" @click="startAddModel">+ {{ $t('@42BB9:添加模型') }}</button>
             </div>
 
-            <div class="model-list">
-              <div v-if="aiModels.length === 0" class="model-empty">{{ $t('@42BB9:暂未配置模型') }}</div>
-              <div v-for="m in modelCards" :key="m.id" class="model-card">
-                <!-- 服务商 logo：与底栏「默认模型」、表单里接口地址左侧那颗是同一套图标 -->
-                <img
-                  v-if="m.logoUrl"
-                  class="model-logo"
-                  :src="m.logoUrl"
-                  alt=""
-                  width="20"
-                  height="20"
-                  @error="hideBrokenLogo"
-                />
-                <!-- 认不出的服务商（自建 / 内部端点）退成首字母砖，免得这一行左边距塌掉 -->
-                <span v-else class="model-logo model-logo--fallback" aria-hidden="true">{{ modelInitial(m.name) }}</span>
-                <div class="model-info">
-                  <div class="model-name-row">
-                    <span class="model-name">{{ m.name }}</span>
-                    <span v-if="m.isDefault" class="model-default-badge">{{ $t('@42BB9:默认') }}</span>
-                    <!-- 连通性状态：自动选择探测后才有值（检测中 / 可用 / 不可用） -->
-                    <span
-                      v-if="modelTestStates[m.id]"
-                      class="model-status"
-                      :class="`model-status--${modelTestStates[m.id]}`"
-                    >{{ modelStatusLabel(modelTestStates[m.id]) }}</span>
-                  </div>
-                  <div class="model-meta">{{ m.model }} · {{ m.baseURL }}</div>
-                </div>
-                <div class="model-actions">
-                  <button v-if="!m.isDefault" class="model-btn" @click="handleSetDefaultModel(m.id)">{{ $t('@42BB9:设为默认') }}</button>
-                  <button class="model-btn" @click="startEditModel(m)">{{ $t('@42BB9:编辑') }}</button>
-                  <button class="model-btn model-btn--danger" @click="handleDeleteModel(m.id)">{{ $t('@42BB9:删除') }}</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- 自动选择可用模型：与 ai-model-form 0.3.8 的 SavedModelList 同口径 ——
-                 定时探测默认模型，不可用时自动把默认切到第一个可用的已配置模型 -->
-            <div class="model-auto-select">
-              <div class="model-auto-select__head">
-                <span class="model-auto-select__label">{{ $t('@42BB9:自动选择可用模型') }}</span>
-                <el-switch
-                  :model-value="autoSelectModel"
-                  size="small"
-                  class="model-auto-select__switch"
-                  @change="handleAutoSelectToggle"
-                />
-              </div>
-              <span class="setting-hint-block model-auto-select__hint">
-                {{ $t('@42BB9:开启后定时检测，当前默认模型不可用时自动切换到可用模型') }}
-              </span>
-            </div>
+            <!-- 已保存模型列表：直接用 ai-model-form 包的 SavedModelList（与 demo 同一套 UI）——
+                 连通性状态、额度/余额、导入导出、复制、自动选择可用模型开关都在组件里。
+                 数据由服务端 routes/aiModelStore.js 落到 config.json（不落包中间件的内存清单）。 -->
+            <SavedModelList
+              api-base="/api/ai-model"
+              :theme="settingsTheme"
+              :locale="localeStore.currentLocale"
+              @save="handleSavedModelsChanged"
+              @delete="handleSavedModelsChanged"
+              @copy="handleSavedModelsChanged"
+              @import="handleSavedModelsChanged"
+              @set-default="handleSavedModelsChanged"
+              @auto-switch="handleAutoSwitchNotice"
+            />
 
             <!-- 默认模型失效（额度用完 / 限流）时不会再整块不可用，这里把兜底口径说清楚 -->
             <p class="setting-hint-block model-fallback-hint">
               {{ $t('@42BB9:默认模型调用失败时，会自动依次尝试其余已配置模型（最多 3 个）') }}
             </p>
-
-            <!-- 新增 / 编辑表单：使用 ai-model-form 组件 -->
-            <div v-if="editingModelId !== undefined" class="ai-model-form-wrapper">
-              <AddModelForm
-                :key="editingModelId ?? '__new__'"
-                api-base="/api/ai-model"
-                :initial="editingModelInitial"
-                :theme="settingsTheme"
-                :locale="localeStore.currentLocale"
-                @save="handleAddModelSave"
-                @cancel="cancelEditModel"
-              />
-            </div>
           </div>
 
           <!-- 智能体运行时（全局设置，CLI `g ai` 与 Web 智能体共用） -->
@@ -1131,7 +1079,7 @@ import { useGitStore } from '@/stores/gitStore'
 import { useLocaleStore } from '@/stores/localeStore'
 import ColorThemePicker from './ColorThemePicker.vue'
 import type { ColorTheme } from '@/utils/colorTheme'
-import { useConfigStore, type ModelInfo } from '@/stores/configStore'
+import { useConfigStore } from '@/stores/configStore'
 import { useToolsStore, type ToolId } from '@/stores/toolsStore'
 import { TASK_EXECUTOR_OPTIONS, type TaskExecutorId } from '@/utils/taskExecutor'
 import { AGENT_PRESET_SCOPES, builtinPresetsForScope, newAgentPresetId, type AgentPresetPrompt, type AgentPresetsByView } from '@/utils/agentPresets'
@@ -1145,11 +1093,9 @@ import TaskExecutorIcon from './TaskExecutorIcon.vue'
 import MemoryPanel from './MemoryPanel.vue'
 import SvgIcon from './SvgIcon/index.vue'
 import { type SupportLocale } from '@/locales'
-import { AddModelForm } from 'ai-model-form/client'
-import type { AiModelFormSaveData } from 'ai-model-form/client'
+import { SavedModelList } from 'ai-model-form/client'
 import 'ai-model-form/dist/ai-model-form.css'
 import { MARKDOWN_THEME_OPTIONS } from '@/utils/markdownTheme'
-import { providerLogoUrlForBaseURL, type ProviderTheme } from '@/utils/providerLogo'
 import { useThemeObserver } from '@/composables/useThemeObserver'
 import {
   DEFAULT_REPORT_INTERVAL_MS,
@@ -1303,147 +1249,39 @@ const tempEditorAutoSave = ref(false)
 // 文件树自动刷新:文件空间左侧资源管理器是否定时静默刷新(捕获编辑器/外部工具改动)
 const tempFileTreeAutoRefresh = ref(true)
 
-// AI 模型配置
-const aiModels = ref<ModelInfo[]>([])
-const editingModelId = ref<string | null | undefined>(undefined) // undefined=隐藏, null=新增, string=编辑
-
-// 模型卡片左侧的服务商 logo。取的是**实际渲染中**的主题（`data-theme`），不是
-// `configStore.theme` —— 后者是 'auto' 时按系统走，单色图标会挑错目录、浅色下白底白字。
+// AI 模型配置：列表直接用 ai-model-form 包的 SavedModelList（与 demo 同款 UI），
+// logo / 连通性状态 / 额度 / 导入导出 / 复制 / 自动切换等渲染都在组件内部，
+// 数据由服务端 routes/aiModelStore.js 落到 config.json（不依赖包中间件的内存清单）。
+// 主题取**实际渲染中**的主题（data-theme），不是 configStore.theme —— 后者为 'auto' 时
+// 按系统走，单色 logo 会挑错目录。
 const { theme: settingsTheme } = useThemeObserver()
-const modelCards = computed(() =>
-  aiModels.value.map((m) => ({
-    ...m,
-    logoUrl: providerLogoUrlForBaseURL(m.baseURL, settingsTheme.value as ProviderTheme),
-  }))
-)
 
-// CDN 上认不出的服务商（图 404）就把 img 藏掉，别留个破图图标。
-// 与 App.vue 底栏「默认模型」同一手法。
-function hideBrokenLogo(e: Event) {
-  const el = e.target as HTMLImageElement | null
-  if (el) el.style.display = 'none'
-}
-
-/** 认不出服务商时用的首字母砖（取模型名第一个字符）。 */
-function modelInitial(name: string | undefined | null): string {
-  return (typeof name === 'string' ? name.trim() : '').charAt(0) || '?'
-}
-
-// ---------------- 自动选择可用模型 ----------------
-// 口径与 ai-model-form 0.3.8 的 SavedModelList 一致：开关状态按 apiBase 存 localStorage；
-// 开启后每 60s 探测一次默认模型，不可用时并发探测其余已配置模型，把默认切到第一个可用的。
-// 探测走包中间件的 POST /api/ai-model/test（传 endpoint/modelName/apiKey 即可，不依赖它的内存清单）。
+// 自动选择可用模型：组件把开关状态记在 localStorage（key = ai-model-form-auto-select:<apiBase>）。
+// 约定默认开启：首次进入（键不存在）先写入 '1'，之后尊重用户手动关闭（'0'）。
 const AI_AUTO_SELECT_STORAGE_KEY = 'ai-model-form-auto-select:/api/ai-model'
-const AUTO_SELECT_INTERVAL_MS = 60000
-type ModelTestState = 'testing' | 'ok' | 'fail'
-const autoSelectModel = ref(false)
-const modelTestStates = ref<Record<string, ModelTestState>>({})
-let autoSelectTimer: ReturnType<typeof setInterval> | null = null
-let autoSelectChecking = false
-
-function loadAutoSelectPreference() {
+function ensureAutoSelectDefaultOn() {
   try {
-    autoSelectModel.value = localStorage.getItem(AI_AUTO_SELECT_STORAGE_KEY) === '1'
-  } catch {
-    autoSelectModel.value = false
-  }
-}
-
-function modelStatusLabel(state: ModelTestState | undefined): string {
-  if (state === 'testing') return $t('@42BB9:检测中…')
-  if (state === 'ok') return $t('@42BB9:可用')
-  if (state === 'fail') return $t('@42BB9:不可用')
-  return ''
-}
-
-function stopAutoSelectTimer() {
-  if (autoSelectTimer) {
-    clearInterval(autoSelectTimer)
-    autoSelectTimer = null
-  }
-}
-
-/** 探测单个模型连通性并更新卡片上的状态徽标（只测一次，不重试） */
-async function testModelConnectivity(m: ModelInfo): Promise<boolean> {
-  modelTestStates.value = { ...modelTestStates.value, [m.id]: 'testing' }
-  let ok = false
-  try {
-    const resp = await fetch('/api/ai-model/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoint: m.baseURL, modelName: m.model, apiKey: m.apiKey }),
-    })
-    const data = await resp.json().catch(() => ({}))
-    ok = resp.ok && data?.ok === true
-  } catch {
-    ok = false
-  }
-  // 探测期间用户关掉了开关（状态已清空）→ 别再补写一条迟到徽标
-  if (autoSelectModel.value) {
-    modelTestStates.value = { ...modelTestStates.value, [m.id]: ok ? 'ok' : 'fail' }
-  }
-  return ok
-}
-
-async function runAutoSelectCheck() {
-  if (!autoSelectModel.value || autoSelectChecking) return
-  if (!visible.value || activeTab.value !== 'ai-models') return
-  const current = aiModels.value
-  if (current.length === 0) return
-  const def = current.find(m => m.isDefault)
-  if (!def) return
-  autoSelectChecking = true
-  try {
-    const defOk = await testModelConnectivity(def)
-    if (defOk || !autoSelectModel.value) return
-    const others = aiModels.value.filter(m => m.id !== def.id)
-    if (others.length === 0) return
-    const results = await Promise.all(
-      others.map(async m => ({ model: m, ok: await testModelConnectivity(m) }))
-    )
-    const picked = results.find(r => r.ok)?.model
-    if (!picked || !autoSelectModel.value) return
-    // 探测期间用户手动换过默认 / 清空了列表 / 删掉了那个可用模型 -> 放弃这次自动切换，别覆盖人的操作
-    const latestDefault = aiModels.value.find(m => m.isDefault)
-    if (!latestDefault || latestDefault.id !== def.id) return
-    if (!aiModels.value.some(m => m.id === picked.id)) return
-    const updated = aiModels.value.map(m => ({ ...m, isDefault: m.id === picked.id }))
-    const saved = await configStore.saveModels(updated)
-    if (saved) {
-      aiModels.value = updated
-      ElMessage.success($t('@42BB9:默认模型不可用，已自动切换到 {name}', { name: picked.name || picked.model }))
+    if (localStorage.getItem(AI_AUTO_SELECT_STORAGE_KEY) === null) {
+      localStorage.setItem(AI_AUTO_SELECT_STORAGE_KEY, '1')
     }
-  } finally {
-    autoSelectChecking = false
-  }
+  } catch { /* 无痕模式等写不进去：按组件自身默认（关）运行 */ }
 }
+ensureAutoSelectDefaultOn()
 
-function syncAutoSelectTimer() {
-  stopAutoSelectTimer()
-  if (!visible.value || activeTab.value !== 'ai-models' || !autoSelectModel.value) return
-  autoSelectTimer = setInterval(() => { void runAutoSelectCheck() }, AUTO_SELECT_INTERVAL_MS)
-}
-
-function handleAutoSelectToggle(value: string | number | boolean) {
-  const next = value === true
-  autoSelectModel.value = next
+/** 组件里的增删改 / 导入 / 设默认都会直接写 config.json；刷新 store 让顶栏、底栏的默认模型标签同步 */
+async function handleSavedModelsChanged() {
   try {
-    localStorage.setItem(AI_AUTO_SELECT_STORAGE_KEY, next ? '1' : '0')
-  } catch { /* 无痕模式等写不进去就只在本次会话生效 */ }
-  if (next) {
-    syncAutoSelectTimer()
-    void runAutoSelectCheck()
-  } else {
-    stopAutoSelectTimer()
-    modelTestStates.value = {}
-  }
+    await configStore.loadConfig(true)
+  } catch { /* 刷新失败不影响列表本身（组件已拿到最新数据） */ }
 }
 
-// 对话框打开 / 切到 AI 模型 tab 时才轮询，关掉或切走就停（同包内 SavedModelList：组件在才检测）
-watch([visible, activeTab], ([isVisible, tab]) => {
-  syncAutoSelectTimer()
-  if (isVisible && tab === 'ai-models' && autoSelectModel.value) void runAutoSelectCheck()
-})
+/** 自动切换默认模型后给一条提示（组件只发事件，不弹 toast） */
+function handleAutoSwitchNotice(payload: { to?: { displayName?: string; modelName?: string } }) {
+  const name = payload?.to?.displayName || payload?.to?.modelName || ''
+  if (!name) return
+  void handleSavedModelsChanged()
+  ElMessage.success($t('@42BB9:默认模型不可用，已自动切换到 {name}', { name }))
+}
 
 // AI 智能体运行时（全局设置，立即持久化，与模型列表一样不走"保存"按钮）
 const aiMaxToolIterationsInput = ref(1000)
@@ -1682,17 +1520,10 @@ function handleAiDiffSummaryEnabledChange(value: string | number | boolean) {
   void configStore.setAiDiffSummaryEnabled(value === true)
 }
 
-const editingModelInitial = computed(() => {
-  if (editingModelId.value === null) return null
-  const m = aiModels.value.find(x => x.id === editingModelId.value)
-  if (!m) return null
-  return { endpoint: m.baseURL, modelName: m.model, displayName: m.name, apiKey: m.apiKey }
-})
-
 const hasChanges = computed(() => {
   if (activeTab.value === 'config') return true
   if (activeTab.value === 'general') {
-    return tempColorTheme.value !== initColorTheme || tempTheme.value !== initTheme || tempLocale.value !== initLocale || tempTaskExecutor.value !== initTaskExecutor || tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone || tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone || tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone || editingModelId.value !== undefined
+    return tempColorTheme.value !== initColorTheme || tempTheme.value !== initTheme || tempLocale.value !== initLocale || tempTaskExecutor.value !== initTaskExecutor || tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone || tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone || tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone
   }
   if (activeTab.value === 'git') {
     return (
@@ -1716,71 +1547,6 @@ const hasChanges = computed(() => {
   }
   return false
 })
-
-function startAddModel() {
-  editingModelId.value = null
-}
-
-function startEditModel(m: ModelInfo) {
-  editingModelId.value = m.id
-}
-
-function cancelEditModel() {
-  editingModelId.value = undefined
-}
-
-async function handleAddModelSave(data: AiModelFormSaveData) {
-  const wasAdding = editingModelId.value === null
-  const finalName = data.displayName || data.modelName
-  const autoId = wasAdding
-    ? `model-${finalName.toLowerCase().replace(/[^a-z0-9]/g, '-').slice(0, 24)}-${Date.now().toString(36)}`
-    : editingModelId.value!
-  let updated: ModelInfo[]
-  if (wasAdding) {
-    const isFirst = aiModels.value.length === 0
-    updated = [...aiModels.value, {
-      id: autoId, name: finalName, apiKey: data.apiKey,
-      baseURL: data.endpoint, model: data.modelName, isDefault: isFirst
-    }]
-  } else {
-    updated = aiModels.value.map(m =>
-      m.id === editingModelId.value
-        ? { ...m, name: finalName, apiKey: data.apiKey || m.apiKey, baseURL: data.endpoint, model: data.modelName }
-        : m
-    )
-  }
-  const ok = await configStore.saveModels(updated)
-  if (ok) {
-    aiModels.value = updated
-    const nextStates = { ...modelTestStates.value }
-    delete nextStates[autoId]
-    if (typeof editingModelId.value === 'string') delete nextStates[editingModelId.value]
-    modelTestStates.value = nextStates
-    editingModelId.value = undefined
-    ElMessage.success(wasAdding ? $t('@42BB9:已添加模型') : $t('@42BB9:已更新模型'))
-  }
-}
-
-async function handleDeleteModel(modelId: string) {
-  const updated = aiModels.value.filter(m => m.id !== modelId)
-  const ok = await configStore.saveModels(updated)
-  if (ok) {
-    aiModels.value = updated
-    const nextStates = { ...modelTestStates.value }
-    delete nextStates[modelId]
-    modelTestStates.value = nextStates
-    ElMessage.success($t('@42BB9:已删除模型'))
-  }
-}
-
-async function handleSetDefaultModel(modelId: string) {
-  const updated = aiModels.value.map(m => ({ ...m, isDefault: m.id === modelId }))
-  const ok = await configStore.saveModels(updated)
-  if (ok) {
-    aiModels.value = updated
-    ElMessage.success($t('@42BB9:已设置默认模型'))
-  }
-}
 
 // Git 设置
 const tempUserName = ref('')
@@ -1823,6 +1589,8 @@ let initWorktreeIsolation = true
 watch(() => props.modelValue, async (val) => {
   visible.value = val
   if (val) {
+    // 组件（SavedModelList）挂载时会读这个键决定自动选择开关；首开默认开启
+    ensureAutoSelectDefaultOn()
     // 打开时先强制刷新一次配置:
     // 另一个 g ui 实例(独立进程)改过的全局配置(AI 模型/主题等),
     // 本页面 configStore 里还是启动时的旧快照,不刷新就看不到对方的修改。
@@ -1852,16 +1620,12 @@ watch(() => props.modelValue, async (val) => {
     void loadExplorerMenuStatus()
     // 报告间隔同理：别的实例/控制台可能刚改过，打开时以服务端当前值为准
     void loadReportInterval()
-    aiModels.value = [...configStore.models]
-    modelTestStates.value = {}
-    loadAutoSelectPreference()
     aiMaxToolIterationsInput.value = configStore.aiMaxToolIterations
     aiMaxRequestTokensInput.value = configStore.aiMaxRequestTokens
     aiMergeTurnTimelineInput.value = configStore.aiMergeTurnTimeline
     // 预设提示词草稿：每次打开都用当前生效值重置 —— 上次「取消」丢弃的编辑
     // 不该残留到下一次打开（这里的 configStore 刚被强制刷新过，拿的是最新盘上值）
     initPresetDraft()
-    editingModelId.value = undefined
     // 加载编辑器设置
     tempEditorAutoSave.value = configStore.ui.editorAutoSave
     tempFileTreeAutoRefresh.value = configStore.ui.fileTreeAutoRefresh
@@ -2018,7 +1782,6 @@ watch(visible, async (val) => {
 })
 
 onBeforeUnmount(destroyMdThemePreview)
-onBeforeUnmount(stopAutoSelectTimer)
 
 function handleVisibleChange(val: boolean) {
   emit('update:modelValue', val)
@@ -2248,11 +2011,6 @@ async function onResetUiLayout() {
 
 // 保存设置
 async function handleSave() {  // 配置编辑 tab 单独处理
-  // 模型表单尚未保存时拦截
-  if (editingModelId.value !== undefined) {
-    ElMessage.warning($t('@42BB9:模型尚未保存，请先保存或取消模型编辑'))
-    return
-  }
   if (activeTab.value === 'config') {
     await saveConfigJson()
     return
@@ -2765,29 +2523,6 @@ async function openSystemConfigFile() {
   margin: 10px 0 0;
   line-height: 1.5;
 }
-/* 自动选择可用模型：标题行（标签 + 开关）+ 下一行说明，和上面「可滚动模型列表」同宽 */
-.model-auto-select {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 2px;
-}
-.model-auto-select__head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.model-auto-select__label {
-  font-size: var(--font-size-sm);
-  color: var(--el-text-color-regular);
-}
-.model-auto-select__switch {
-  --el-switch-on-color: var(--color-primary);
-  --el-switch-off-color: var(--el-border-color);
-}
-.model-auto-select__hint {
-  line-height: 1.5;
-}
 /* 联网搜索分区。Key 是敏感凭据：输入框给足宽度、右侧显示"可选/去申请"提示。
    标记与链接都不用"圆角 + 单 border"那种样式（用户明确不喜欢）。 */
 .web-search-provider-select {
@@ -3106,26 +2841,6 @@ async function openSystemConfigFile() {
   color: var(--color-primary);
   font-weight: 500;
 }
-/* 连通性状态徽标：探测走完才出现，用语义角色色（pending/active/done/error）区分 */
-.model-status {
-  font-size: var(--font-size-xs);
-  padding: 1px 7px;
-  border-radius: var(--radius-pill);
-  font-weight: 500;
-}
-.model-status--testing {
-  color: var(--role-pending-ink);
-  background: var(--role-pending-wash);
-}
-.model-status--ok {
-  color: var(--role-done-ink);
-  background: var(--role-done-wash);
-}
-.model-status--fail {
-  color: var(--role-error-ink);
-  background: var(--role-error-wash);
-}
-
 .model-meta {
   font-size: var(--font-size-xs);
   color: var(--el-text-color-secondary);

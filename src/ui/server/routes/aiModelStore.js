@@ -1,0 +1,492 @@
+// Copyright 2026 xz333221
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// ─────────────────────────────────────────────────────────────
+// ai-model-form 的 SavedModelList 组件（设置 → AI 模型配置的模型列表 UI）
+// 的后端适配层。
+//
+// 为什么需要这一层：
+//   包的 SavedModelList 通过 /api/ai-model/models/* 读写「已保存模型」。包自带中间件
+//   把那批模型放在进程内存 Map 里（重启即丢），而本仓库的模型真相源是
+//   ~/.zen-gitsync/config.json 的 models[]（CLI `g ai` / 各 AI 路由都从这里取）。
+//   所以这组路由挂在包中间件**之前**，接管模型 CRUD / 导入导出 / 连通性测试 / 额度：
+//     · 列表读 resolveModels(raw)（含内置默认模型），写回落 raw.models 并写盘；
+//     · 额度和连通性测试复用包的 queryModelQuota + 本仓库的 buildAiChatRequest；
+//     · 「按接口地址拉模型清单」「服务商预设」仍交给包中间件（这里不匹配就 next()）。
+//
+// 组件要求模型 id 是 number（它用 Number(id) 整理状态表），而 config.json 里的 id 是
+// 字符串（model-xxx）。这里对字符串 id 做稳定哈希得到数字 id：删除/重排别的模型时
+// 数字 id 不变，组件按 id 记的连通状态就不会错位。
+// ─────────────────────────────────────────────────────────────
+
+import express from 'express';
+import { queryModelQuota } from 'ai-model-form';
+import config from '../../../config.js';
+import { resolveModels } from '../../../config.js';
+import { buildAiChatRequest } from '../../../utils/aiEndpoint.js';
+import logger from '../utils/logger.js';
+
+const TEST_TIMEOUT_MS = 30000;
+
+function text(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function maskApiKey(apiKey) {
+  const key = text(apiKey);
+  if (!key) return '';
+  if (key.length <= 10) return '****';
+  return `${key.slice(0, 6)}****${key.slice(-4)}`;
+}
+
+/** 字符串 id → 稳定的 32 位正整数（FNV-1a）。config.json 的 id 是字符串，组件要 number。 */
+function hashId(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i += 1) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) || 1;
+}
+
+function stringIdOf(model, index) {
+  return text(model?.id) || `${text(model?.baseURL)}|${text(model?.model)}|${index}`;
+}
+
+/** 为当前模型列表生成「数字 id ↔ 下标」映射；碰撞时顺延，保证同一列表内唯一。 */
+function buildIdIndex(models) {
+  const used = new Set();
+  const byNumeric = new Map();
+  const numericIds = [];
+  models.forEach((m, idx) => {
+    let numeric = hashId(stringIdOf(m, idx));
+    while (used.has(numeric)) numeric = (numeric + 1) >>> 0 || 1;
+    used.add(numeric);
+    byNumeric.set(numeric, idx);
+    numericIds.push(numeric);
+  });
+  return { byNumeric, numericIds };
+}
+
+function modelLabelOf(model) {
+  return text(model?.name) || text(model?.model) || '未命名模型';
+}
+
+/** 对外脱敏视图：与包中间件 publicModel 同形（明文 Key / AK / SK 永不下发）。 */
+function publicModel(model, numericId) {
+  const apiKey = text(model?.apiKey);
+  return {
+    id: numericId,
+    endpoint: text(model?.baseURL),
+    modelName: text(model?.model),
+    displayName: text(model?.name) || text(model?.model),
+    apiKeyMasked: maskApiKey(apiKey),
+    hasAkSk: Boolean(text(model?.accessKeyId) && text(model?.secretAccessKey)),
+    isDefault: Boolean(model?.isDefault),
+  };
+}
+
+function listPublic(models) {
+  const { numericIds } = buildIdIndex(models);
+  return models.map((m, idx) => publicModel(m, numericIds[idx]));
+}
+
+function newStringId(displayName, models) {
+  const slug = (text(displayName) || 'model')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24) || 'model';
+  const existing = new Set(models.map(m => text(m?.id)));
+  const base = `model-${slug}-${Date.now().toString(36)}`;
+  let id = base;
+  let n = 2;
+  while (existing.has(id)) {
+    id = `${base}-${n}`;
+    n += 1;
+  }
+  return id;
+}
+
+function validateEndpoint(endpoint) {
+  try {
+    const u = new URL(endpoint);
+    if (!['http:', 'https:'].includes(u.protocol)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 连通性探测。口径与包里的 testModelConnection 保持一致（429 限流/额度、400 按错误码
+ * 区分「探活参数被拒」和「模型不可用」、401/403/404 给可读提示）。
+ */
+async function probeModel({ endpoint, modelName, apiKey, timeoutMs = TEST_TIMEOUT_MS }) {
+  let req;
+  try {
+    req = buildAiChatRequest({ baseURL: endpoint, model: modelName, apiKey });
+  } catch (err) {
+    return { ok: false, message: err?.message || String(err) };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(req.url, {
+      method: 'POST',
+      headers: req.headers,
+      body: JSON.stringify({
+        model: modelName,
+        messages: [{ role: 'user', content: 'hi' }],
+        max_tokens: 1,
+        stream: false,
+      }),
+      signal: controller.signal,
+    });
+    const raw = await res.text().catch(() => '');
+    let err = {};
+    try {
+      const parsed = raw ? JSON.parse(raw) : {};
+      if (parsed && typeof parsed.error === 'object' && parsed.error) err = parsed.error;
+      else if (parsed && typeof parsed.error === 'string') err = { message: parsed.error };
+      else err = parsed || {};
+    } catch { /* 非 JSON 错误体：下面按状态码兜底 */ }
+    const detail = typeof err?.message === 'string' ? err.message : '';
+    const code = typeof err?.code === 'string' ? err.code : '';
+
+    if (res.ok) return { ok: true, message: '连接成功', status: res.status };
+    if (res.status === 429) {
+      return { ok: false, message: `接口限流或额度不足 (429)${detail ? `：${detail}` : ''}` };
+    }
+    if (res.status === 400) {
+      const blob = `${code} ${detail}`;
+      if (/unsupported[_\s-]?model|must be called via|is not supported on this endpoint/i.test(blob)) {
+        return { ok: false, message: `模型 "${modelName}" 在该接口不可用 (400)${detail ? `：${detail}` : ''}` };
+      }
+      if (/rate.?limit|quota|throttl|too many|overload|busy|concurrenc/i.test(blob)) {
+        return { ok: false, message: `接口限流或额度不足 (400)${detail ? `：${detail}` : ''}` };
+      }
+      return { ok: true, message: '连接成功', status: 400 };
+    }
+    if (res.status === 401) return { ok: false, message: 'API Key 无效或未授权 (401)' };
+    if (res.status === 403) {
+      return { ok: false, message: `无访问权限 (403)${detail ? `：${detail}` : ''}` };
+    }
+    if (res.status === 404) {
+      return { ok: false, message: `模型 "${modelName}" 不存在 (404)` };
+    }
+    return { ok: false, message: `服务器返回错误: ${res.status}${detail ? `：${detail}` : ''}` };
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      return { ok: false, message: `连接超时 (>${Math.round(timeoutMs / 1000)}s)` };
+    }
+    return { ok: false, message: `连接失败: ${err?.message || err}` };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 创建 SavedModelList 的配置存储路由（挂载在 /api 下、包中间件之前）。
+ * @param {{ configManager?: object }} [options]
+ */
+export function createAiModelConfigRouter({ configManager = config } = {}) {
+  const router = express.Router();
+
+  /** 读原始配置 + 当前生效模型列表（内置默认模型不落盘，必须走 resolveModels） */
+  async function loadModels() {
+    const raw = await configManager.readRawConfigFile();
+    return { raw, models: resolveModels(raw) };
+  }
+
+  /** 写回模型列表；默认模型切换补一行日志，方便事后追溯"谁把默认换了" */
+  async function saveModels(raw, nextModels, prevModels) {
+    const prevDefault = prevModels.find(m => m?.isDefault) || null;
+    raw.models = nextModels;
+    if (nextModels.length === 0) raw.modelsSeeded = true;
+    await configManager.writeRawConfigFile(raw);
+    const nextDefault = nextModels.find(m => m?.isDefault) || null;
+    if ((prevDefault?.id || '') !== (nextDefault?.id || '')) {
+      logger.info(
+        `[config] 默认模型: ${prevDefault ? modelLabelOf(prevDefault) : '（未设置）'}`
+        + ` → ${nextDefault ? modelLabelOf(nextDefault) : '（未设置）'}`
+      );
+    }
+  }
+
+  const wrap = (fn) => (req, res, next) => {
+    Promise.resolve(fn(req, res, next)).catch((err) => {
+      logger.warn(`[ai-model-store] ${req.method} ${req.originalUrl} 失败: ${err?.message || err}`);
+      if (!res.headersSent) res.status(500).json({ ok: false, message: err?.message || String(err) });
+    });
+  };
+
+  // GET /ai-model/providers、GET /ai-model/models?endpoint= 留给包中间件，这里不拦。
+
+  // 模型列表（脱敏）
+  router.get('/ai-model/models/saved', wrap(async (_req, res) => {
+    const { models } = await loadModels();
+    res.json({ models: listPublic(models) });
+  }));
+
+  // 导出（含明文 Key，仅本机接口；与包中间件 export 同形）
+  router.get('/ai-model/models/export', wrap(async (_req, res) => {
+    const { models } = await loadModels();
+    res.json({
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      models: models.map(m => ({
+        endpoint: text(m?.baseURL),
+        modelName: text(m?.model),
+        displayName: text(m?.name) || text(m?.model),
+        apiKey: text(m?.apiKey),
+        ...(text(m?.accessKeyId)
+          ? { accessKeyId: text(m.accessKeyId), secretAccessKey: text(m.secretAccessKey) }
+          : {}),
+        isDefault: Boolean(m?.isDefault),
+      })),
+    });
+  }));
+
+  // 导入：按 endpoint + modelName + apiKey 去重；文件里标记 isDefault 的成为默认
+  router.post('/ai-model/models/import', express.json(), wrap(async (req, res) => {
+    const body = req.body;
+    const list = Array.isArray(body) ? body : (Array.isArray(body?.models) ? body.models : null);
+    if (!list) return res.status(400).json({ message: '导入数据格式不正确：缺少 models 数组' });
+
+    const { raw, models } = await loadModels();
+    const next = models.slice();
+    const seen = new Set(next.map(m => `${text(m?.baseURL)}\u0000${text(m?.model)}\u0000${text(m?.apiKey)}`));
+    let imported = 0;
+    let skipped = 0;
+    let madeDefault = false;
+
+    for (const item of list) {
+      if (!item || typeof item !== 'object') { skipped += 1; continue; }
+      const endpoint = text(item.endpoint);
+      const modelName = text(item.modelName);
+      if (!endpoint || !modelName || !validateEndpoint(endpoint)) { skipped += 1; continue; }
+      const apiKey = typeof item.apiKey === 'string' ? item.apiKey : '';
+      const dedupeKey = `${endpoint}\u0000${modelName}\u0000${apiKey}`;
+      if (seen.has(dedupeKey)) { skipped += 1; continue; }
+      seen.add(dedupeKey);
+
+      const displayName = text(item.displayName) || modelName;
+      const record = {
+        id: newStringId(displayName, next),
+        name: displayName,
+        baseURL: endpoint,
+        model: modelName,
+        apiKey,
+        isDefault: next.length === 0,
+      };
+      if (text(item.accessKeyId)) record.accessKeyId = text(item.accessKeyId);
+      if (text(item.secretAccessKey)) record.secretAccessKey = text(item.secretAccessKey);
+      next.push(record);
+      imported += 1;
+      if (item.isDefault === true && !madeDefault) {
+        for (const m of next) m.isDefault = m === record;
+        madeDefault = true;
+      }
+    }
+
+    if (imported > 0) await saveModels(raw, next, models);
+    const { numericIds } = buildIdIndex(next);
+    const defaultModel = next.find(m => m?.isDefault);
+    const defaultIdx = defaultModel ? next.indexOf(defaultModel) : -1;
+    res.json({
+      imported,
+      skipped,
+      defaultId: defaultIdx >= 0 ? numericIds[defaultIdx] : null,
+      models: next.map((m, idx) => publicModel(m, numericIds[idx])),
+    });
+  }));
+
+  // 新增模型
+  router.post('/ai-model/models', express.json(), wrap(async (req, res) => {
+    const { endpoint, modelName, displayName, apiKey, accessKeyId, secretAccessKey } = req.body || {};
+    const ep = text(endpoint);
+    const mn = text(modelName);
+    if (!ep || !mn) return res.status(400).json({ message: '缺少必填参数: endpoint 或 modelName' });
+    if (!validateEndpoint(ep)) return res.status(400).json({ message: '接口地址格式不正确' });
+
+    const { raw, models } = await loadModels();
+    const name = text(displayName) || mn;
+    const record = {
+      id: newStringId(name, models),
+      name,
+      baseURL: ep,
+      model: mn,
+      apiKey: typeof apiKey === 'string' ? apiKey : '',
+      isDefault: models.length === 0,
+    };
+    if (text(accessKeyId)) record.accessKeyId = text(accessKeyId);
+    if (text(secretAccessKey)) record.secretAccessKey = text(secretAccessKey);
+
+    const next = [...models, record];
+    await saveModels(raw, next, models);
+    const { numericIds } = buildIdIndex(next);
+    res.status(201).json({
+      id: numericIds[numericIds.length - 1],
+      message: '保存成功',
+      model: publicModel(record, numericIds[numericIds.length - 1]),
+    });
+  }));
+
+  // 连通性测试（新增/编辑表单里那个「测试连接」）
+  // 带明文 Key 的请求直接放给包中间件（它支持同域多协议族，如 OpenCode/Command Code）；
+  // 编辑旧模型且 Key 留空时，包中间件的内存清单里找不到这条，这里按数字 id 从
+  // config.json 取回存储的 Key 补进 body 再交给它。
+  router.post('/ai-model/test', wrap(async (req, res, next) => {
+    const body = req.body || {};
+    const explicitKey = typeof body.apiKey === 'string' && body.apiKey.trim().length > 0;
+    if (explicitKey || body.id == null) return next();
+    const { models } = await loadModels();
+    const idx = buildIdIndex(models).byNumeric.get(Number(body.id));
+    if (idx === undefined) return next();
+    req.body.apiKey = text(models[idx]?.apiKey);
+    return next();
+  }));
+
+  // 设默认
+  router.post('/ai-model/models/:id/default', wrap(async (req, res) => {
+    const { raw, models } = await loadModels();
+    const idx = buildIdIndex(models).byNumeric.get(Number(req.params.id));
+    if (idx === undefined) return res.status(404).json({ message: '模型不存在' });
+    const next = models.map((m, i) => ({ ...m, isDefault: i === idx }));
+    await saveModels(raw, next, models);
+    res.json({ id: Number(req.params.id), message: '已设为默认模型' });
+  }));
+
+  // 复制一份配置（不抢默认）
+  router.post('/ai-model/models/:id/copy', express.json(), wrap(async (req, res) => {
+    const { raw, models } = await loadModels();
+    const idx = buildIdIndex(models).byNumeric.get(Number(req.params.id));
+    if (idx === undefined) return res.status(404).json({ message: '模型不存在' });
+    const source = models[idx];
+    const bodyName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+    const displayName = bodyName || `${modelLabelOf(source)} 副本`;
+    const clone = {
+      ...source,
+      id: newStringId(displayName, models),
+      name: displayName,
+      isDefault: false,
+    };
+    const next = [...models, clone];
+    await saveModels(raw, next, models);
+    const { numericIds } = buildIdIndex(next);
+    const newNumericId = numericIds[numericIds.length - 1];
+    res.status(201).json({
+      id: newNumericId,
+      message: '复制成功',
+      model: publicModel(clone, newNumericId),
+    });
+  }));
+
+  // 已保存模型连通性测试
+  router.post('/ai-model/models/:id/test', wrap(async (req, res) => {
+    const { models } = await loadModels();
+    const numericId = Number(req.params.id);
+    const idx = buildIdIndex(models).byNumeric.get(numericId);
+    if (idx === undefined) return res.status(404).json({ ok: false, message: '模型不存在' });
+    const m = models[idx];
+    const result = await probeModel({
+      endpoint: text(m?.baseURL),
+      modelName: text(m?.model),
+      apiKey: text(m?.apiKey),
+    });
+    res.json({ id: numericId, ...result });
+  }));
+
+  // 额度 / 余额（复用包的 queryModelQuota，支持 DeepSeek/OpenRouter/Moonshot/智谱/MiniMax/Kimi/OpenCode/火山套餐）
+  router.get('/ai-model/models/:id/quota', wrap(async (req, res) => {
+    const { models } = await loadModels();
+    const idx = buildIdIndex(models).byNumeric.get(Number(req.params.id));
+    if (idx === undefined) return res.status(404).json({ ok: false, message: '模型不存在' });
+    const m = models[idx];
+    const record = {
+      endpoint: text(m?.baseURL),
+      apiKey: text(m?.apiKey),
+      accessKeyId: text(m?.accessKeyId),
+      secretAccessKey: text(m?.secretAccessKey),
+    };
+    const result = await queryModelQuota(record);
+    res.json(result);
+  }));
+
+  // 编辑模型（API Key / AK / SK 留空保持原值）
+  router.put('/ai-model/models/:id', express.json(), wrap(async (req, res) => {
+    const { raw, models } = await loadModels();
+    const numericId = Number(req.params.id);
+    const idx = buildIdIndex(models).byNumeric.get(numericId);
+    if (idx === undefined) return res.status(404).json({ message: '模型不存在' });
+
+    const body = req.body || {};
+    const next = models.map((m, i) => ({ ...m }));
+    const target = next[idx];
+    if (body.endpoint !== undefined) {
+      const ep = text(body.endpoint);
+      if (!ep) return res.status(400).json({ message: '缺少必填参数: endpoint' });
+      if (!validateEndpoint(ep)) return res.status(400).json({ message: '接口地址格式不正确' });
+      target.baseURL = ep;
+    }
+    if (body.modelName !== undefined) {
+      const mn = text(body.modelName);
+      if (!mn) return res.status(400).json({ message: '缺少必填参数: modelName' });
+      target.model = mn;
+    }
+    if (body.displayName !== undefined) {
+      target.name = text(body.displayName) || text(target.model);
+    }
+    if (typeof body.apiKey === 'string' && body.apiKey.trim()) target.apiKey = body.apiKey;
+    if (typeof body.accessKeyId === 'string' && body.accessKeyId.trim()) target.accessKeyId = body.accessKeyId.trim();
+    if (typeof body.secretAccessKey === 'string' && body.secretAccessKey.trim()) target.secretAccessKey = body.secretAccessKey.trim();
+
+    await saveModels(raw, next, models);
+    res.json({ id: numericId, message: '更新成功', model: publicModel(target, numericId) });
+  }));
+
+  // 删除模型；删的是默认则把剩余第一个提升为默认
+  router.delete('/ai-model/models/:id', wrap(async (req, res) => {
+    const { raw, models } = await loadModels();
+    const numericId = Number(req.params.id);
+    const idx = buildIdIndex(models).byNumeric.get(numericId);
+    if (idx === undefined) return res.status(404).json({ message: '模型不存在' });
+
+    const wasDefault = Boolean(models[idx]?.isDefault);
+    const next = models.filter((_, i) => i !== idx).map(m => ({ ...m }));
+    if (wasDefault && next.length > 0) next[0].isDefault = true;
+    await saveModels(raw, next, models);
+
+    let defaultId = null;
+    if (next.length > 0) {
+      const { numericIds } = buildIdIndex(next);
+      const defIdx = next.findIndex(m => m?.isDefault);
+      if (defIdx >= 0) defaultId = numericIds[defIdx];
+    }
+    res.json({ message: '删除成功', defaultId });
+  }));
+
+  return router;
+}
+
+/**
+ * 注册到 app：挂在 /api 下，必须在 createAiModelMiddleware() 之前注册，
+ * 这样 /api/ai-model/models/* 的模型存储请求先由本路由处理，其余路径 next() 给包中间件。
+ */
+export function registerAiModelConfigRoutes({ app, configManager = config }) {
+  app.use('/api', createAiModelConfigRouter({ configManager }));
+}
+
+export default registerAiModelConfigRoutes;
