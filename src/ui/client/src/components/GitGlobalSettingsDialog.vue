@@ -517,6 +517,12 @@
                   <div class="model-name-row">
                     <span class="model-name">{{ m.name }}</span>
                     <span v-if="m.isDefault" class="model-default-badge">{{ $t('@42BB9:默认') }}</span>
+                    <!-- 连通性状态：自动选择探测后才有值（检测中 / 可用 / 不可用） -->
+                    <span
+                      v-if="modelTestStates[m.id]"
+                      class="model-status"
+                      :class="`model-status--${modelTestStates[m.id]}`"
+                    >{{ modelStatusLabel(modelTestStates[m.id]) }}</span>
                   </div>
                   <div class="model-meta">{{ m.model }} · {{ m.baseURL }}</div>
                 </div>
@@ -526,6 +532,23 @@
                   <button class="model-btn model-btn--danger" @click="handleDeleteModel(m.id)">{{ $t('@42BB9:删除') }}</button>
                 </div>
               </div>
+            </div>
+
+            <!-- 自动选择可用模型：与 ai-model-form 0.3.8 的 SavedModelList 同口径 ——
+                 定时探测默认模型，不可用时自动把默认切到第一个可用的已配置模型 -->
+            <div class="model-auto-select">
+              <div class="model-auto-select__head">
+                <span class="model-auto-select__label">{{ $t('@42BB9:自动选择可用模型') }}</span>
+                <el-switch
+                  :model-value="autoSelectModel"
+                  size="small"
+                  class="model-auto-select__switch"
+                  @change="handleAutoSelectToggle"
+                />
+              </div>
+              <span class="setting-hint-block model-auto-select__hint">
+                {{ $t('@42BB9:开启后定时检测，当前默认模型不可用时自动切换到可用模型') }}
+              </span>
             </div>
 
             <!-- 默认模型失效（额度用完 / 限流）时不会再整块不可用，这里把兜底口径说清楚 -->
@@ -1306,6 +1329,122 @@ function modelInitial(name: string | undefined | null): string {
   return (typeof name === 'string' ? name.trim() : '').charAt(0) || '?'
 }
 
+// ---------------- 自动选择可用模型 ----------------
+// 口径与 ai-model-form 0.3.8 的 SavedModelList 一致：开关状态按 apiBase 存 localStorage；
+// 开启后每 60s 探测一次默认模型，不可用时并发探测其余已配置模型，把默认切到第一个可用的。
+// 探测走包中间件的 POST /api/ai-model/test（传 endpoint/modelName/apiKey 即可，不依赖它的内存清单）。
+const AI_AUTO_SELECT_STORAGE_KEY = 'ai-model-form-auto-select:/api/ai-model'
+const AUTO_SELECT_INTERVAL_MS = 60000
+type ModelTestState = 'testing' | 'ok' | 'fail'
+const autoSelectModel = ref(false)
+const modelTestStates = ref<Record<string, ModelTestState>>({})
+let autoSelectTimer: ReturnType<typeof setInterval> | null = null
+let autoSelectChecking = false
+
+function loadAutoSelectPreference() {
+  try {
+    autoSelectModel.value = localStorage.getItem(AI_AUTO_SELECT_STORAGE_KEY) === '1'
+  } catch {
+    autoSelectModel.value = false
+  }
+}
+
+function modelStatusLabel(state: ModelTestState | undefined): string {
+  if (state === 'testing') return $t('@42BB9:检测中…')
+  if (state === 'ok') return $t('@42BB9:可用')
+  if (state === 'fail') return $t('@42BB9:不可用')
+  return ''
+}
+
+function stopAutoSelectTimer() {
+  if (autoSelectTimer) {
+    clearInterval(autoSelectTimer)
+    autoSelectTimer = null
+  }
+}
+
+/** 探测单个模型连通性并更新卡片上的状态徽标（只测一次，不重试） */
+async function testModelConnectivity(m: ModelInfo): Promise<boolean> {
+  modelTestStates.value = { ...modelTestStates.value, [m.id]: 'testing' }
+  let ok = false
+  try {
+    const resp = await fetch('/api/ai-model/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: m.baseURL, modelName: m.model, apiKey: m.apiKey }),
+    })
+    const data = await resp.json().catch(() => ({}))
+    ok = resp.ok && data?.ok === true
+  } catch {
+    ok = false
+  }
+  // 探测期间用户关掉了开关（状态已清空）→ 别再补写一条迟到徽标
+  if (autoSelectModel.value) {
+    modelTestStates.value = { ...modelTestStates.value, [m.id]: ok ? 'ok' : 'fail' }
+  }
+  return ok
+}
+
+async function runAutoSelectCheck() {
+  if (!autoSelectModel.value || autoSelectChecking) return
+  if (!visible.value || activeTab.value !== 'ai-models') return
+  const current = aiModels.value
+  if (current.length === 0) return
+  const def = current.find(m => m.isDefault)
+  if (!def) return
+  autoSelectChecking = true
+  try {
+    const defOk = await testModelConnectivity(def)
+    if (defOk || !autoSelectModel.value) return
+    const others = aiModels.value.filter(m => m.id !== def.id)
+    if (others.length === 0) return
+    const results = await Promise.all(
+      others.map(async m => ({ model: m, ok: await testModelConnectivity(m) }))
+    )
+    const picked = results.find(r => r.ok)?.model
+    if (!picked || !autoSelectModel.value) return
+    // 探测期间用户手动换过默认 / 清空了列表 / 删掉了那个可用模型 -> 放弃这次自动切换，别覆盖人的操作
+    const latestDefault = aiModels.value.find(m => m.isDefault)
+    if (!latestDefault || latestDefault.id !== def.id) return
+    if (!aiModels.value.some(m => m.id === picked.id)) return
+    const updated = aiModels.value.map(m => ({ ...m, isDefault: m.id === picked.id }))
+    const saved = await configStore.saveModels(updated)
+    if (saved) {
+      aiModels.value = updated
+      ElMessage.success($t('@42BB9:默认模型不可用，已自动切换到 {name}', { name: picked.name || picked.model }))
+    }
+  } finally {
+    autoSelectChecking = false
+  }
+}
+
+function syncAutoSelectTimer() {
+  stopAutoSelectTimer()
+  if (!visible.value || activeTab.value !== 'ai-models' || !autoSelectModel.value) return
+  autoSelectTimer = setInterval(() => { void runAutoSelectCheck() }, AUTO_SELECT_INTERVAL_MS)
+}
+
+function handleAutoSelectToggle(value: string | number | boolean) {
+  const next = value === true
+  autoSelectModel.value = next
+  try {
+    localStorage.setItem(AI_AUTO_SELECT_STORAGE_KEY, next ? '1' : '0')
+  } catch { /* 无痕模式等写不进去就只在本次会话生效 */ }
+  if (next) {
+    syncAutoSelectTimer()
+    void runAutoSelectCheck()
+  } else {
+    stopAutoSelectTimer()
+    modelTestStates.value = {}
+  }
+}
+
+// 对话框打开 / 切到 AI 模型 tab 时才轮询，关掉或切走就停（同包内 SavedModelList：组件在才检测）
+watch([visible, activeTab], ([isVisible, tab]) => {
+  syncAutoSelectTimer()
+  if (isVisible && tab === 'ai-models' && autoSelectModel.value) void runAutoSelectCheck()
+})
+
 // AI 智能体运行时（全局设置，立即持久化，与模型列表一样不走"保存"按钮）
 const aiMaxToolIterationsInput = ref(1000)
 // 首屏兜底值，必须与 src/cli/ai/context.js 的 REQUEST_DEFAULT_MAX_TOKENS 一致（800,000）——
@@ -1613,6 +1752,10 @@ async function handleAddModelSave(data: AiModelFormSaveData) {
   const ok = await configStore.saveModels(updated)
   if (ok) {
     aiModels.value = updated
+    const nextStates = { ...modelTestStates.value }
+    delete nextStates[autoId]
+    if (typeof editingModelId.value === 'string') delete nextStates[editingModelId.value]
+    modelTestStates.value = nextStates
     editingModelId.value = undefined
     ElMessage.success(wasAdding ? $t('@42BB9:已添加模型') : $t('@42BB9:已更新模型'))
   }
@@ -1623,6 +1766,9 @@ async function handleDeleteModel(modelId: string) {
   const ok = await configStore.saveModels(updated)
   if (ok) {
     aiModels.value = updated
+    const nextStates = { ...modelTestStates.value }
+    delete nextStates[modelId]
+    modelTestStates.value = nextStates
     ElMessage.success($t('@42BB9:已删除模型'))
   }
 }
@@ -1707,6 +1853,8 @@ watch(() => props.modelValue, async (val) => {
     // 报告间隔同理：别的实例/控制台可能刚改过，打开时以服务端当前值为准
     void loadReportInterval()
     aiModels.value = [...configStore.models]
+    modelTestStates.value = {}
+    loadAutoSelectPreference()
     aiMaxToolIterationsInput.value = configStore.aiMaxToolIterations
     aiMaxRequestTokensInput.value = configStore.aiMaxRequestTokens
     aiMergeTurnTimelineInput.value = configStore.aiMergeTurnTimeline
@@ -1870,6 +2018,7 @@ watch(visible, async (val) => {
 })
 
 onBeforeUnmount(destroyMdThemePreview)
+onBeforeUnmount(stopAutoSelectTimer)
 
 function handleVisibleChange(val: boolean) {
   emit('update:modelValue', val)
@@ -2616,6 +2765,29 @@ async function openSystemConfigFile() {
   margin: 10px 0 0;
   line-height: 1.5;
 }
+/* 自动选择可用模型：标题行（标签 + 开关）+ 下一行说明，和上面「可滚动模型列表」同宽 */
+.model-auto-select {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+.model-auto-select__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.model-auto-select__label {
+  font-size: var(--font-size-sm);
+  color: var(--el-text-color-regular);
+}
+.model-auto-select__switch {
+  --el-switch-on-color: var(--color-primary);
+  --el-switch-off-color: var(--el-border-color);
+}
+.model-auto-select__hint {
+  line-height: 1.5;
+}
 /* 联网搜索分区。Key 是敏感凭据：输入框给足宽度、右侧显示"可选/去申请"提示。
    标记与链接都不用"圆角 + 单 border"那种样式（用户明确不喜欢）。 */
 .web-search-provider-select {
@@ -2933,6 +3105,25 @@ async function openSystemConfigFile() {
   background: var(--tint-primary-12);
   color: var(--color-primary);
   font-weight: 500;
+}
+/* 连通性状态徽标：探测走完才出现，用语义角色色（pending/active/done/error）区分 */
+.model-status {
+  font-size: var(--font-size-xs);
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  font-weight: 500;
+}
+.model-status--testing {
+  color: var(--role-pending-ink);
+  background: var(--role-pending-wash);
+}
+.model-status--ok {
+  color: var(--role-done-ink);
+  background: var(--role-done-wash);
+}
+.model-status--fail {
+  color: var(--role-error-ink);
+  background: var(--role-error-wash);
 }
 
 .model-meta {
