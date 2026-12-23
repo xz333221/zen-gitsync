@@ -49,7 +49,9 @@ const {
   saveProjectPrompt,
 } = useOrchestrator()
 
-/** 与服务端 AGENT_DEFAULT_PROMPT_MAX / MAX_DEFAULT_PROMPT_CHARS 对齐（都是 4000） */
+/** g ai 默认提示词上限：与服务端 AGENT_DEFAULT_PROMPT_MAX 对齐（20000） */
+const GAI_MAX_CHARS = 20000
+/** 派发任务的提示词上限：与服务端 MAX_DEFAULT_PROMPT_CHARS 对齐（4000） */
 const MAX_CHARS = 4000
 
 // ── ⓪ 欢迎页快捷提示词来源 ───────────────────────────────
@@ -225,7 +227,7 @@ async function saveDispatch() {
           <section class="aps__card aps__card--gai">
             <div class="aps__card-head">
               <h4 class="aps__card-title">{{ $t('@AGENT:g ai 智能体的默认提示词') }}</h4>
-              <span class="aps__count">{{ gaiDraft.length }} / {{ MAX_CHARS }}</span>
+              <span class="aps__count">{{ gaiDraft.length }} / {{ GAI_MAX_CHARS }}</span>
             </div>
             <p class="aps__hint">
               {{ $t('@AGENT:只作用于 g ai 自己：每次对话都会带上（定时任务也一样）。派发出去的任务读不到这一段。') }}
@@ -235,7 +237,7 @@ async function saveDispatch() {
               v-model="gaiDraft"
               class="aps__area"
               rows="6"
-              :maxlength="MAX_CHARS"
+              :maxlength="GAI_MAX_CHARS"
               :placeholder="$t('@AGENT:例如：回答用中文；改完代码先跑一遍验证再汇报；不要动 dist 目录')"
             />
             <div class="aps__foot">

@@ -436,9 +436,9 @@ test('g ai 默认提示词：空串合法写盘(清除)；非字符串不落盘�
   }
 })
 
-test('g ai 默认提示词超长截断到 4000(手改配置写爆时兜底)', async () => {
-  await saveConfig({ defaultCommitMessage: 'test', agentDefaultPrompt: 'x'.repeat(5000) })
-  assert.equal((await readRawConfig()).agentDefaultPrompt.length, 4000)
+test('g ai 默认提示词超长截断到 20000(手改配置写爆时兜底)', async () => {
+  await saveConfig({ defaultCommitMessage: 'test', agentDefaultPrompt: 'x'.repeat(25000) })
+  assert.equal((await readRawConfig()).agentDefaultPrompt.length, 20000)
 })
 
 // src/ui/server 是 `import config from '../../config.js'`，拿的是**默认导出的对象字面量**；

@@ -220,9 +220,9 @@ export function normalizeAgentPresetPromptsByView(value) {
 }
 
 // 「g ai 智能体的默认提示词」上限。
-// 与派发预设提示词同值（4000）：两者都是"每一轮对话都会被拼进 prompt 的约束"，
-// 到这个量级已经能写下一整套规范，再长只是让每次请求都白烧一遍 token。
-const AGENT_DEFAULT_PROMPT_MAX = 4000;
+// 2 万字：模型上下文早已到百万级，4000 字连一份运维/项目规范都写不下（实测被静默截断）。
+// 只留一个防手改写爆的兜底上限，不再压缩正常使用空间。
+const AGENT_DEFAULT_PROMPT_MAX = 20000;
 
 /**
  * 规范化「g ai 智能体的默认提示词」（全局配置，跨项目共享）。
