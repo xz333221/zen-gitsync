@@ -30,6 +30,7 @@
 
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describePlatform, describeShell } from './platform.js';
 import {
   readState,
@@ -63,10 +64,16 @@ const MAX_SEEN_REQ_IDS = 500;
 
 /** 人类在飞书里发指令时，问题前给本机 agent 的上下文说明 */
 const FEISHU_HUMAN_PREFIX = '〔飞书消息 · 用户正在飞书上给你发指令（可能来自手机），你在这台机器上直接执行/回答；'
-  + '回复会原样发回飞书聊天，请尽量简洁、适合手机阅读〕';
+  + '回复会原样发回飞书聊天，请尽量简洁、适合手机阅读。'
+  + '要给用户看图片时，在回复里写 Markdown 图片 ![说明](本机图片绝对路径) 或单独一行本机图片绝对路径，'
+  + '系统会自动上传并作为飞书图片消息发出（png/jpg/jpeg/gif/webp/bmp，单张 ≤10MB，最多 5 张）〕';
 
 /** 飞书回复给人类的正文上限（超过就截断；完整内容在 g ui 会话里看） */
 const HUMAN_MAX_ANSWER_CHARS = 12000;
+/** 一条回复里最多附带几张图片（飞书一条消息一张图，多发会刷屏） */
+export const FEISHU_ANSWER_MAX_IMAGES = 5;
+/** 飞书图片上传上限（官方限制 10MB，超了会被拒） */
+export const FEISHU_ANSWER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 /** 飞书 editMessage 改写「收到，正在处理…」为最终答案时的长度上限（超过就另发一条） */
 const HUMAN_EDIT_MAX_CHARS = 3500;
 /** 提示类消息的节流窗口（同一会话同一类提示 5 秒内不重复发） */
@@ -535,6 +542,145 @@ export function formatFeishuGroupContext(items, {
     ...picked,
     '〔群聊上下文结束〕'
   ].join('\n');
+}
+
+// ── 回复里的图片：g ai 在答案里写本地图片路径 → 上传并作为飞书图片消息发出 ────────
+//
+// 飞书回复默认只能发文字（deliverHumanAnswer 之前只有 channel.send({ text })）。
+// 现在答案里出现本地图片 ![...](C:\...\a.png) 或单独一行绝对路径时，先把图片从正文
+// 摘出来（保留说明文字），文字发完后用 SDK 的 channel.send(chatId, { image: { source } })
+// 逐张上传并发送。文件不存在 / 格式不支持 / 超 10MB 的路径原样留在文字里，不丢信息。
+
+const ANSWER_IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp|bmp)$/i;
+const MD_IMAGE_RE = /!\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+const BARE_IMAGE_PATH_RE = /(?:[A-Za-z]:[\\/]|\/)[^\r\n'"<>|`]*?\.(?:png|jpe?g|gif|webp|bmp)(?![A-Za-z0-9])/gi;
+
+function stripImageTarget(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('<') && s.includes('>')) {
+    s = s.slice(1, s.indexOf('>')).trim();
+  } else {
+    // Markdown 可选标题：![alt](path "title")
+    s = s.replace(/\s+["'(][^"')]*["')]\s*$/, '').trim();
+  }
+  if (/^file:\/\//i.test(s)) {
+    try { s = fileURLToPath(s); } catch { return ''; }
+  }
+  return s;
+}
+
+function isAbsoluteLocalPath(p) {
+  if (!p) return false;
+  if (/^[A-Za-z]:[\\/]/.test(p)) return true;
+  if (p.startsWith('/')) return true;
+  if (/^\\\\[^\\]+\\[^\\]+/.test(p)) return true;
+  return false;
+}
+
+/**
+ * 找出回复里**像本地图片**的片段（Markdown 图片 / 裸路径），不碰磁盘。
+ * 返回按出现顺序排列、互不重叠的引用；代码块（```）里的示例不算。
+ */
+export function findFeishuAnswerImageRefs(answer) {
+  const text = String(answer || '');
+  if (!text) return [];
+  const fenceRanges = [];
+  for (const m of text.matchAll(/```[\s\S]*?```/g)) {
+    fenceRanges.push([m.index, m.index + m[0].length]);
+  }
+  const inFence = (i) => fenceRanges.some(([s, e]) => i >= s && i < e);
+
+  const refs = [];
+  const occupied = [];
+  for (const m of text.matchAll(MD_IMAGE_RE)) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (inFence(start)) continue;
+    const p = stripImageTarget(m[2]);
+    if (!isAbsoluteLocalPath(p) || !ANSWER_IMAGE_EXT_RE.test(p)) continue;
+    refs.push({ start, end, kind: 'markdown', raw: m[0], alt: String(m[1] || '').trim(), path: p });
+    occupied.push([start, end]);
+  }
+  for (const m of text.matchAll(BARE_IMAGE_PATH_RE)) {
+    const raw = m[0];
+    const start = m.index;
+    const end = start + raw.length;
+    if (inFence(start)) continue;
+    if (occupied.some(([s, e]) => start < e && end > s)) continue;
+    const before = start > 0 ? text[start - 1] : '';
+    // `https://…/x.png` 里的 `s:/` 长得像盘符路径：盘符前不能紧贴字母/数字
+    if (/^[A-Za-z]:[\\/]/.test(raw) && before && /[A-Za-z0-9]/.test(before)) continue;
+    // `/xxx.png` 必须处在词边界上，别把 URL（https://…/a.png）或相对路径片段当本地图
+    if (raw.startsWith('/') && before && !/[\s()[\]{}'"`,:：，。；]/.test(before)) continue;
+    if (!isAbsoluteLocalPath(raw) || !ANSWER_IMAGE_EXT_RE.test(raw)) continue;
+    refs.push({ start, end, kind: 'path', raw, alt: '', path: raw });
+    occupied.push([start, end]);
+  }
+  return refs.sort((a, b) => a.start - b.start);
+}
+
+/**
+ * 校验候选图片能不能发给飞书：文件存在、大小 0 < size <= 10MB。
+ * 通过校验的从正文里摘掉（Markdown 图片保留 alt 说明），其余保持原样。
+ * 返回 { text, images: [{ path, alt }] }，最多 max 张（去重）。
+ */
+export async function resolveFeishuAnswerImages(answer, {
+  max = FEISHU_ANSWER_MAX_IMAGES,
+  maxBytes = FEISHU_ANSWER_IMAGE_MAX_BYTES,
+  stat = (p) => fsp.stat(p)
+} = {}) {
+  const text = String(answer || '');
+  const refs = findFeishuAnswerImageRefs(text);
+  if (!refs.length) return { text, images: [] };
+
+  const accepted = [];
+  const seen = new Set();
+  for (const ref of refs) {
+    if (accepted.length >= max) break;
+    let key = ref.path;
+    try { key = path.resolve(ref.path); } catch { /* 留原串判重 */ }
+    if (seen.has(key)) continue;
+    try {
+      const st = await stat(ref.path);
+      if (!st || typeof st.isFile === 'function' && !st.isFile()) continue;
+      const size = Number(st.size) || 0;
+      if (size <= 0 || size > maxBytes) continue;
+    } catch {
+      continue;
+    }
+    seen.add(key);
+    accepted.push(ref);
+  }
+  if (!accepted.length) return { text, images: [] };
+
+  let out = '';
+  let cursor = 0;
+  for (const ref of accepted) {
+    out += text.slice(cursor, ref.start);
+    if (ref.kind === 'markdown' && ref.alt) out += ref.alt;
+    cursor = ref.end;
+  }
+  out += text.slice(cursor);
+  out = out
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { text: out, images: accepted.map((r) => ({ path: r.path, alt: r.alt })) };
+}
+
+/** 图片发送失败时给用户看的一句话原因（权限错误单独翻译，其余截断） */
+function describeImageSendFailure(err) {
+  const raw = [err?.cause?.message, err?.cause?.response?.data?.msg, err?.message]
+    .filter(Boolean)
+    .join(' ');
+  if (/99991672|im:resource/.test(raw)) {
+    return '飞书应用缺少 im:resource:upload（或 im:resource）权限，请到开放平台开通后再试';
+  }
+  if (/10\s*MB|too large|file size/i.test(raw)) return '图片超过飞书 10MB 限制';
+  return (raw || '未知错误').replace(/\s+/g, ' ').slice(0, 160);
 }
 
 export class FeishuPeerRuntime {
@@ -1256,9 +1402,7 @@ export class FeishuPeerRuntime {
     } finally {
       if (slowTimer) clearTimeout(slowTimer);
     }
-    if (answer.length > HUMAN_MAX_ANSWER_CHARS) {
-      answer = `${answer.slice(0, HUMAN_MAX_ANSWER_CHARS)}\n…（内容过长已截断，完整内容见 g ui 会话）`;
-    }
+    // 截断与图片提取都放在 deliverHumanAnswer 里做：先摘图片再截断，别让超长正文把末尾的图片路径切没
     await this.deliverHumanAnswer(chatId, ackId, answer);
   }
 
@@ -1283,24 +1427,66 @@ export class FeishuPeerRuntime {
     }
   }
 
-  /** 把答案发回飞书：短答案直接改写「收到，正在处理…」那条；长答案另发一条。 */
-  async deliverHumanAnswer(chatId, ackId, answer) {
+  /**
+   * 把答案发回飞书：短答案直接改写「收到，正在处理…」那条；长答案另发一条。
+   * 答案里的本地图片（![说明](路径) 或裸路径）会先摘出来，文字发完后逐张作为图片消息发出；
+   * 图片发送失败不会影响文字，只在末尾补一句失败原因（如缺权限）。
+   */
+  async deliverHumanAnswer(chatId, ackId, rawAnswer) {
     if (!this.channel) return;
-    const canEdit = Boolean(ackId) && typeof this.channel.editMessage === 'function';
-    if (canEdit && answer.length <= HUMAN_EDIT_MAX_CHARS) {
-      try {
-        await this.channel.editMessage(ackId, answer);
-        return;
-      } catch (err) {
-        this.log.warn?.(`[peer-feishu] 改写回执失败，改为另发: ${err?.message || err}`);
-      }
-    } else if (canEdit) {
-      try { await this.channel.editMessage(ackId, '处理完成，答案较长，见下方 ↓'); } catch {}
+    const prepared = await resolveFeishuAnswerImages(String(rawAnswer ?? ''));
+    const images = prepared.images;
+    let answer = prepared.text;
+    if (answer.length > HUMAN_MAX_ANSWER_CHARS) {
+      answer = `${answer.slice(0, HUMAN_MAX_ANSWER_CHARS)}\n…（内容过长已截断，完整内容见 g ui 会话）`;
     }
+    const canEdit = Boolean(ackId) && typeof this.channel.editMessage === 'function';
+    if (answer) {
+      let sentViaEdit = false;
+      if (canEdit && answer.length <= HUMAN_EDIT_MAX_CHARS) {
+        try {
+          await this.channel.editMessage(ackId, answer);
+          sentViaEdit = true;
+        } catch (err) {
+          this.log.warn?.(`[peer-feishu] 改写回执失败，改为另发: ${err?.message || err}`);
+        }
+      } else if (canEdit) {
+        try { await this.channel.editMessage(ackId, '处理完成，答案较长，见下方 ↓'); } catch {}
+      }
+      if (!sentViaEdit) {
+        try {
+          await this.channel.send(chatId, { text: answer });
+        } catch (err) {
+          this.log.warn?.(`[peer-feishu] 发送答案失败: ${err?.message || err}`);
+        }
+      }
+    } else if (images.length > 0 && canEdit) {
+      // 回复里只有图片：把「收到，正在处理…」改写掉，别让回执一直挂着
+      try { await this.channel.editMessage(ackId, '处理完成，图片见下方 ↓'); } catch {}
+    }
+    if (images.length > 0) {
+      await this.sendAnswerImages(chatId, images);
+    }
+  }
+
+  /** 逐张发送答案里的本地图片（SDK 负责上传拿 image_key 再发 image 消息）。 */
+  async sendAnswerImages(chatId, images) {
+    if (!this.channel || !images.length) return;
+    const failed = [];
+    for (const img of images) {
+      try {
+        await this.channel.send(chatId, { image: { source: img.path } });
+      } catch (err) {
+        failed.push({ ...img, error: err });
+        this.log.warn?.(`[peer-feishu] 发送图片失败 ${img.path}: ${err?.message || err}`);
+      }
+    }
+    if (!failed.length) return;
+    const reason = describeImageSendFailure(failed[0].error);
     try {
-      await this.channel.send(chatId, { text: answer });
+      await this.channel.send(chatId, { text: `（有 ${failed.length} 张图片发送失败：${reason}）` });
     } catch (err) {
-      this.log.warn?.(`[peer-feishu] 发送答案失败: ${err?.message || err}`);
+      this.log.warn?.(`[peer-feishu] 发送图片失败提示也失败: ${err?.message || err}`);
     }
   }
 

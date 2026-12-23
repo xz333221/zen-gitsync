@@ -108,7 +108,7 @@
       <p v-if="feishu.status?.error" class="peer-hint peer-hint--error">{{ feishu.status.error }}</p>
 
       <p class="peer-hint">
-        {{ $t('@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。') }}
+        {{ $t('@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly（要让 g ai 回发图片还需 im:resource:upload 或 im:resource），并订阅 im.message.receive_v1 事件。') }}
       </p>
       <p class="peer-hint">
         {{ $t('@PEER:现在也能用手机飞书直接给这台机器的 g ai 发指令：私聊机器人，或在群里艾特机器人，回复会发回飞书。') }}

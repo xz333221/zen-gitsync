@@ -69,7 +69,7 @@ export default {
   '@PEER:留空不限制；多个用逗号分隔': '留空不限制；多个用逗号分隔',
   '@PEER:现在也能用手机飞书直接给这台机器的 g ai 发指令：私聊机器人，或在群里艾特机器人，回复会发回飞书。': '现在也能用手机飞书直接给这台机器的 g ai 发指令：私聊机器人，或在群里艾特机器人，回复会发回飞书。',
   '@PEER:复制失败，请手动复制': '复制失败，请手动复制',
-  '@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。': '飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly，并订阅 im.message.receive_v1 事件。',
+  '@PEER:飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly（要让 g ai 回发图片还需 im:resource:upload 或 im:resource），并订阅 im.message.receive_v1 事件。': '飞书长连接由本机主动出站建立，不需要开端口，也不局限局域网。两台机器各建一个飞书自建应用，把两个机器人都拉进同一个群；权限需要 im:message:send_as_bot 与 im:message.group_at_msg.include_bot:readonly（要让 g ai 回发图片还需 im:resource:upload 或 im:resource），并订阅 im.message.receive_v1 事件。',
   '@PEER:查看创建步骤': '查看创建步骤',
   '@PEER:收起创建步骤': '收起创建步骤',
   '@PEER:每台机器各建一个飞书企业自建应用（长连接是集群模式：同一个应用多条连接时事件只随机推给其中一条），两个机器人都拉进同一个私有群。': '每台机器各建一个飞书企业自建应用（长连接是集群模式：同一个应用多条连接时事件只随机推给其中一条），两个机器人都拉进同一个私有群。',

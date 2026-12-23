@@ -51,7 +51,9 @@ const {
   extractFeishuItemImageKeys,
   extractFeishuIncomingImageKeys,
   formatFeishuGroupContext,
-  extractFeishuMessageText
+  extractFeishuMessageText,
+  findFeishuAnswerImageRefs,
+  resolveFeishuAnswerImages
 } = await import('./feishuRuntime.js');
 const { writeState, readState, ensureSelf, updateFeishu } = await import('./store.js');
 const { PEERS_FILE } = await import('../paths.js');
@@ -182,8 +184,18 @@ function makeFakeChannelFactory(group, { openId, name }) {
       getConnectionStatus() { return { state: 'connected' }; },
       async send(to, input, opts = {}) {
         assert.ok(to, '必须指定目标会话');
-        const text = String(input?.text || '');
         const messageId = `om_sent_${group.sent.length + 1}`;
+        if (input && typeof input === 'object' && 'image' in input) {
+          const source = input.image?.source;
+          if (group.failImageSend) {
+            const err = new Error(group.failImageSend);
+            err.cause = { message: group.failImageSend };
+            throw err;
+          }
+          group.sent.push({ messageId, from: openId, to: 'chat', chatId: to, type: 'image', imageSource: source });
+          return { messageId };
+        }
+        const text = String(input?.text || '');
         const mention = (opts.mentions || [])[0];
         if (!mention?.openId) {
           // 不带 @ 的消息（例如回给人类的提示/答案）：只落在会话里，不触发任何机器人事件
@@ -819,6 +831,114 @@ test('飞书指令跑得久：先回「收到，正在处理…」，到点只�
     assert.ok(group.sent.some((s) => s.from === 'ou_bot_b' && /慢任务做完了/.test(s.text)), '跑完要把结果发回飞书');
   } finally {
     await B.rt.stop();
+  }
+});
+
+test('回复里的本地图片：识别 Markdown/裸路径，只摘存在的图片，代码块与失效路径保持原样', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zen-feishu-refs-'));
+  const a = path.join(dir, 'a.png');
+  const b = path.join(dir, 'b.JPG');
+  const missing = path.join(dir, 'missing.png');
+  await fs.writeFile(a, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
+  await fs.writeFile(b, Buffer.from([0xff, 0xd8, 0xff, 1, 2]));
+  try {
+    const answer = [
+      `结果如下：`,
+      `![首页截图](<${a}>)`,
+      ``,
+      `${b}`,
+      `（同图再贴一次：![重复](${a})）`,
+      `![失效](${missing})`,
+      '```md',
+      `![示例](${a})`,
+      '```',
+      '参考 https://example.com/static/x.png 不算本地图'
+    ].join('\n');
+    const refs = findFeishuAnswerImageRefs(answer);
+    assert.deepEqual(refs.map((r) => r.path), [a, b, a, missing], '只找本地图片（失效文件此时还不知道，由下一层校验）；URL 和代码块不算');
+
+    const out = await resolveFeishuAnswerImages(answer);
+    assert.deepEqual(out.images.map((i) => i.path), [a, b], '同一路径只发一次；失效文件路径保持原样');
+    assert.ok(!out.text.includes(`![首页截图](<${a}>)`), '已发送的 Markdown 图片路径应摘掉');
+    assert.ok(!out.text.includes(b), '已发送的裸路径应摘掉');
+    assert.match(out.text, /首页截图/, 'Markdown 图片的 alt 说明保留');
+    assert.ok(out.text.includes(`![失效](${missing})`), '不存在的图片保持原始标记，不丢信息');
+    assert.ok(out.text.includes(`![示例](${a})`), '代码块里的示例不摘');
+    assert.ok(out.text.includes('https://example.com/static/x.png'), 'URL 不当成本地图片');
+
+    const limited = await resolveFeishuAnswerImages(answer, { max: 1 });
+    assert.equal(limited.images.length, 1, '超过 max 的图片不发，路径留在正文');
+
+    const tooBig = await resolveFeishuAnswerImages(answer, { maxBytes: 2 });
+    assert.equal(tooBig.images.length, 0, '超过大小上限的图片不发送');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('g ai 回复带本地图片 → 摘掉路径、文字照发，图片按飞书图片消息发出', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zen-feishu-send-img-'));
+  const img = path.join(dir, 'shot.png');
+  await fs.writeFile(img, Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9, 9]));
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  let seenQuestion = '';
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    ask: async (args) => {
+      seenQuestion = args.question;
+      return { answer: `改好了，截图如下：\n![设置页](${img})\n还有别的要看的吗？`, sessionId: 'sess-img', ms: 5 };
+    }
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '发张截图', { senderType: 'user' });
+    for (let i = 0; i < 200 && !group.sent.some((s) => s.from === 'ou_bot_b' && s.type === 'image'); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    assert.match(seenQuestion, /!\[说明\]\(本机图片绝对路径\)/, '提示词要告诉 g ai 可以贴本地图片路径');
+    const textEntry = group.sent.find((s) => s.from === 'ou_bot_b' && /改好了/.test(s.text || ''));
+    assert.ok(textEntry, '文字答案应发回');
+    assert.ok(!textEntry.text.includes(img), '本地路径不应留在飞书正文');
+    assert.match(textEntry.text, /设置页/);
+    assert.match(textEntry.text, /还有别的要看的吗/);
+    const imgEntry = group.sent.find((s) => s.from === 'ou_bot_b' && s.type === 'image');
+    assert.ok(imgEntry, '图片应以图片消息发出');
+    assert.equal(imgEntry.imageSource, img);
+    assert.equal(imgEntry.chatId, CHAT_ID);
+  } finally {
+    await B.rt.stop();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('图片上传失败（如缺 im:resource 权限）不影响文字投递，并提示失败原因', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zen-feishu-send-img-fail-'));
+  const img = path.join(dir, 'shot.png');
+  await fs.writeFile(img, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2]));
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  group.failImageSend = 'Access denied. One of the following scopes is required: [im:resource:upload, im:resource] (99991672)';
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    ask: async () => ({ answer: `图来了\n![图](${img})`, sessionId: 'sess-img-fail', ms: 5 })
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '发图', { senderType: 'user' });
+    for (let i = 0; i < 200 && !group.sent.some((s) => /图片发送失败/.test(s.text || '')); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const textEntry = group.sent.find((s) => s.from === 'ou_bot_b' && /图来了/.test(s.text || ''));
+    assert.ok(textEntry, '文字仍要送达');
+    assert.ok(!group.sent.some((s) => s.type === 'image'), '失败时不应有图片消息');
+    const note = group.sent.find((s) => /图片发送失败/.test(s.text || ''));
+    assert.ok(note, '应补一条失败说明');
+    assert.match(note.text, /1 张图片发送失败/);
+    assert.match(note.text, /im:resource:upload/);
+  } finally {
+    await B.rt.stop();
+    await fs.rm(dir, { recursive: true, force: true });
   }
 });
 
