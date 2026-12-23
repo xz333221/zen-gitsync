@@ -509,6 +509,7 @@
               @copy="handleSavedModelsChanged"
               @import="handleSavedModelsChanged"
               @set-default="handleSavedModelsChanged"
+              @reorder="handleSavedModelsChanged"
               @auto-switch="handleAutoSwitchNotice"
             />
 

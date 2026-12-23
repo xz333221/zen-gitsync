@@ -167,6 +167,41 @@ test('导出含明文 Key；导入去重并尊重 isDefault；额度接口透传
   }
 })
 
+test('重排顺序：持久化 models[] 顺序，id 非法/缺失时拒绝且不改配置', async () => {
+  const configManager = makeConfigManager([
+    { id: 'm-a', name: 'A', baseURL: 'https://a.example/v1', model: 'a', apiKey: 'ka', isDefault: true },
+    { id: 'm-b', name: 'B', baseURL: 'https://b.example/v1', model: 'b', apiKey: 'kb', isDefault: false },
+    { id: 'm-c', name: 'C', baseURL: 'https://c.example/v1', model: 'c', apiKey: 'kc', isDefault: false },
+  ])
+  const { server, base } = await startApp(configManager)
+  try {
+    const list = await (await fetch(`${base}/api/ai-model/models/saved`)).json()
+    const ids = list.models.map(m => m.id)
+    const [a, b, c] = ids
+
+    const ok = await fetch(`${base}/api/ai-model/models/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: [c, a, b] }),
+    })
+    assert.equal(ok.status, 200)
+    assert.deepEqual(configManager.raw.models.map(m => m.id), ['m-c', 'm-a', 'm-b'])
+    assert.equal(configManager.raw.models.find(m => m.id === 'm-a').isDefault, true)
+
+    for (const badIds of [[a, b], [a, b, 999999], [a, a, b], ['x', b, c]]) {
+      const bad = await fetch(`${base}/api/ai-model/models/reorder`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: badIds }),
+      })
+      assert.equal(bad.status, 400)
+    }
+    assert.deepEqual(configManager.raw.models.map(m => m.id), ['m-c', 'm-a', 'm-b'], '非法请求不能改动顺序')
+  } finally {
+    server.close()
+  }
+})
+
 test('新增校验 + 空列表第一条自动成为默认', async () => {
   const configManager = makeConfigManager([])
   const { server, base } = await startApp(configManager)

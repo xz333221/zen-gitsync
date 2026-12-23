@@ -359,6 +359,33 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
     return next();
   }));
 
+  // 保存优先级顺序（SavedModelList 拖动排序）：ids 是当前全部模型数字 id 的完整排列。
+  // config.json 的 models[] 顺序就是优先级顺序，自动切换时按数组顺序取第一个可用模型。
+  router.post('/ai-model/models/reorder', express.json(), wrap(async (req, res) => {
+    const rawIds = req.body?.ids;
+    if (!Array.isArray(rawIds)) return res.status(400).json({ message: '缺少必填参数: ids' });
+    const ids = rawIds.map((v) => Number(v));
+    if (ids.some((n) => !Number.isInteger(n))) return res.status(400).json({ message: 'ids 必须是数字数组' });
+
+    const { raw, models } = await loadModels();
+    const { byNumeric } = buildIdIndex(models);
+    const seen = new Set();
+    const next = [];
+    for (const id of ids) {
+      const idx = byNumeric.get(id);
+      if (idx === undefined || seen.has(idx)) {
+        return res.status(400).json({ message: '模型列表已变化，请刷新后重试' });
+      }
+      seen.add(idx);
+      next.push(models[idx]);
+    }
+    if (next.length !== models.length) {
+      return res.status(400).json({ message: '模型列表已变化，请刷新后重试' });
+    }
+    await saveModels(raw, next, models);
+    res.json({ ok: true, message: '排序已保存' });
+  }));
+
   // 设默认
   router.post('/ai-model/models/:id/default', wrap(async (req, res) => {
     const { raw, models } = await loadModels();
