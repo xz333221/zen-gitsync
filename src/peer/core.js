@@ -137,8 +137,10 @@ export function createInboundCore({
   async function prepareQuestion(body) {
     const question = String(body?.question || '').trim();
     const from = String(body?.from || '').trim() || 'unknown';
-    // 附在问题后面的上下文（可选；如飞书群聊最近消息）—— 原样拼给本机 agent，不参与校验/会话判断
-    const context = String(body?.context || '').trim();
+    // 附在问题后面的上下文（可选；如飞书群聊最近消息）—— 不参与校验/会话判断。
+    // 可以是字符串，也可以是异步函数：函数只在「本次会开新会话」时才调用，
+    // 已有会话续聊时连拉群历史这一步都省掉（见下方 sessionId 判定后的注释）。
+    const contextSource = body?.context;
     if (!question) {
       const err = new Error('question 不能为空');
       err.status = 400;
@@ -157,7 +159,6 @@ export function createInboundCore({
       fromName: body?.fromName,
       fromOs: body?.fromOs
     });
-    const questionForAgent = context ? `${prefix}\n${question}\n\n${context}` : `${prefix}\n${question}`;
 
     const sessionKey = `in:${from}`;
 
@@ -209,6 +210,25 @@ export function createInboundCore({
       if (resetReason !== 'busy') await clearSession(sessionKey).catch(() => {});
     }
     logger.info?.(`[peer] 收到提问 from=${from} len=${question.length}`);
+
+    // 附加上下文只在「新会话的第一问」注入一次。
+    // 以前的飞书群聊上下文每条消息都拼进来：同一个会话的会话记录里本来就留着
+    // 第一条的上下文与后续对话，再塞一遍只是把几千字重复灌进每一轮请求（用户
+    // 2026-12-23 反馈每发一条都有一大段群聊上下文）。新会话（首问 / /new 之后 /
+    // 旧会话 busy·丢失·超长换代）才需要重新给一份当下快照。
+    let contextText = '';
+    if (!sessionId && contextSource) {
+      try {
+        const raw = typeof contextSource === 'function' ? await contextSource() : contextSource;
+        contextText = String(raw || '').trim();
+      } catch (err) {
+        logger.warn?.(`[peer] 组装附加上下文失败（忽略，不影响提问）: ${err?.message || err}`);
+        contextText = '';
+      }
+    }
+    const questionForAgent = contextText
+      ? `${prefix}\n${question}\n\n${contextText}`
+      : `${prefix}\n${question}`;
 
     return { from, questionForAgent, sessionKey, sessionId };
   }

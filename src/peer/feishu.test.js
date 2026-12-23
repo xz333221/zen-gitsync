@@ -46,6 +46,10 @@ const {
   fetchFeishuBotInfo,
   setFeishuRuntime,
   fetchFeishuChatHistory,
+  fetchFeishuImageResource,
+  saveFeishuImageToFile,
+  extractFeishuItemImageKeys,
+  extractFeishuIncomingImageKeys,
   formatFeishuGroupContext,
   extractFeishuMessageText
 } = await import('./feishuRuntime.js');
@@ -218,7 +222,7 @@ async function setupTwoPeers() {
   return { selfA, selfB, peerForA, peerForB };
 }
 
-async function startRuntime(self, group, { openId, name, ask, allowedUsers, sessions, humanSlowHintMs, fetchChatHistory }) {
+async function startRuntime(self, group, { openId, name, ask, allowedUsers, sessions, humanSlowHintMs, fetchChatHistory, saveImage }) {
   const calls = [];
   const rt = new FeishuPeerRuntime({
     self,
@@ -232,6 +236,7 @@ async function startRuntime(self, group, { openId, name, ask, allowedUsers, sess
     clearSession: async (k) => { if (sessions) sessions.delete(k); },
     // 单测默认不联网拉群历史（要测上下文的用例自己传）
     fetchChatHistory: fetchChatHistory || (async () => []),
+    ...(saveImage ? { saveImage } : {}),
     ...(humanSlowHintMs !== undefined ? { humanSlowHintMs } : {}),
     log: { info: () => {}, warn: () => {} }
   });
@@ -420,6 +425,147 @@ test('群里 @ 机器人发指令：自动带上群里最近的消息当上下�
   } finally {
     await B.rt.stop();
   }
+});
+
+test('群聊上下文只在会话的第一条消息注入（续聊不再重复塞）', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  const sessions = new Map();
+  const questions = [];
+  let historyCalls = 0;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    sessions,
+    fetchChatHistory: async () => {
+      historyCalls += 1;
+      return [
+        { message_id: 'om_h1', msg_type: 'text', create_time: String(Date.now() - 5000), sender: { id: 'ou_friend' }, body: { content: JSON.stringify({ text: '周末聚餐吗' }) } }
+      ];
+    },
+    ask: async (args) => {
+      questions.push(args.question);
+      return { answer: `收到${questions.length}`, sessionId: 'sess-once', ms: 3 };
+    }
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '第一条', { senderType: 'user' });
+    for (let i = 0; i < 100 && questions.length < 1; i++) await new Promise((r) => setTimeout(r, 10));
+    group.deliver('ou_user_1', 'ou_bot_b', '第二条', { senderType: 'user' });
+    for (let i = 0; i < 100 && questions.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(questions.length, 2);
+    assert.equal(historyCalls, 1, '续聊已有群上下文，不该每条消息都重新拉群历史');
+    assert.match(questions[0], /飞书群聊上下文/);
+    assert.ok(questions[0].includes('周末聚餐吗'));
+    assert.ok(!questions[1].includes('飞书群聊上下文'), '第二条消息不再重复注入上下文');
+    assert.ok(questions[1].includes('第二条'));
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('人类直接发图片：下载到本地并把本地路径交给 g ai（read_image 可读）', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  const savedCalls = [];
+  let seen = null;
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    saveImage: async ({ messageId, fileKey }) => {
+      savedCalls.push({ messageId, fileKey });
+      return `C:/fake-ai-images/${fileKey}.png`;
+    },
+    ask: async (args) => { seen = args; return { answer: '看到图了', sessionId: 'sess-img', ms: 3 }; }
+  });
+  try {
+    await B.rt.answerHuman(
+      {
+        messageId: 'om_img_1',
+        chatId: CHAT_ID,
+        chatType: 'group',
+        senderType: 'user',
+        content: '![image](img_key_1)',
+        resources: [{ type: 'image', fileKey: 'img_key_1' }]
+      },
+      'ou_user_1',
+      '![image](img_key_1)'
+    );
+    assert.ok(seen, '带图消息应该交给本机 g ai');
+    assert.deepEqual(savedCalls, [{ messageId: 'om_img_1', fileKey: 'img_key_1' }]);
+    assert.match(seen.question, /用户发来了图片/);
+    assert.ok(seen.question.includes('C:/fake-ai-images/img_key_1.png'));
+    assert.match(seen.question, /read_image/);
+    assert.ok(!seen.question.includes('![image]'), '图片 markdown 占位不该原样甩给模型');
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('群聊上下文里的图片也下载到本地，并在上下文里标出路径', async () => {
+  const { selfB } = await setupTwoPeers();
+  const group = createFakeGroup();
+  const savedCalls = [];
+  let seen = null;
+  const now = Date.now();
+  const B = await startRuntime(selfB, group, {
+    openId: 'ou_bot_b',
+    name: 'botB',
+    saveImage: async ({ messageId, fileKey }) => {
+      savedCalls.push({ messageId, fileKey });
+      return `C:/fake-ai-images/${fileKey}.jpg`;
+    },
+    fetchChatHistory: async () => ([
+      { message_id: 'om_now', msg_type: 'text', create_time: String(now), sender: { id: 'ou_user_1' }, body: { content: JSON.stringify({ text: '@_user_1 看下这张图' }) }, mentions: [{ key: '@_user_1', name: 'xz服务器' }] },
+      { message_id: 'om_bot_img', msg_type: 'image', create_time: String(now - 1000), sender: { id: 'ou_bot_b' }, body: { content: JSON.stringify({ image_key: 'img_bot' }) } },
+      { message_id: 'om_img', msg_type: 'image', create_time: String(now - 2000), sender: { id: 'ou_user_1' }, body: { content: JSON.stringify({ image_key: 'img_hist' }) } },
+      { message_id: 'om_post', msg_type: 'post', create_time: String(now - 3000), sender: { id: 'ou_friend' }, body: { content: JSON.stringify({ zh_cn: { content: [[{ tag: 'text', text: '看图' }, { tag: 'img', image_key: 'img_in_post' }]] } }) } }
+    ]),
+    ask: async (args) => { seen = args; return { answer: 'ok', sessionId: 'sess-img-ctx', ms: 3 }; }
+  });
+  try {
+    group.deliver('ou_user_1', 'ou_bot_b', '看下刚才的图', { senderType: 'user' });
+    for (let i = 0; i < 100 && !seen; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.ok(seen);
+    // 机器人自己发的图片不下载；用户图片与富文本里的图片都下载
+    assert.deepEqual(savedCalls.map((c) => c.fileKey), ['img_hist', 'img_in_post']);
+    assert.ok(seen.question.includes('[图片路径: C:/fake-ai-images/img_hist.jpg]'));
+    assert.ok(seen.question.includes('[图片路径: C:/fake-ai-images/img_in_post.jpg]'));
+    assert.match(seen.question, /read_image/);
+  } finally {
+    await B.rt.stop();
+  }
+});
+
+test('fetchFeishuImageResource / saveFeishuImageToFile：换 token 拉资源并按魔数落盘', async () => {
+  const calls = [];
+  const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  const fakeFetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes('tenant_access_token')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, tenant_access_token: 't-img', expire: 7200 }) };
+    }
+    return { ok: true, status: 200, headers: { get: () => 'image/jpeg' }, arrayBuffer: async () => jpeg };
+  };
+  const res = await fetchFeishuImageResource({ appId: 'cli_img_test', appSecret: 'sec', messageId: 'om_a', fileKey: 'img_key_a', fetchFn: fakeFetch });
+  assert.equal(res.buffer.length, jpeg.length);
+  assert.match(calls[1], /\/open-apis\/im\/v1\/messages\/om_a\/resources\/img_key_a\?type=image$/);
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'zen-feishu-img-'));
+  try {
+    const file = await saveFeishuImageToFile({ appId: 'cli_img_test', appSecret: 'sec', messageId: 'om_a', fileKey: 'img_key_a', dir, fetchFn: fakeFetch });
+    assert.ok(file.endsWith('.jpg'), `按魔数应识别为 .jpg，实际：${file}`);
+    assert.equal((await fs.readFile(file)).length, jpeg.length);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+
+  // 解析工具：图片 / 富文本 / SDK resources
+  assert.deepEqual(extractFeishuItemImageKeys({ msg_type: 'image', body: { content: JSON.stringify({ image_key: 'k1' }) } }), ['k1']);
+  assert.deepEqual(extractFeishuItemImageKeys({ msg_type: 'post', body: { content: JSON.stringify({ zh_cn: { content: [[{ tag: 'img', image_key: 'k2' }, { tag: 'img', image_key: 'k3' }]] } }) } }), ['k2', 'k3']);
+  assert.deepEqual(extractFeishuIncomingImageKeys({ content: '![image](k4)', resources: [{ type: 'image', fileKey: 'k4' }] }), ['k4']);
+  assert.deepEqual(extractFeishuIncomingImageKeys({ content: '![image](k5)' }), ['k5']);
 });
 
 test('单聊不发群聊上下文（群历史只在群聊里拉）', async () => {
