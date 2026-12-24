@@ -38,7 +38,7 @@ import { TASK_EXECUTOR_OPTIONS, taskExecutorName, type TaskExecutorId } from '@/
 import TaskExecutorIcon from '@components/TaskExecutorIcon.vue'
 
 const configStore = useConfigStore()
-const { availability, dispatchTarget, executorModelText, executorModelTitle } = useTaskExecutorSelection()
+const { availability, dispatchTarget, noExecutorInstalled, executorModelText, executorModelTitle } = useTaskExecutorSelection()
 
 const list = computed<TaskExecutorId[]>(() => configStore.ui.dispatchExecutorPriority)
 const proactive = computed(() => configStore.ui.agentProactiveDispatch)
@@ -103,13 +103,21 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
     <div class="dps__block">
       <div class="dps__block-head">
         <span class="dps__row-name">{{ $t('@AGENT:派活执行器优先级') }}</span>
-        <span v-if="list.length" class="dps__target">
-          {{ $t('@AGENT:当前会用：{name}', { name: targetName }) }}
+        <span
+          v-if="list.length"
+          class="dps__target"
+          :class="{ 'dps__target--missing': noExecutorInstalled }"
+        >
+          {{ noExecutorInstalled
+            ? $t('@AGENT:未安装执行器')
+            : $t('@AGENT:当前会用：{name}', { name: targetName }) }}
         </span>
       </div>
 
       <p v-if="!list.length" class="dps__empty">
-        {{ $t('@AGENT:还没排优先级 —— 派活沿用下拉里选中的那个执行器。') }}
+        {{ noExecutorInstalled
+          ? $t('@WORKBENCH:未检测到本地可用的 CLI 执行器，无法派发任务')
+          : $t('@AGENT:还没排优先级 —— 派活沿用下拉里选中的那个执行器。') }}
       </p>
 
       <ul v-else class="dps__list">
@@ -180,7 +188,9 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
       </el-dropdown>
 
       <p class="dps__foot">
-        {{ $t('@AGENT:派活时从列表头开始，挑第一个本机已安装的执行器；一个都没装就沿用下拉里的选择。') }}
+        {{ noExecutorInstalled
+          ? $t('@WORKBENCH:未检测到本地可用的 CLI 执行器，无法派发任务')
+          : $t('@AGENT:派活时从列表头开始，挑第一个本机已安装的执行器；一个都没装就沿用下拉里的选择。') }}
       </p>
     </div>
   </section>
@@ -288,6 +298,11 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 55%;
+}
+
+.dps__target--missing {
+  color: var(--role-error-ink, var(--color-danger));
+  background: color-mix(in srgb, var(--role-error-ink, var(--color-danger)) 10%, transparent);
 }
 
 .dps__empty {

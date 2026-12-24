@@ -26,7 +26,7 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, defineComponent, h } from 'vue'
 import { $t } from '@/lang/static'
 import { ElIcon } from 'element-plus'
-import { LoaderCircle as Loading } from 'kubai-icons-vue/line'
+import { LoaderCircle as Loading, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
 import type { PresetQuestion, FileSpaceOption } from 'zen-ai-chat-ui'
 import 'zen-ai-chat-ui/style.css'
@@ -99,7 +99,7 @@ const configStore = useConfigStore()
 const gitStore = useGitStore()
 // 派发执行器：配了优先级就按链上第一个"已安装"的算（ui.dispatchExecutorPriority），
 // 否则沿用与工作台指令栏 / 看板卡片共用的那份全局选择（ui.lastTaskExecutor）。
-const { dispatchTarget, hasPriority, priority } = useTaskExecutorSelection()
+const { dispatchTarget, hasPriority, priority, noExecutorInstalled } = useTaskExecutorSelection()
 // 底栏只读态的 title：把整条链摊开，面板窄的时候不至于挤成一行
 const priorityChainTitle = computed(() =>
   priority.value.map(id => taskExecutorName(id)).join(' → ')
@@ -952,6 +952,10 @@ defineExpose({
             <p v-if="engineCantDispatch" class="agent-dispatch-notice">
               {{ $t('@WORKBENCH:当前引擎「{name}」只能对话，不能派发任务 —— 切到内置 g ai 才能派活', { name: agentEngineName(displayEngine) }) }}
             </p>
+            <p v-else-if="noExecutorInstalled" class="agent-dispatch-notice agent-dispatch-notice--warn" role="status">
+              <el-icon class="agent-dispatch-notice-icon"><Warning /></el-icon>
+              <span>{{ $t('@WORKBENCH:未检测到本地可用的 CLI 执行器，无法派发任务') }}</span>
+            </p>
             <template v-else>
               <span class="agent-dispatch-label">{{ $t('@WORKBENCH:派发执行器') }}</span>
               <TaskExecutorPicker
@@ -1234,6 +1238,23 @@ defineExpose({
 .agent-dispatch-notice {
   margin: 0;
   color: var(--text-meta);
+}
+
+/* 本机一个执行器都没装：用警示胶囊说清原因，别把一个跑不了的默认名摆出来 */
+.agent-dispatch-notice--warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-warning, var(--color-warning-light)) 32%, transparent);
+  background: color-mix(in srgb, var(--color-warning, var(--color-warning-light)) 8%, transparent);
+  color: color-mix(in srgb, var(--color-warning, var(--color-warning-light)) 75%, var(--text-primary));
+  border-radius: var(--radius-pill, 999px);
+}
+
+.agent-dispatch-notice-icon {
+  flex: none;
+  font-size: var(--font-size-sm);
 }
 
 /* ── 本轮用时：钉在气泡头部右端（与「g ai」那一行同排） ──────────────

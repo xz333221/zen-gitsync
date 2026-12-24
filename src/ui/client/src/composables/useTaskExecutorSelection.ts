@@ -69,6 +69,15 @@ export function useTaskExecutorSelection() {
   )
 
   /**
+   * 本机检测跑完过没有（/api/check-tools 至少成功回来一次）。
+   *
+   * 只有它也为 true 时，「hasAnyExecutor === false」才能翻译成"本机没装执行器"——
+   * 否则首屏探测还没回来就会先闪一句假的"未安装"，用户会以为配置丢了。
+   */
+  const availabilityKnown = computed(() => toolsStore.lastCheckedAt != null)
+  const noExecutorInstalled = computed(() => availabilityKnown.value && !hasAnyExecutor.value)
+
+  /**
    * 界面上显示 / 派发真正用的那个：上次用过 →（它没装的话）任一可用的。
    *
    * 回落是**纯计算**，不写回 selected：卸载了 claude 是一次性的环境状态，
@@ -131,6 +140,8 @@ export function useTaskExecutorSelection() {
     dispatchTarget,
     availability,
     hasAnyExecutor,
+    availabilityKnown,
+    noExecutorInstalled,
     choose,
     executorModelText,
     executorModelTitle,

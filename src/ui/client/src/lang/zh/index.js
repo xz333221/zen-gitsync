@@ -2876,6 +2876,7 @@ export default {
   '@AGENT:按优先级': '按优先级',
   '@AGENT:按派发优先级挑选（{chain}）': '按派发优先级挑选（{chain}）',
   '@AGENT:按优先级挑，去「设置」里调整': '按优先级挑，去「设置」里调整',
+  '@AGENT:未安装执行器': '未安装执行器',
   // @AGENT: file end (追加: 派发设置)
   // @SCHED: file path: components/SchedulePanel.vue, utils/scheduleApi.ts
   '@SCHED:新建任务': '新建任务',

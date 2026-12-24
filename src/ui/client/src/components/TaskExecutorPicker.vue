@@ -32,7 +32,7 @@
 -->
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { ArrowDown, Check } from 'kubai-icons-vue/line'
+import { ArrowDown, Check, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import { $t } from '@/lang/static'
 import TaskExecutorIcon from '@components/TaskExecutorIcon.vue'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
@@ -52,10 +52,12 @@ const props = defineProps<{
   value?: TaskExecutorId
 }>()
 
-const { active, availability, choose, executorModelText, executorModelTitle } = useTaskExecutorSelection()
+const { active, availability, noExecutorInstalled, choose, executorModelText, executorModelTitle } = useTaskExecutorSelection()
 
 /** 界面上该显示哪个：只读且指定了就用指定的（= dispatchTarget），否则沿用共享的 active */
 const displayed = computed<TaskExecutorId>(() => (props.readonly && props.value ? props.value : active.value))
+/** 本机一个执行器都没装：不能再把回落出来的默认名（Claude Code）摆出来，那会让人以为它真能跑 */
+const noneAvailable = computed(() => noExecutorInstalled.value)
 const toolsStore = useToolsStore()
 
 // 进页面就拉一次模型；store 内部有 TTL 缓存 + 并发去重，本组件在多处实例化也只请求一次
@@ -66,29 +68,33 @@ onMounted(() => { void toolsStore.fetchExecutorModels() })
 
 /** 主按钮 title：入口自己的说明 + 当前模型，不进下拉也知道这活是哪个模型跑的 */
 function btnTitle(): string {
+  if (noneAvailable.value) return $t('@WORKBENCH:未检测到本地可用的 CLI 执行器，无法派发任务')
   return [props.title, executorModelTitle(displayed.value)].filter(Boolean).join(' · ')
 }
 </script>
 
 <template>
   <!-- 只读态：不是禁用下拉，而是**根本不是下拉** —— 禁用态的下拉点开是空的，更像坏了 -->
-  <span v-if="readonly" class="tep tep--static">
+  <span v-if="readonly" class="tep tep--static" :class="{ 'tep--missing': noneAvailable }">
     <span class="tep__btn" :title="btnTitle()" :aria-label="$t('@WORKBENCH:任务执行器')">
-      <TaskExecutorIcon :executor="displayed" class="tep__btn-icon" />
-      <span class="tep__btn-name">{{ taskExecutorName(displayed) }}</span>
-      <span class="tep__btn-tag">{{ $t('@AGENT:按优先级') }}</span>
+      <el-icon v-if="noneAvailable" class="tep__btn-icon"><Warning /></el-icon>
+      <TaskExecutorIcon v-else :executor="displayed" class="tep__btn-icon" />
+      <span class="tep__btn-name">{{ noneAvailable ? $t('@AGENT:未安装执行器') : taskExecutorName(displayed) }}</span>
+      <span v-if="!noneAvailable" class="tep__btn-tag">{{ $t('@AGENT:按优先级') }}</span>
     </span>
   </span>
-  <el-dropdown v-else trigger="click" class="tep" @command="choose">
+  <el-dropdown v-else trigger="click" class="tep" :class="{ 'tep--missing': noneAvailable }" :disabled="noneAvailable" @command="choose">
     <button
       type="button"
       class="tep__btn"
       :title="btnTitle()"
       :aria-label="$t('@WORKBENCH:任务执行器')"
+      :disabled="noneAvailable"
     >
-      <TaskExecutorIcon :executor="displayed" class="tep__btn-icon" />
-      <span class="tep__btn-name">{{ taskExecutorName(displayed) }}</span>
-      <el-icon class="tep__btn-caret"><ArrowDown /></el-icon>
+      <el-icon v-if="noneAvailable" class="tep__btn-icon"><Warning /></el-icon>
+      <TaskExecutorIcon v-else :executor="displayed" class="tep__btn-icon" />
+      <span class="tep__btn-name">{{ noneAvailable ? $t('@AGENT:未安装执行器') : taskExecutorName(displayed) }}</span>
+      <el-icon v-if="!noneAvailable" class="tep__btn-caret"><ArrowDown /></el-icon>
     </button>
     <template #dropdown>
       <el-dropdown-menu>
@@ -144,6 +150,20 @@ function btnTitle(): string {
 /* 只读态：不是可点的胶囊（没有 hover 反馈，光标也不变手型），右侧挂一枚"按优先级"小签 */
 .tep--static .tep__btn { cursor: default; }
 .tep--static .tep__btn:hover { color: var(--text-secondary); border-color: var(--border-color); }
+/* 一个执行器都没装：警告图标 + 虚线胶囊，不冒充某个具体执行器 */
+.tep--missing .tep__btn,
+.tep__btn:disabled {
+  cursor: default;
+  color: var(--text-meta);
+  border-color: var(--border-color);
+  border-style: dashed;
+  background: var(--bg-container);
+}
+.tep--missing .tep__btn:hover,
+.tep__btn:disabled:hover {
+  color: var(--text-meta);
+  border-color: var(--border-color);
+}
 .tep__btn-tag {
   padding-left: 5px;
   margin-left: 1px;
