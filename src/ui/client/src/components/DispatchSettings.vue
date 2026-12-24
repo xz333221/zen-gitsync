@@ -190,21 +190,23 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 .dps {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   /* 分区之间的分隔线交给宿主（AgentPromptSettings 的 .aps__card 兄弟选择器）——
      自己画一条，放在右栏顶部会多出一条压在整个页头下面的横线 */
+  min-width: 0;
 }
 
 .dps__head {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .dps__title {
   margin: 0;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--text-primary);
 }
 
@@ -213,8 +215,8 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 .dps__empty {
   margin: 0;
   font-size: 12px;
-  line-height: 1.6;
-  color: var(--text-secondary);
+  line-height: 1.65;
+  color: var(--text-meta);
 }
 
 .dps__row,
@@ -222,57 +224,76 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   transition: background-color var(--transition-fast) var(--ease-custom);
 }
 
-.dps__row:hover,
-.dps__item:hover {
-  background: var(--bg-hover);
+.dps__row--switch {
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 14px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color-light, var(--border-color));
 }
 
 .dps__row-main {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
 }
 
 .dps__row-name {
   font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
   color: var(--text-primary);
 }
 
 .dps__row-hint {
   font-size: 12px;
-  line-height: 1.6;
-  color: var(--text-secondary);
+  line-height: 1.65;
+  color: var(--text-meta);
 }
 
 .dps__switch {
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .dps__block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .dps__block-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 10px;
+  min-height: 22px;
+  padding: 0 2px;
 }
 
 .dps__target {
-  font-size: 12px;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-meta);
+  padding: 1px 8px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--bg-subtle);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 55%;
+}
+
+.dps__empty {
+  padding: 12px 14px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-lg);
 }
 
 .dps__list {
@@ -281,20 +302,43 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--bg-subtle);
+}
+
+.dps__item {
+  padding: 8px 10px;
+  border-radius: 0;
+}
+
+.dps__item + .dps__item {
+  border-top: 1px solid var(--border-color-light, var(--border-color));
+}
+
+.dps__item:hover {
+  background: var(--bg-hover);
 }
 
 .dps__order {
-  width: 16px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--bg-panel);
+  font-size: 11px;
+  line-height: 1;
   color: var(--text-secondary);
-  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 .dps__icon {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   flex-shrink: 0;
 }
 
@@ -306,7 +350,7 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 
 .dps__model {
   font-size: 12px;
-  color: var(--text-secondary);
+  color: var(--text-meta);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -314,8 +358,8 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 
 .dps__missing {
   font-size: 11px;
-  color: var(--text-secondary);
-  opacity: 0.8;
+  color: var(--role-error-ink, var(--color-danger));
+  opacity: 0.85;
   flex-shrink: 0;
 }
 
@@ -332,13 +376,13 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-base);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-meta);
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom),
     background-color var(--transition-fast) var(--ease-custom);
@@ -354,33 +398,51 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 }
 
 .dps__act:disabled {
-  opacity: 0.35;
+  opacity: 0.3;
   cursor: not-allowed;
 }
 
+.dps__act:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
 .dps__add {
-  align-self: flex-start;
-  margin-left: 10px;
+  align-self: stretch;
+  margin: 0;
+  display: block;
 }
 
 .dps__add-btn {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  box-sizing: border-box;
   border: 1px dashed var(--border-color);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-secondary);
   font-size: 12px;
+  font-family: inherit;
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom),
-    border-color var(--transition-fast) var(--ease-custom);
+    border-color var(--transition-fast) var(--ease-custom),
+    background-color var(--transition-fast) var(--ease-custom);
 }
 
 .dps__add-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--border-color-medium);
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 45%, var(--border-color));
+  background: var(--tint-primary-04);
+}
+
+.dps__add-btn:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
 }
 
 .dps__add-item {

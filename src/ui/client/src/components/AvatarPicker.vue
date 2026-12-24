@@ -115,7 +115,8 @@ async function onFile(event: Event) {
 .avatar-picker {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
 }
 
 .avatar-row {
@@ -126,15 +127,17 @@ async function onFile(event: Event) {
 
 .avatar-preview {
   flex: 0 0 auto;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border-radius: 50%;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 22px;
+  font-size: 20px;
   line-height: 1;
+  background: var(--bg-subtle);
+  box-shadow: 0 0 0 1px var(--border-color);
 }
 
 .avatar-preview img {
@@ -145,43 +148,53 @@ async function onFile(event: Event) {
 }
 
 .avatar-text {
-  font-size: 22px;
+  font-size: 20px;
 }
 
 .avatar-empty {
-  font-size: 18px;
+  font-size: 16px;
   opacity: 0.5;
 }
 
 .avatar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .avatar-btn {
-  padding: 4px 10px;
-  font-size: 11px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-family: inherit;
   color: var(--text-primary);
   background: var(--bg-input);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   cursor: pointer;
+  transition: background-color var(--transition-fast) var(--ease-custom),
+    border-color var(--transition-fast) var(--ease-custom);
 }
 
 .avatar-btn:hover {
   background: var(--bg-hover);
+  border-color: var(--border-input-hover);
+}
+
+.avatar-btn:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
 }
 
 .avatar-btn--quiet {
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-meta);
 }
 
 .avatar-hint {
   font-size: 11px;
-  color: var(--text-secondary);
+  color: var(--text-meta);
 }
 
 .avatar-file {
@@ -190,21 +203,25 @@ async function onFile(event: Event) {
 
 .avatar-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(36px, 36px));
+  grid-template-columns: repeat(auto-fill, 32px);
   gap: 6px;
-  max-width: 460px;
-  max-height: 168px;
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 114px;
+  padding: 8px;
   overflow-y: auto;
-  padding: 2px;
+  border: 1px solid var(--border-color-light, var(--border-color));
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
 }
 
 .avatar-item {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   overflow: hidden;
   cursor: pointer;
-  background: var(--bg-subtle);
+  background: var(--bg-panel);
   border: 1px solid transparent;
   border-radius: 50%;
   transition: border-color 120ms ease, transform 120ms ease;
@@ -227,5 +244,6 @@ async function onFile(event: Event) {
 
 .avatar-item.active {
   border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--tint-primary-18);
 }
 </style>

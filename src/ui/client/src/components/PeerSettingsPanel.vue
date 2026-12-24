@@ -17,32 +17,45 @@
       </div>
 
       <div class="peer-form">
-        <label class="peer-label">{{ $t('@PEER:昵称') }}</label>
-        <input
-          v-model="self.name"
-          class="peer-input"
-          maxlength="40"
-          :placeholder="loaded ? $t('@PEER:这台电脑叫什么') : $t('@PEER:读取中…')"
-        />
+        <div class="peer-field">
+          <label class="peer-label" for="peer-self-name">{{ $t('@PEER:昵称') }}</label>
+          <input
+            id="peer-self-name"
+            v-model="self.name"
+            class="peer-input"
+            maxlength="40"
+            :placeholder="loaded ? $t('@PEER:这台电脑叫什么') : $t('@PEER:读取中…')"
+          />
+        </div>
 
-        <label class="peer-label">{{ $t('@PEER:头像') }}</label>
-        <AvatarPicker v-model="self.avatar" />
+        <div class="peer-field peer-field--port">
+          <label class="peer-label" for="peer-self-port">{{ $t('@PEER:端口') }}</label>
+          <input id="peer-self-port" v-model.number="self.port" type="number" min="1" max="65535" class="peer-input peer-input--num" />
+        </div>
 
-        <label class="peer-label">{{ $t('@PEER:端口') }}</label>
-        <input v-model.number="self.port" type="number" min="1" max="65535" class="peer-input peer-input--num" />
+        <div class="peer-field peer-field--full">
+          <span class="peer-label">{{ $t('@PEER:头像') }}</span>
+          <AvatarPicker v-model="self.avatar" />
+        </div>
 
-        <label class="peer-label">{{ $t('@PEER:允许其他机器提问') }}</label>
-        <div class="peer-switch">
-          <el-switch v-model="self.enabled" />
-          <span class="peer-hint-inline">{{ !loaded ? '—' : self.enabled ? $t('@PEER:已开启') : $t('@PEER:已关闭') }}</span>
+        <div class="peer-field peer-field--full">
+          <div class="peer-toggle-row">
+            <span class="peer-label">{{ $t('@PEER:允许其他机器提问') }}</span>
+            <div class="peer-switch">
+              <span class="peer-hint-inline">{{ !loaded ? '—' : self.enabled ? $t('@PEER:已开启') : $t('@PEER:已关闭') }}</span>
+              <el-switch v-model="self.enabled" />
+            </div>
+          </div>
         </div>
       </div>
 
       <div class="peer-token">
         <span class="peer-label">{{ $t('@PEER:令牌') }}</span>
-        <code class="peer-token-value" :title="self.token">{{ self.token || (loaded ? '—' : '…') }}</code>
-        <button class="peer-btn" type="button" @click="copyToken">{{ $t('@PEER:复制') }}</button>
-        <button class="peer-btn peer-btn--warn" type="button" @click="rotateToken">{{ $t('@PEER:重置') }}</button>
+        <div class="peer-token-row">
+          <code class="peer-token-value" :title="self.token">{{ self.token || (loaded ? '—' : '…') }}</code>
+          <button class="peer-btn" type="button" @click="copyToken">{{ $t('@PEER:复制') }}</button>
+          <button class="peer-btn peer-btn--warn" type="button" @click="rotateToken">{{ $t('@PEER:重置') }}</button>
+        </div>
       </div>
 
       <p class="peer-hint">
@@ -70,39 +83,55 @@
       </div>
 
       <div class="peer-form">
-        <label class="peer-label">{{ $t('@PEER:启用飞书连接') }}</label>
-        <div class="peer-switch">
-          <el-switch v-model="feishu.enabled" />
-          <span class="peer-hint-inline">{{ feishu.enabled ? $t('@PEER:已开启') : $t('@PEER:已关闭') }}</span>
+        <div class="peer-field peer-field--full">
+          <div class="peer-toggle-row">
+            <span class="peer-label">{{ $t('@PEER:启用飞书连接') }}</span>
+            <div class="peer-switch">
+              <span class="peer-hint-inline">{{ feishu.enabled ? $t('@PEER:已开启') : $t('@PEER:已关闭') }}</span>
+              <el-switch v-model="feishu.enabled" />
+            </div>
+          </div>
         </div>
 
-        <label class="peer-label">App ID</label>
-        <input v-model="feishu.appId" class="peer-input" placeholder="cli_xxxxxxxxxxxx" />
+        <div class="peer-field">
+          <label class="peer-label" for="peer-feishu-appid">App ID</label>
+          <input id="peer-feishu-appid" v-model="feishu.appId" class="peer-input" placeholder="cli_xxxxxxxxxxxx" />
+        </div>
 
-        <label class="peer-label">App Secret</label>
-        <input
-          v-model="feishu.appSecret"
-          class="peer-input"
-          type="password"
-          autocomplete="off"
-          :placeholder="feishu.hasSecret ? $t('@PEER:已保存（留空不修改）') : $t('@PEER:开放平台 → 凭证与基础信息')"
-        />
+        <div class="peer-field">
+          <label class="peer-label" for="peer-feishu-secret">App Secret</label>
+          <input
+            id="peer-feishu-secret"
+            v-model="feishu.appSecret"
+            class="peer-input"
+            type="password"
+            autocomplete="off"
+            :placeholder="feishu.hasSecret ? $t('@PEER:已保存（留空不修改）') : $t('@PEER:开放平台 → 凭证与基础信息')"
+          />
+        </div>
 
-        <label class="peer-label">{{ $t('@PEER:群 Chat ID') }}</label>
-        <input v-model="feishu.chatId" class="peer-input" placeholder="oc_xxxxxxxxxxxx" />
+        <div class="peer-field">
+          <label class="peer-label" for="peer-feishu-chatid">{{ $t('@PEER:群 Chat ID') }}</label>
+          <input id="peer-feishu-chatid" v-model="feishu.chatId" class="peer-input" placeholder="oc_xxxxxxxxxxxx" />
+        </div>
 
-        <label class="peer-label">{{ $t('@PEER:允许的用户 open_id') }}</label>
-        <input
-          v-model="feishu.allowedUsersText"
-          class="peer-input"
-          :placeholder="$t('@PEER:留空不限制；多个用逗号分隔')"
-        />
+        <div class="peer-field">
+          <label class="peer-label" for="peer-feishu-users">{{ $t('@PEER:允许的用户 open_id') }}</label>
+          <input
+            id="peer-feishu-users"
+            v-model="feishu.allowedUsersText"
+            class="peer-input"
+            :placeholder="$t('@PEER:留空不限制；多个用逗号分隔')"
+          />
+        </div>
       </div>
 
       <div v-if="feishu.botOpenId" class="peer-token">
         <span class="peer-label">{{ $t('@PEER:本机机器人') }}</span>
-        <code class="peer-token-value" :title="feishu.botOpenId">{{ feishu.botName || 'bot' }} · {{ feishu.botOpenId }}</code>
-        <button class="peer-btn" type="button" @click="copyBotOpenId">{{ $t('@PEER:复制') }}</button>
+        <div class="peer-token-row">
+          <code class="peer-token-value" :title="feishu.botOpenId">{{ feishu.botName || 'bot' }} · {{ feishu.botOpenId }}</code>
+          <button class="peer-btn" type="button" @click="copyBotOpenId">{{ $t('@PEER:复制') }}</button>
+        </div>
       </div>
 
       <p v-if="feishu.status?.error" class="peer-hint peer-hint--error">{{ feishu.status.error }}</p>
@@ -176,16 +205,21 @@
       <div class="peer-sec-head">
         <h3>{{ $t('@PEER:添加对端') }}</h3>
       </div>
-      <div class="peer-form">
-        <label class="peer-label">{{ $t('@PEER:地址') }}</label>
-        <input
-          v-model="draft.url"
-          class="peer-input"
-          :placeholder="`http://192.168.1.20:${defaultPort}  ·  feishu://ou_xxx`"
-        />
+      <div class="peer-form peer-form--peer">
+        <div class="peer-field">
+          <label class="peer-label" for="peer-draft-url">{{ $t('@PEER:地址') }}</label>
+          <input
+            id="peer-draft-url"
+            v-model="draft.url"
+            class="peer-input"
+            :placeholder="`http://192.168.1.20:${defaultPort}  ·  feishu://ou_xxx`"
+          />
+        </div>
 
-        <label class="peer-label">{{ $t('@PEER:令牌') }}</label>
-        <input v-model="draft.token" class="peer-input" :placeholder="$t('@PEER:对方「本机节点」里那串令牌')" />
+        <div class="peer-field">
+          <label class="peer-label" for="peer-draft-token">{{ $t('@PEER:令牌') }}</label>
+          <input id="peer-draft-token" v-model="draft.token" class="peer-input" :placeholder="$t('@PEER:对方「本机节点」里那串令牌')" />
+        </div>
       </div>
       <div class="peer-actions">
         <button class="peer-btn peer-btn--primary" type="button" :disabled="adding" @click="addPeer">
@@ -511,132 +545,229 @@ onMounted(async () => {
 .peer-panel {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px 2px 12px;
+  gap: 0;
+  padding: 0;
   color: var(--text-primary);
+  container-type: inline-size;
+  min-width: 0;
 }
 
 .peer-error {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 8px 0 4px;
-  padding: 8px 10px;
+  margin: 0 0 8px;
+  padding: 9px 12px;
   font-size: 12px;
-  color: #e5484d;
-  background: color-mix(in srgb, #e5484d 8%, transparent);
-  border-radius: 4px;
+  color: var(--role-error-ink, #e5484d);
+  background: color-mix(in srgb, var(--role-error-ink, #e5484d) 8%, transparent);
+  border-radius: var(--radius-md);
 }
 
 .peer-sec {
-  padding: 12px 0;
+  padding: 18px 0;
   border-bottom: 1px solid var(--border-color);
 }
 
+.peer-sec:first-child {
+  padding-top: 2px;
+}
+
 .peer-sec:last-child {
+  padding-bottom: 0;
   border-bottom: none;
 }
 
 .peer-sec-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
 .peer-sec-head h3 {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
 }
 
 .peer-run {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--bg-subtle);
   font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--bg-hover);
-  color: var(--text-secondary);
+  line-height: 1.6;
+  color: var(--text-meta);
+}
+
+.peer-run::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.75;
 }
 
 .peer-run.is-on {
   color: var(--role-done-ink, #3f9d5a);
+  background: color-mix(in srgb, var(--role-done-ink, #3f9d5a) 10%, transparent);
 }
 
 .peer-id {
+  padding: 1px 6px;
+  border-radius: var(--radius-base);
+  background: var(--bg-subtle);
   font-family: var(--font-mono, monospace);
   font-size: 11px;
-  color: var(--text-secondary);
+  line-height: 1.6;
+  color: var(--text-meta);
 }
 
 .peer-form {
   display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  gap: 8px 12px;
-  align-items: center;
-  max-width: 640px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px 14px;
+  align-items: start;
+}
+
+.peer-form--peer {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+}
+
+.peer-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.peer-field--full {
+  grid-column: 1 / -1;
+}
+
+@container (max-width: 420px) {
+  .peer-form,
+  .peer-form--peer {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .peer-field--full {
+    grid-column: auto;
+  }
 }
 
 .peer-label {
   font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
   color: var(--text-secondary);
 }
 
 .peer-input {
   width: 100%;
-  padding: 6px 8px;
-  font-size: 12px;
+  height: 34px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  font-size: 12.5px;
+  font-family: inherit;
   color: var(--text-primary);
   background: var(--bg-input);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   outline: none;
+  transition: border-color var(--transition-fast) var(--ease-custom),
+    box-shadow var(--transition-fast) var(--ease-custom);
+}
+
+.peer-input::placeholder {
+  color: var(--text-meta);
+}
+
+.peer-input:hover {
+  border-color: var(--border-input-hover);
 }
 
 .peer-input:focus {
-  border-color: var(--role-active-edge, var(--border-color));
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--tint-primary-12);
 }
 
 .peer-input--num {
-  max-width: 120px;
+  max-width: 140px;
+}
+
+.peer-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color-light, var(--border-color));
+}
+
+.peer-toggle-row .peer-label {
+  font-size: 12.5px;
+  color: var(--text-primary);
 }
 
 .peer-switch {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
 }
 
 .peer-token {
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   margin-top: 12px;
-  max-width: 640px;
+}
+
+.peer-token-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .peer-token-value {
   flex: 1 1 auto;
   min-width: 0;
+  height: 32px;
+  box-sizing: border-box;
+  display: block;
+  line-height: 30px;
+  padding: 0 10px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding: 5px 8px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-family: var(--font-mono, monospace);
-  background: var(--bg-input);
-  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color-light, var(--border-color));
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
 }
 
 .peer-hint {
   margin: 10px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-meta);
 }
 
 .peer-hint--error {
-  color: #e5484d;
+  color: var(--role-error-ink, #e5484d);
 }
 
 .peer-guide-toggle {
@@ -645,11 +776,12 @@ onMounted(async () => {
 
 .peer-guide {
   margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: 4px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
   background: var(--bg-subtle);
-  font-size: 11px;
-  line-height: 1.7;
+  border: 1px solid var(--border-color-light, var(--border-color));
+  font-size: 11.5px;
+  line-height: 1.75;
   color: var(--text-secondary);
 }
 
@@ -658,7 +790,7 @@ onMounted(async () => {
 }
 
 .peer-guide-link {
-  color: var(--color-primary-dark);
+  color: var(--color-primary);
   text-decoration: underline;
   white-space: nowrap;
 }
@@ -673,42 +805,51 @@ onMounted(async () => {
 }
 
 .peer-hint-inline {
-  font-size: 11px;
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  color: var(--text-meta);
 }
 
 .peer-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
-  margin-top: 12px;
+  margin-top: 14px;
 }
 
 .peer-saved {
-  font-size: 11px;
-  color: var(--role-done-ink, var(--text-secondary));
+  font-size: 11.5px;
+  color: var(--role-done-ink, var(--text-meta));
 }
 
 .peer-empty {
-  padding: 10px 0;
+  padding: 12px 14px;
   font-size: 12px;
-  color: var(--text-secondary);
+  line-height: 1.6;
+  color: var(--text-meta);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
 }
 
 .peer-list {
   margin: 0;
   padding: 0;
   list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 /* 平铺行 + hover 底色（不是卡片） */
 .peer-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 8px;
-  border-radius: 4px;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
   font-size: 12px;
+  transition: background-color var(--transition-fast) var(--ease-custom);
 }
 
 .peer-row:hover {
@@ -732,14 +873,14 @@ onMounted(async () => {
 
 .peer-avatar {
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 13px;
   background: var(--bg-subtle);
   color: var(--text-secondary);
 }
@@ -753,6 +894,7 @@ onMounted(async () => {
 
 .peer-row-name {
   flex: 0 0 auto;
+  font-size: 12.5px;
   font-weight: 500;
   max-width: 160px;
   overflow: hidden;
@@ -766,9 +908,9 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-secondary);
+  color: var(--text-meta);
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-size: 11.5px;
 }
 
 /* 纯文字（不是圆角胶囊）：系统 · 版本，宽度不够就截断，绝不换行把行撑高 */
@@ -778,53 +920,88 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-secondary);
-  font-size: 11px;
+  color: var(--text-meta);
+  font-size: 11.5px;
 }
 
 .peer-btn {
-  padding: 4px 10px;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  font-size: 12px;
+  font-family: inherit;
   color: var(--text-primary);
   background: var(--bg-input);
   border: 1px solid var(--border-color);
-  border-radius: 4px;
+  border-radius: var(--radius-md);
   cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--transition-fast) var(--ease-custom),
+    border-color var(--transition-fast) var(--ease-custom),
+    color var(--transition-fast) var(--ease-custom);
 }
 
 .peer-btn:hover {
   background: var(--bg-hover);
+  border-color: var(--border-input-hover);
+}
+
+.peer-btn:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
 }
 
 .peer-btn:disabled {
-  opacity: 0.6;
+  opacity: 0.5;
   cursor: default;
 }
 
 .peer-btn--primary {
+  height: 32px;
+  padding: 0 16px;
+  font-size: 12.5px;
+  font-weight: 500;
   color: #fff;
   background: var(--color-primary, #3b82f6);
   border-color: transparent;
 }
 
 .peer-btn--primary:hover {
-  background: var(--color-primary-dark, #2563eb);
+  background: var(--color-primary, #3b82f6);
+  border-color: transparent;
+  opacity: 0.88;
 }
 
 .peer-btn--ghost {
   background: transparent;
+  border-color: transparent;
+  color: var(--text-meta);
+  padding: 0 8px;
+}
+
+.peer-btn--ghost:hover {
+  background: var(--bg-hover);
+  border-color: transparent;
+  color: var(--text-primary);
 }
 
 /* 危险动作静息灰、hover 才红（与需求一致） */
 .peer-btn--danger,
 .peer-btn--warn {
   background: transparent;
-  color: var(--text-secondary);
+  border-color: transparent;
+  color: var(--text-meta);
+  padding: 0 8px;
 }
 
 .peer-btn--danger:hover,
 .peer-btn--warn:hover {
-  color: #e5484d;
-  border-color: #e5484d;
+  color: var(--role-error-ink, #e5484d);
+  background: color-mix(in srgb, var(--role-error-ink, #e5484d) 8%, transparent);
+  border-color: transparent;
 }
 </style>
