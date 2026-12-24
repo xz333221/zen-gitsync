@@ -1809,15 +1809,13 @@ const ctxMenuCanOpenInBrowser = computed(() => {
   return BROWSER_OPEN_EXTS.has(ext)
 })
 
-async function ctxOpenInBrowser() {
-  const node = ctxMenu.value?.node
-  closeContextMenu()
-  if (!node) return
+// 用系统默认浏览器打开一个文件：文件树右键与 HTML 预览 header 共用
+async function openPathInBrowser(filePath: string) {
   try {
     const resp = await fetch('/api/editor/open-in-browser', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: node.path }),
+      body: JSON.stringify({ path: filePath }),
     })
     const data = await resp.json()
     if (!data.success) {
@@ -1826,6 +1824,13 @@ async function ctxOpenInBrowser() {
   } catch (error: any) {
     ElMessage.error(error?.message || String(error))
   }
+}
+
+async function ctxOpenInBrowser() {
+  const node = ctxMenu.value?.node
+  closeContextMenu()
+  if (!node) return
+  await openPathInBrowser(node.path)
 }
 
 // ── 标签页右键菜单动作 ────────────────────────────────
@@ -1979,6 +1984,19 @@ const activeExt = computed(() => {
   const name = activeTabRef.value?.name ?? ''
   return name.split('.').pop()?.toLowerCase() ?? ''
 })
+
+// 预览 header 的「在浏览器中打开」：只在 HTML 预览时出现（与右键菜单同一个扩展名白名单）
+const previewCanOpenInBrowser = computed(() =>
+  showPreview.value
+  && !showMindmap.value
+  && !!activeTabRef.value
+  && BROWSER_OPEN_EXTS.has(activeExt.value)
+)
+
+function openActivePreviewInBrowser() {
+  const p = activeTabRef.value?.path
+  if (p) void openPathInBrowser(p)
+}
 
 const isPreviewable = computed(() =>
   PREVIEW_TEXT_EXTS.has(activeExt.value) || IMAGE_EXTS.has(activeExt.value) || isOfficeFile(activeExt.value)
@@ -2782,6 +2800,22 @@ function stopPreviewResize() {
                 </label>
               </div>
             </el-popover>
+            <!-- HTML 预览：在系统默认浏览器里看真实渲染效果（相对资源可按文件路径解析） -->
+            <button
+              v-if="previewCanOpenInBrowser"
+              type="button"
+              class="preview-header-btn preview-browser-btn"
+              :title="$t('@EDITOR:在浏览器中打开')"
+              :aria-label="$t('@EDITOR:在浏览器中打开')"
+              @click="openActivePreviewInBrowser"
+            >
+              <!-- external-link（Tabler icons，MIT） -->
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 6h6v6" />
+                <path d="M18 6l-8 8" />
+                <path d="M18 13v4a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+              </svg>
+            </button>
             <!-- 全屏：面板铺满整个编辑区（左栏照旧可点，Esc 也能退出） -->
             <button
               class="preview-header-btn preview-fullscreen-btn"
