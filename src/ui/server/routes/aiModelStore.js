@@ -23,7 +23,8 @@
 //   所以这组路由挂在包中间件**之前**，接管模型 CRUD / 导入导出 / 连通性测试 / 额度：
 //     · 列表读 resolveModels(raw)（含内置默认模型），写回落 raw.models 并写盘；
 //     · 额度和连通性测试复用包的 queryModelQuota + 本仓库的 buildAiChatRequest；
-//     · 「按接口地址拉模型清单」「服务商预设」仍交给包中间件（这里不匹配就 next()）。
+//     · 「按接口地址拉模型清单」「服务商预设」交给包中间件；拉清单时若前端没带
+//       x-api-key（编辑已有模型号 Key 留空），先按 endpoint 注入配置里存的 Key 再放行。
 //
 // 组件要求模型 id 是 number（它用 Number(id) 整理状态表），而 config.json 里的 id 是
 // 字符串（model-xxx）。这里对字符串 id 做稳定哈希得到数字 id：删除/重排别的模型时
@@ -232,7 +233,24 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
     });
   };
 
-  // GET /ai-model/providers、GET /ai-model/models?endpoint= 留给包中间件，这里不拦。
+  // GET /ai-model/models?endpoint=：编辑已有模型时表单只有脱敏 Key（apiKey 留空），
+  // 组件不会带 x-api-key，包中间件就没有 Key 去拉上游 /models，只回内置兜底清单
+  // （MiniMax 只剩 minimax-m2.7 一条，用户看到就是"模型列表没获取到"）。
+  // 这里在未带请求头 Key 时按 endpoint 找回配置里存的 Key 注入给包中间件；用户填了
+  // 新 Key 则保留原请求头不改。其余 provider 预设请求（未匹配到已存模型）照旧 next()。
+  router.get('/ai-model/models', wrap(async (req, res, next) => {
+    if (text(req.headers['x-api-key'])) return next();
+    const endpoint = text(req.query?.endpoint).replace(/\/+$/, '');
+    if (!endpoint) return next();
+    const { models } = await loadModels();
+    const matches = models.filter(
+      m => text(m?.baseURL).replace(/\/+$/, '') === endpoint && text(m?.apiKey)
+    );
+    if (!matches.length) return next();
+    const hit = matches.find(m => m?.isDefault) || matches[0];
+    req.headers['x-api-key'] = text(hit.apiKey);
+    next();
+  }));
 
   // 模型列表（脱敏）
   router.get('/ai-model/models/saved', wrap(async (_req, res) => {

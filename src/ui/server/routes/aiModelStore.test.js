@@ -202,6 +202,41 @@ test('重排顺序：持久化 models[] 顺序，id 非法/缺失时拒绝且不
   }
 })
 
+test('拉模型清单（编辑态没带 Key）：按 endpoint 注入已存 Key；新填的 Key 不覆盖', async () => {
+  const configManager = makeConfigManager([
+    { id: 'm-a', name: 'A', baseURL: 'http://127.0.0.1:9/v1/', model: 'a', apiKey: 'sk-stored-123', isDefault: false },
+    { id: 'm-b', name: 'B', baseURL: 'http://127.0.0.1:9/v1', model: 'b', apiKey: 'sk-stored-456', isDefault: true },
+  ])
+  const seen = []
+  const app = express()
+  app.use('/api', createAiModelConfigRouter({ configManager }))
+  // 模拟包中间件的 GET /models（只观察收到的 x-api-key）
+  app.get('/api/ai-model/models', (req, res) => {
+    seen.push({ key: req.headers['x-api-key'] || '', endpoint: req.query.endpoint })
+    res.json({ models: [], source: 'live' })
+  })
+  const server = app.listen(0)
+  await once(server, 'listening')
+  const base = `http://127.0.0.1:${server.address().port}`
+  try {
+    // 编辑态：组件不带 x-api-key，配置里 endpoint 带/不带尾斜杠都要匹配；多条同 endpoint 优先默认
+    await fetch(`${base}/api/ai-model/models?endpoint=${encodeURIComponent('http://127.0.0.1:9/v1')}`)
+    assert.equal(seen.at(-1).key, 'sk-stored-456')
+
+    // 表单里新填了 Key：原样保留，不用配置里的旧 Key
+    await fetch(`${base}/api/ai-model/models?endpoint=${encodeURIComponent('http://127.0.0.1:9/v1')}`, {
+      headers: { 'x-api-key': 'sk-new-typed' },
+    })
+    assert.equal(seen.at(-1).key, 'sk-new-typed')
+
+    // 没存过的 endpoint：不注入
+    await fetch(`${base}/api/ai-model/models?endpoint=${encodeURIComponent('http://127.0.0.1:9/other')}`)
+    assert.equal(seen.at(-1).key, '')
+  } finally {
+    server.close()
+  }
+})
+
 test('新增校验 + 空列表第一条自动成为默认', async () => {
   const configManager = makeConfigManager([])
   const { server, base } = await startApp(configManager)
