@@ -15,7 +15,7 @@
 import { createDiffHelpers } from './diffUtils.js';
 import logger from '../../utils/logger.js'
 import { asyncRoute, HttpError } from '../../utils/asyncRoute.js';
-import { assertGitRef } from '../../utils/gitArgs.js';
+import { assertGitRef, assertGitPath } from '../../utils/gitArgs.js';
 
 // git 空 blob 哈希:git add -N(intent-to-add)会在 index 中注册该空 blob,
 // 真实内容只存在于工作区
