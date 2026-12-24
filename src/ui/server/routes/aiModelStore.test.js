@@ -237,6 +237,32 @@ test('拉模型清单（编辑态没带 Key）：按 endpoint 注入已存 Key�
   }
 })
 
+test('复用已保存供应商凭据：按 endpoint 取回明文 Key，优先默认模型', async () => {
+  const ep1 = 'https://api.example.com/v1'
+  const ep2 = 'https://other.example.com/v1'
+  const configManager = makeConfigManager([
+    { id: 'm-1', name: 'A', baseURL: `${ep1}/`, model: 'model-a', apiKey: 'sk-old', isDefault: false },
+    { id: 'm-2', name: 'B', baseURL: ep1, model: 'model-b', apiKey: 'sk-default', isDefault: true },
+    { id: 'm-3', name: 'C', baseURL: ep2, model: 'model-c', apiKey: 'sk-other', isDefault: false },
+  ])
+  const { server, base } = await startApp(configManager)
+  try {
+    const hit = await fetch(`${base}/api/ai-model/provider-credential?endpoint=${encodeURIComponent(ep1)}`)
+    assert.equal(hit.status, 200)
+    const body = await hit.json()
+    assert.equal(body.apiKey, 'sk-default')
+    assert.equal(body.endpoint, ep1)
+
+    const miss = await fetch(`${base}/api/ai-model/provider-credential?endpoint=${encodeURIComponent('https://none.example/v1')}`)
+    assert.equal(miss.status, 404)
+
+    const bad = await fetch(`${base}/api/ai-model/provider-credential`)
+    assert.equal(bad.status, 400)
+  } finally {
+    server.close()
+  }
+})
+
 test('新增校验 + 空列表第一条自动成为默认', async () => {
   const configManager = makeConfigManager([])
   const { server, base } = await startApp(configManager)

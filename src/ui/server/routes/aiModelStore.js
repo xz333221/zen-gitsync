@@ -258,6 +258,26 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
     res.json({ models: listPublic(models) });
   }));
 
+  // 复用已保存供应商的凭据：按 endpoint 取回该供应商当前保存的 API Key。
+  // 列表只给脱敏 Key，添加同供应商的另一个模型时需要明文 Key 才能保存/测试；
+  // 同 endpoint 有多个 Key 时优先取默认模型那条，否则取最后一条。
+  router.get('/ai-model/provider-credential', wrap(async (req, res) => {
+    const endpoint = text(req.query?.endpoint).replace(/\/+$/, '');
+    if (!endpoint) return res.status(400).json({ message: '缺少必填参数: endpoint' });
+    const { models } = await loadModels();
+    const matches = models.filter(
+      m => text(m?.baseURL).replace(/\/+$/, '') === endpoint && text(m?.apiKey)
+    );
+    if (!matches.length) return res.status(404).json({ message: '该供应商暂无已保存的凭据' });
+    const hit = matches.find(m => m?.isDefault) || matches[matches.length - 1];
+    res.json({
+      endpoint: text(hit.baseURL),
+      apiKey: text(hit.apiKey),
+      accessKeyId: text(hit.accessKeyId),
+      secretAccessKey: text(hit.secretAccessKey),
+    });
+  }));
+
   // 导出（含明文 Key，仅本机接口；与包中间件 export 同形）
   router.get('/ai-model/models/export', wrap(async (_req, res) => {
     const { models } = await loadModels();
