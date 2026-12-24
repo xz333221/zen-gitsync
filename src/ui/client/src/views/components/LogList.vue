@@ -105,7 +105,7 @@ const loadTimerInterval = ref<number | null>(null);
 // 添加提交详情弹窗相关变量
 const commitDetailVisible = ref(false);
 const selectedCommit = ref<LogItem | null>(null);
-const commitFiles = ref<string[]>([]);
+const commitFiles = ref<Array<{ path: string; type?: string }>>([]);
 const commitDiff = ref("");
 const isLoadingCommitDetail = ref(false);
 const selectedCommitFile = ref("");
@@ -163,8 +163,10 @@ const filteredLogs = computed(() => {
 // 为提交组件准备文件列表
 const commitFilesForViewer = computed(() => {
   return commitFiles.value.map(file => ({
-    path: file,
-    name: file.split('/').pop() || file
+    path: file.path,
+    name: file.path.split('/').pop() || file.path,
+    // type 透传给 FileDiffViewer：列表左色条 / 树状视图状态标签都靠它区分 added/modified/deleted
+    type: file.type
   }));
 });
 
@@ -554,11 +556,16 @@ async function viewCommitDetail(commit: LogItem | null) {
     const filesData = await filesResponse.json();
 
     if (filesData.success && Array.isArray(filesData.files)) {
-      commitFiles.value = filesData.files;
+      // 新接口返回 { path, type }；兼容旧格式（纯路径字符串）
+      commitFiles.value = filesData.files
+        .map((item: any) => typeof item === 'string'
+          ? { path: item, type: 'modified' }
+          : { path: String(item?.path || ''), type: typeof item?.type === 'string' ? item.type : 'modified' })
+        .filter((file: { path: string }) => file.path);
 
       // 如果有文件，自动加载第一个文件的差异
       if (commitFiles.value.length > 0) {
-        await loadCommitFileCompare(commit.hash, commitFiles.value[0])
+        await loadCommitFileCompare(commit.hash, commitFiles.value[0].path)
       } else {
         commitDiff.value = "该提交没有变更文件";
       }

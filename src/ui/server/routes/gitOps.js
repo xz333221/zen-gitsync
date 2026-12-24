@@ -1271,12 +1271,27 @@ export function registerGitOpsRoutes({
 
       logger.info(`获取提交文件列表: hash=${safeHash}`);
 
-      // 执行命令获取提交中修改的文件列表
-      const { stdout } = await execGitCommand(['show', '--name-only', '--format=', safeHash]);
+      // 执行命令获取提交中修改的文件列表（带状态码：A 新增 / M 修改 / D 删除 / R 重命名 / C 复制 / T 类型变更）
+      // 以前用 --name-only 只给路径，状态码被丢掉 → 提交详情里分不出新增还是修改；
+      // 改用 --name-status，把状态码映射成前端 FileDiffViewer 认的 type（与工作区 file.type 同一套词汇）。
+      const { stdout } = await execGitCommand(['show', '--name-status', '--format=', '--find-renames', safeHash]);
 
-      // 将输出按行分割，并过滤掉空行
-      const files = stdout.split('\n').filter(line => line.trim());
-      logger.info(`找到${files.length}个文件:`, files);
+      const statusToType = {
+        A: 'added',
+        D: 'deleted',
+        M: 'modified',
+        T: 'modified',
+        R: 'modified',
+        C: 'modified'
+      };
+      // 每行格式：<状态码>\t<路径>；重命名/复制为 <R100|C75>\t<旧路径>\t<新路径>，取新路径展示
+      const files = stdout.split('\n').filter(line => line.trim()).map(line => {
+        const parts = line.split('\t');
+        const code = (parts[0] || '').trim().charAt(0).toUpperCase();
+        const filePath = (code === 'R' || code === 'C') ? parts[2] : parts.slice(1).join('\t');
+        return { path: filePath || '', type: statusToType[code] || 'modified' };
+      }).filter(file => file.path);
+      logger.info(`找到${files.length}个文件:`, files.map(file => `${file.type} ${file.path}`));
 
       res.json({
         success: true,
