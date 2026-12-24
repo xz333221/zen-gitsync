@@ -240,11 +240,13 @@ onBeforeUnmount(() => {
         v-show="!mascotHidden"
         type="button"
         class="agent-dock__mascot"
-        :class="{ 'is-open': opened, 'has-photo': hasCustomAvatar }"
+        :class="{ 'is-open': opened, 'has-photo': hasCustomAvatar, 'is-running': agentStatus.hasRunning }"
         :aria-label="mascotLabel"
         :aria-pressed="opened ? 'true' : 'false'"
         @click="toggle"
       >
+        <!-- 有轮次在跑时绕头像转一圈 loading 环：面板关着 / 切走视图时也能一眼看出还在生成 -->
+        <span v-if="agentStatus.hasRunning" class="agent-dock__spinner" aria-hidden="true" />
         <img
           class="agent-dock__avatar"
           :class="{ 'is-photo': hasCustomAvatar }"
@@ -385,6 +387,47 @@ onBeforeUnmount(() => {
      有头像时把底板让出来，让图铺满 48px，只留一层圆。 */
   &.has-photo {
     background: transparent;
+  }
+}
+
+/* 运行中 loading 环：绕 mascot 外圈转的弧线。
+   放在按钮外圈（inset:-4px）而不是头像上，避免盖住熊猫脸；遮罩只留 2px 环带。
+   pointer-events:none —— 环不能吃掉点击（点它仍应落在按钮上）。 */
+.agent-dock__spinner {
+  position: absolute;
+  inset: -4px;
+  border-radius: var(--radius-full);
+  border: 2px solid color-mix(in srgb, var(--role-ai-ink, var(--color-info)) 16%, transparent);
+  border-top-color: var(--role-ai-ink, var(--color-info));
+  border-right-color: color-mix(in srgb, var(--role-ai-ink, var(--color-info)) 55%, transparent);
+  pointer-events: none;
+  animation: agent-dock-spin 0.9s linear infinite;
+}
+
+@keyframes agent-dock-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 运行态外发光呼吸：与旋转环一起提示"正在生成"，但不改头像本身的位移/尺寸 */
+.agent-dock__mascot.is-running {
+  animation: agent-dock-glow 1.8s ease-in-out infinite;
+}
+
+@keyframes agent-dock-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--role-ai-ink, var(--color-info)) 30%, transparent), var(--shadow-md);
+  }
+  50% {
+    box-shadow: 0 0 0 6px transparent, var(--shadow-md);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-dock__spinner,
+  .agent-dock__mascot.is-running {
+    animation: none;
   }
 }
 

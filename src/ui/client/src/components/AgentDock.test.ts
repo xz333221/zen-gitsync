@@ -92,10 +92,15 @@ describe('AgentDock 徽标（从 ActivityBar 搬迁的口径）', () => {
     await nextTick()
     expect(w.find('.agent-dock__badge').text()).toBe('1')
     expect(mascot(w).find('.agent-dock__badge').exists()).toBe(true)
+    // 运行中：mascot 挂 is-running，并且出现绕头像的 loading 环
+    expect(mascot(w).classes()).toContain('is-running')
+    expect(mascot(w).find('.agent-dock__spinner').exists()).toBe(true)
 
     store.end('1:A:1')
     await nextTick()
     expect(w.find('.agent-dock__badge').exists()).toBe(false)
+    expect(mascot(w).classes()).not.toContain('is-running')
+    expect(mascot(w).find('.agent-dock__spinner').exists()).toBe(false)
   })
 
   it('超过 99 显示 99+', async () => {
