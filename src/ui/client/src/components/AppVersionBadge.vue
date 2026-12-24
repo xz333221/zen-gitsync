@@ -217,7 +217,7 @@ async function handleRestart() {
     const raw = err?.message || ''
     const fallbackKey: Record<string, string> = {
       'restart.timeout': '@F13B4:重启超时',
-      'restart.stream-closed': '@F13B4:重启失败，请刷新页面重试',
+      'restart.stream-closed': '@F13B4:重启失败,请刷新页面重试',
       'restart.failed': '@F13B4:重启失败'
     }
     const localized = fallbackKey[raw]
