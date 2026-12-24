@@ -25,11 +25,15 @@ import IconButton from '@/components/IconButton.vue';
 // 获取Git Store以访问Socket实例
 const gitStore = useGitStore();
 
-// 按钮尺寸：默认 large（原地不动其他调用方）。2026-10-06 这个按钮从提交区 header
-// 搬到了顶栏（提交区在"无事可做"时会整块收起），顶栏邻居是 32px 的图标按钮，
-// 所以由顶栏传 small/medium 来对齐。
-withDefaults(defineProps<{ size?: 'small' | 'medium' | 'large' }>(), {
+// 按钮尺寸：默认 large（原地不动其他调用方）。
+// variant='icon'（默认）是独立图标按钮；variant='text' 是文字入口行，
+// 供「Git 操作」抽屉底部使用（2026-12-24 从顶栏收进来）。
+withDefaults(defineProps<{
+  size?: 'small' | 'medium' | 'large';
+  variant?: 'icon' | 'text';
+}>(), {
   size: 'large',
+  variant: 'icon',
 })
 
 // Define the structure of a command history item
@@ -473,8 +477,9 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- 命令历史按钮 -->
+  <!-- 命令历史按钮（独立图标形态） -->
   <IconButton
+    v-if="variant === 'icon'"
     :tooltip="$t('@81F0F:查看Git命令历史')"
     :size="size"
     @click="openCommandHistory"
@@ -487,6 +492,21 @@ onUnmounted(() => {
       </svg>
     </el-icon>
   </IconButton>
+  <!-- 文字入口形态：Git 操作抽屉底部 -->
+  <el-button
+    v-else
+    text
+    class="command-history-entry"
+    @click="openCommandHistory"
+  >
+    <el-icon class="command-history-entry__icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
+        <path d="M12 8l0 4l2 2" />
+        <path d="M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5" />
+      </svg>
+    </el-icon>
+    <span>{{ $t('@81F0F:Git 命令历史') }}</span>
+  </el-button>
 
   <!-- 命令历史弹窗（使用 CommonDialog） -->
   <CommonDialog
@@ -682,6 +702,29 @@ onUnmounted(() => {
   width: 36px;
   height: 36px;
   padding: 0;
+}
+
+/* 文字入口（Git 操作抽屉底部）：整行可点，左对齐 */
+.command-history-entry {
+  width: 100%;
+  height: 36px;
+  margin-left: 0;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+
+  &:hover {
+    color: var(--color-primary);
+    background: var(--tint-primary-10);
+  }
+}
+
+.command-history-entry__icon {
+  font-size: var(--font-size-md);
 }
 
 .history-scroll {

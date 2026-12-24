@@ -451,9 +451,11 @@ assertNone(
 //       ② 收起在 **`.commit-form-panel`** 上做（整块，含 header）：用
 //          grid-template-rows: 1fr↔0fr（可过渡、可测），不许 display: none；
 //       ③ 过渡只在展开方向（收起瞬时），见下面 ⑤；
-//       ④ **两个常驻入口（命令历史 / Git 操作）必须在顶栏** —— 它们是"敢整块收掉"的前提：
-//          工作区干净恰好是最想 pull / fetch / merge 的时刻。搬走了但没搬全 = 功能丢。
-//          同时不许在 CommitForm 里留重复的一份。
+//       ④ **两个低频入口（命令历史 / Git 操作）已收回 Git 视图**（2026-12-24 用户反馈
+//          "基本不怎么用，不用放 header"）：Git 操作挂回左侧 GitStatus 头部（GitStatus
+//          在 Git 视图常驻，工作区干净/提交区收起时也仍在），命令历史收进 Git 操作抽屉
+//          底部 —— 它们仍是"敢整块收掉提交区"的前提，但不再占全局顶栏图标位。
+//          同时不许在 CommitForm 或 App.vue 顶栏里再留一份。
 //       ⑤ 顶栏主题切换入口已恢复（9479a495），与深浅色对比度探针保持一致。
 {
   const store = stripComments(fs.readFileSync(path.join(SRC, 'stores/gitStore.ts'), 'utf8'))
@@ -514,11 +516,25 @@ assertNone(
     bad('提交区给 grid-template-rows 加了过渡', '面板高度变化会把提交历史推着走，过渡 = 看得见的滑（用户明确不要）')
   } else ok('提交区两个方向都不做过渡（瞬时切换）')
 
-  // ③ 两个常驻入口在顶栏、且不在提交区里重复
+  // ③ 两个低频入口收回 Git 视图：顶栏不许再挂、GitStatus 头部有 Git 操作、抽屉底部有命令历史
   const headerHas = (name) => new RegExp(`<${name}[\\s/>]`).test(appSrc)
-  const bothInHeader = headerHas('CommandHistory') && headerHas('GitOperationsButton')
-  if (bothInHeader) ok('顶栏常驻了「命令历史 + Git 操作」（整块收起的前提）')
-  else bad('顶栏缺了常驻入口', 'CommandHistory / GitOperationsButton 必须渲染在 App.vue 顶栏，否则干净工作区里没有 pull/fetch 入口')
+  if (!headerHas('CommandHistory') && !headerHas('GitOperationsButton')) {
+    ok('顶栏不再挂「命令历史 / Git 操作」低频入口（已收回 Git 视图）')
+  } else {
+    bad('顶栏还留着低频入口', '2026-12-24 起 CommandHistory / GitOperationsButton 应收回 Git 视图，不占全局顶栏图标位')
+  }
+  const gitStatusSrc = stripComments(fs.readFileSync(path.join(SRC, 'views/components/GitStatus.vue'), 'utf8')).replace(/\s+/g, ' ')
+  if (/<GitOperationsButton[\s/>]/.test(gitStatusSrc)) {
+    ok('GitStatus 头部常驻「Git 操作」入口（提交区收起时仍可打开抽屉）')
+  } else {
+    bad('GitStatus 头部缺了「Git 操作」入口', 'GitOperationsButton 必须渲染在 GitStatus 头部，否则干净工作区里没有合并/标签/快推等抽屉入口')
+  }
+  const gitOpsSrc = stripComments(fs.readFileSync(path.join(SRC, 'components/buttons/GitOperationsButton.vue'), 'utf8')).replace(/\s+/g, ' ')
+  if (/<CommandHistory[^>]*variant="text"/.test(gitOpsSrc)) {
+    ok('「Git 命令历史」入口收在 Git 操作抽屉底部（文字形态）')
+  } else {
+    bad('Git 操作抽屉缺了「Git 命令历史」入口', 'CommandHistory 应以 variant="text" 渲染在 Git 操作抽屉底部')
+  }
   const cfDup = /<CommandHistory[\s/>]|<GitOperationsButton[\s/>]/.test(commitForm)
   if (cfDup) bad('提交区里还留着一份入口', '搬走后不许留重复的一份（会两头都能点、也说明没搬干净）')
   else ok('提交区里没有重复的入口')

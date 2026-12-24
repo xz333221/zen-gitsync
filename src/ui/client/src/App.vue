@@ -38,8 +38,6 @@ import InstanceSwitcher from '@/components/InstanceSwitcher.vue'
 import AppErrorBanner from '@/components/AppErrorBanner.vue'
 import ServerClosedOverlay from '@/components/ServerClosedOverlay.vue'
 import RecentDirectoriesList from '@/components/RecentDirectoriesList.vue'
-import CommandHistory from '@/views/components/CommandHistory.vue'
-import GitOperationsButton from '@/components/buttons/GitOperationsButton.vue'
 // GitHub / Gitee 仓库列表面板(「远程仓库」视图的两个子 Tab,2026-11-25 从 Git 视图
 // 顶部 Tab 行拆出 —— 账号级内容不属于任何项目,活动栏里给了独立公共入口)。
 // 静态导入:只有切到对应子 Tab 才挂载,不占首屏请求;但它本身不大,不值得为它多开一个异步 chunk。
@@ -775,25 +773,11 @@ function stopVResize() {
       <DirectorySelector v-if="appRole !== 'hub'" variant="header" />
     </div>
     <div class="header-info">
-      <!-- 顶部右侧动作 -->
-      <div class="header-actions" v-if="gitStore.isGitRepo">
-        <!-- <CommandHistory /> -->
-      </div>
       <!-- 实例切换器：显示所有运行中的 GUI 项目 -->
       <InstanceSwitcher />
-      <!-- 命令历史 + Git 操作：2026-10-06 从提交区 header 搬到这里。
-           提交区在"无事可做"时会整块收起，这两个入口必须常驻 —— 否则工作区干净时
-           连 pull / fetch / merge 都没有入口。尺寸取 medium：顶栏邻居是 32px 的图标按钮
-           （外观菜单包含主题切换），large(40) 会明显偏大。
-           2026-10-06：非 Git 仓库目录下这两个入口整组隐藏（用户反馈"不是 git 仓库的
-           就不用设置这两个按钮了"）—— 命令历史里只有 git 命令有意义，Git 操作抽屉
-           在非仓库里打开也无事可做，留着只是噪音。 -->
-      <!-- hub 下同样不显示：这两个入口操作的是「当前目录那个仓库」，而 hub 没有
-           当前项目（cwd 只是进程落地位置）。 -->
-      <template v-if="appRole !== 'hub' && gitStore.isGitRepo">
-        <CommandHistory size="small" />
-        <GitOperationsButton variant="icon" size="small" />
-      </template>
+      <!-- 注：命令历史 / Git 操作两个低频入口已收回 Git 视图（2026-12-24 用户反馈
+           "基本不怎么用，不用放 header"）：Git 操作挂回 GitStatus 头部右侧，命令历史
+           收进 Git 操作抽屉底部。它们仍不在自动收起的提交表单里，工作区干净时也有入口。 -->
       <AppearanceMenu />
       <!-- 系统监控指示器：header 右侧常驻展示 CPU/内存 -->
       <div v-if="monitorStore.overview" class="header-monitor">
@@ -1512,10 +1496,11 @@ body {
    用户配置问过且配好了、非合并中、没有操作在跑），绑定在 `.commit-form-panel` 上。
 
    为什么现在能整块收（而不是像上一版只收按钮行 + 表单）：那一版刻意留着 header
-   右侧三个图标，理由是「工作区干净恰好是最想 pull/fetch 的时刻」。这次用户要求把
-   **命令历史 + Git 操作** 搬到常驻顶栏（顶掉主题切换按钮），于是提交流里的入口
-   一个都不剩 —— 整块收掉不再丢功能；剩下的那个 ✨ AI 生成提交信息在"没有变更"时
-   本来也没意义（正是用户原话点出来的那条）。
+   右侧三个图标，理由是「工作区干净恰好是最想 pull/fetch 的时刻」。2026-10-06 把
+   **命令历史 + Git 操作** 从提交流里搬走（先是顶栏，2026-12-24 再收回 Git 视图：
+   Git 操作挂 GitStatus 头部、命令历史收进 Git 操作抽屉）后，提交流里的入口一个都
+   不剩 —— 整块收掉不再丢功能；剩下的那个 ✨ AI 生成提交信息在"没有变更"时本来也
+   没意义（正是用户原话点出来的那条）。
 
    机制：面板正好是"单子元素的 grid item"，用 grid-template-rows: 1fr ↔ 0fr，
    0 行时子盒(整张卡片，含它自己的内边距/描边)被 overflow: hidden 剪掉，
@@ -2230,7 +2215,7 @@ h1 {
 }
 
 /* ── 小屏适配：顶栏先减信息密度（2026-10-17）───────────────────────────
-   顶栏是三段 grid（品牌 | 目录胶囊 + 打开方式工具行 | 实例/命令历史/Git 操作/
+   顶栏是三段 grid（品牌 | 目录胶囊 + 打开方式工具行 | 实例/外观/
    CPU·MEM/用户）。问题不在总宽，而在「1fr auto 1fr」把中列钉在视口正中：
    右区（≈330px）一旦比 1fr 轨道宽，就把中列顶过去。1280 下轨道只有 258px，
    工具行最后两三枚图标直接压在 CPU/MEM 上。

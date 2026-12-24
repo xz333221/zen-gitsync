@@ -41,6 +41,7 @@ import MergeBranchButton from '@/components/buttons/MergeBranchButton.vue'
 import UnstageAllButton from '@/components/buttons/UnstageAllButton.vue'
 import ResetToRemoteButton from '@/components/buttons/ResetToRemoteButton.vue'
 import DiscardAllChangesButton from '@/components/buttons/DiscardAllChangesButton.vue'
+import GitOperationsButton from '@/components/buttons/GitOperationsButton.vue'
 import { buildFileTree, mergeTreeExpandState, toggleNodeExpanded, type TreeNode } from '@/utils/fileTree'
 
 // 定义props
@@ -1191,7 +1192,9 @@ defineExpose({
           <ResetToRemoteButton v-if="!isSelectionMode" />
         </div>
         <div class="flex items-center">
-          <!-- <GitOperationsButton variant="icon" /> -->
+          <!-- Git 操作抽屉入口：低频但必须常驻（工作区干净时提交表单会收起），
+               2026-12-24 从顶栏搬回 GitStatus 头部，和拉取/刷新同处 Git 语境 -->
+          <GitOperationsButton variant="icon" size="medium" />
           <!-- 拉取所有远程信息 (git fetch --all):复制全量 Diff 按钮已迁移到文件差异弹窗 -->
           <IconButton
             :tooltip="$t('@13D1C:拉取所有远程信息')"

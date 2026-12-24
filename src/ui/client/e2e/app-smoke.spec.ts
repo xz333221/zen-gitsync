@@ -68,8 +68,9 @@ test.describe('App smoke', () => {
     //  ①「无事可做时整块收起」现在收的是 `.commit-form-panel`（grid-template-rows: 0fr），
     //    所以 is-idle 在 **panel** 上、0 高也发生在 panel 上 —— Playwright 把空盒子判为
     //    不可见，原来的 toBeVisible 不再是"懒加载成功"的判据 → 改成 attached + 自洽断言。
-    //  ②「命令历史 / Git 操作」已搬到常驻顶栏（原主题按钮的位置），它们必须一直在 ——
-    //    否则工作区干净时 pull/fetch/merge 就没有入口了。这条护栏放在这里最省事。
+    //  ②「命令历史 / Git 操作」两个低频入口 2026-12-24 已收回 Git 视图：
+    //    「Git 操作」常驻左侧 GitStatus 卡片头部（工作区干净、提交表单收起时也在），
+    //    「Git 命令历史」收在「Git 操作」抽屉底部 —— 不再占全局顶栏。
     const card = page.locator('.commit-form-panel .app-card').first()
     await expect(card).toHaveCount(1, { timeout: 30_000 })
     const m = await page.locator('.commit-form-panel').first().evaluate((panel) => {
@@ -83,10 +84,18 @@ test.describe('App smoke', () => {
     })
     // 收起 ⇔ 面板高 0；展开则必须有真实高度（两者自洽，防"永远收起"）
     expect(m.idle ? m.panelH < 1 && m.contentH < 1 : m.panelH > 100 && m.contentH > 40).toBe(true)
-    // 护栏：两个常驻入口必须在顶栏可见
+    // 护栏：两个低频入口已在 Git 视图内，不再出现在全局顶栏
     const header = page.locator('.main-header')
-    await expect(header.getByRole('button', { name: /Git 命令历史|命令历史/ }).first()).toBeVisible()
-    await expect(header.getByRole('button', { name: /Git 操作/ }).first()).toBeVisible()
+    await expect(header.getByRole('button', { name: /Git 命令历史|命令历史/ })).toHaveCount(0)
+    await expect(header.getByRole('button', { name: /Git 操作/ })).toHaveCount(0)
+    const gitStatus = page.locator('.git-status-card')
+    const opsBtn = gitStatus.getByRole('button', { name: /Git 操作/ }).first()
+    await expect(opsBtn).toBeVisible()
+    // 打开「Git 操作」抽屉，底部应有「Git 命令历史」入口
+    await opsBtn.click()
+    const drawer = page.locator('.el-drawer').filter({ hasText: /基础操作/ }).last()
+    await expect(drawer.getByRole('button', { name: /Git 命令历史/ })).toBeVisible()
+    await page.keyboard.press('Escape')
   })
 
   test('7. LogList card visible (lazy-loaded)', async ({ page }) => {
