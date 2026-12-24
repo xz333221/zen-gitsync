@@ -85,7 +85,7 @@ function makeTrackerSpy() {
 }
 
 test('normalizeTaskExecutor：mcode 在白名单里，非法值回落 claude', () => {
-  assert.deepEqual(TASK_EXECUTORS, ['claude', 'opencode', 'codex', 'codebuddy', 'pi', 'codearts', 'qoder', 'mcode']);
+  assert.deepEqual(TASK_EXECUTORS, ['claude', 'opencode', 'codex', 'codebuddy', 'pi', 'codearts', 'qoder', 'mcode', 'dsh']);
   assert.equal(normalizeTaskExecutor('mcode'), 'mcode');
   assert.equal(normalizeTaskExecutor('MCode'), 'mcode');
   assert.equal(normalizeTaskExecutor(' mcode '), 'mcode');

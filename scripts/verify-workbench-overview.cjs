@@ -102,7 +102,7 @@ async function main() {
       contentType: 'application/json',
       body: JSON.stringify({
         success: true, claude: true, opencode: false, codex: false, codebuddy: false,
-        pi: false, codearts: false, qoder: false, mcode: false,
+        pi: false, codearts: false, qoder: false, mcode: false, dsh: false,
         kimi: false, zcode: false, dsh: false, vscode: true,
         platform: 'win32', installers: {}, versions: {},
       }),

@@ -10,7 +10,7 @@ import { SHOTS } from '../data/site.js'
         <h2 class="h2">g ai:在你原来的地方顺手把活派出去</h2>
         <p class="lede">
           它同时活在终端和 g ui 里:右下角的悬浮 dock 在哪都能唤起。连上 GitHub / Gitee 之后,它就知道你远端有哪些仓库,可以自己克隆下来、
-          改完提交;也能装 Skill 和 MCP、按文件空间干活、把任务派给八个本地执行器,或者通过飞书和另一台机器的 g ai 接力。
+          改完提交;也能装 Skill 和 MCP、按文件空间干活、把任务派给九个本地执行器,或者通过飞书和另一台机器的 g ai 接力。
         </p>
       </div>
 

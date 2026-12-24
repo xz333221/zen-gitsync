@@ -33,6 +33,9 @@
 //   - mcode     —— mcode exec --input - --output-format stream-json --permission full
 //                  （MiniMax Code CLI，npm @minimax-ai/code；2026-12-12 加入，
 //                   **自有 schemaVersion 1 事件协议**，见该段注释）
+//   - dsh       —— dsh --profile headless --json ... -
+//                  （DeepSeek Harness，npm @deepseek-ai/dsh；2026-12-24 加入，
+//                   0.3+ 走 NDJSON 事件流、0.1.x 走纯文本 stdout，见该段注释）
 //
 // 核心 API：
 //   - launchClaudeInNewWindow(cwd, prompt, resumeSessionId)  spawn claude，返回 {pid, child}
@@ -41,6 +44,7 @@
 //   - launchPiPrint(cwd, prompt, resumeSessionId)            spawn pi，返回 {pid, child}
 //   - launchCodeArtsRun(cwd, prompt, resumeSessionId)        spawn codearts，返回 {pid, child}
 //   - launchMcodeExec(cwd, prompt, resumeSessionId)          spawn mcode，返回 {pid, child}
+//   - launchDshHeadless(cwd, prompt, resumeSessionId)        spawn dsh，返回 {pid, child}
 //   - normalizeTaskExecutor(value)                           非法值回落 'claude'
 //   - runSingleSubtask(task, sub, repoPath, branch, opts)    跑一次任务（sub 是运行载体，见下）
 //   - waitProcessExit(pid)                                   polling 等进程退出
@@ -252,18 +256,19 @@ function attachPromptStdin(child, promptText, resolve, reject) {
 // ── 执行器（executor） ──────────────────────────────────────────────────
 // 工作台任务默认由 claude CLI 执行；opencode（2026-09-20）、codex（2026-09-27）、
 // codebuddy（2026-10-12）、pi（2026-10-13）、codearts（2026-10-25）、qoder（2026-11-12）、
-// mcode（2026-12-12）作为可选执行器。
+// mcode（2026-12-12）、dsh（2026-12-24）作为可选执行器。
 // 它们都用「stdin 喂 prompt + stdout 结构化 JSON 事件流」的同构形态，差异只在协议：
 // claude / codebuddy / qoder 是 stream-json，opencode 是 --format json 的事件 NDJSON，
 // codex 是 exec --json 的 thread/item 事件 NDJSON，pi 是 --mode json 的自有 JSONL，
 // codearts 的 --format json 与 opencode 逐字同构（它是 opencode 的 fork），
-// mcode 是自有 schemaVersion 1 事件协议（item.* + turn.* + exec.completed）。
+// mcode 是自有 schemaVersion 1 事件协议（item.* + turn.* + exec.completed），
+// dsh 是 0.3+ 的 --json NDJSON（0.1.x 无 --json，降级成纯文本 stdout）。
 //
 // ⚠️ 这份清单与 src/config.js 的 TASK_EXECUTORS 是**同一份口径的两处书写**——
 // 历史上为此吵过（见 agentEngines.js 文件头）：config.js 那份是"配置/归一化"的
 // 真相源，本文件这份服务"运行时分发"。两边不一致的失效方式是 normalize 放行、
 // 这里查无此人 → 静默回落 claude。加执行器时两处都要改，taskRunner.*.test.js 有钉子。
-export const TASK_EXECUTORS = ['claude', 'opencode', 'codex', 'codebuddy', 'pi', 'codearts', 'qoder', 'mcode'];
+export const TASK_EXECUTORS = ['claude', 'opencode', 'codex', 'codebuddy', 'pi', 'codearts', 'qoder', 'mcode', 'dsh'];
 
 /** 执行器 → launcher。runSingleSubtask 与 runExternalTurn 共用这一张表。 */
 export const EXECUTOR_LAUNCHERS = {
@@ -275,6 +280,7 @@ export const EXECUTOR_LAUNCHERS = {
   codearts: launchCodeArtsRun,
   qoder: launchQoderPrint,
   mcode: launchMcodeExec,
+  dsh: launchDshHeadless,
 };
 
 /** 执行器 → NDJSON 事件处理器工厂。 */
@@ -287,6 +293,7 @@ export const EXECUTOR_HANDLERS = {
   codearts: createCodeArtsEventHandler,
   qoder: createQoderEventHandler,
   mcode: createMcodeEventHandler,
+  dsh: createDshEventHandler,
 };
 
 /** 非法/缺省的 executor 一律回落 'claude'（历史行为的兼容兜底）。
@@ -2124,6 +2131,243 @@ export function createMcodeEventHandler(job, appendOutput, appendThinking, toolC
       default:
         // exec.started / session.* / turn.started / turn.completed / 未来新增事件：一律忽略。
         // 事件枚举是开放的（官方 SDK 明说"新事件原样透传"），未知类型不能影响正文与终态。
+        return;
+    }
+  };
+}
+
+// ── dsh 执行器（2026-12-24 加入） ───────────────────────────────────────
+// DeepSeek Harness（npm @deepseek-ai/dsh，Cordis「一切皆插件」架构）。官方 headless
+// profile 的一次性任务形态：
+//   dsh --profile headless --json --permission-mode danger-full-access \
+//       --approval-policy never [--session-id <id>] -
+// prompt 走 stdin 的单个 `-` 参数（0.1.5-rc.2 与 0.3.x 都支持），避开 Windows 32K 命令行上限。
+//
+// 两代 CLI 协议并存（本机 0.1.5-rc.2 实测 + 官方 0.3.x headless README）：
+//   ≥0.3.0：--json 输出 NDJSON 事件（session / status / text / thinking /
+//           tool_call / tool_result / final / error），支持 --session-id 续聊与权限开关；
+//           权限默认 danger-full-access（与工作台其他执行器免批准同口径）。
+//   <0.3.0：只有 -h 和 [task...]，没有 --json / --session-id / 权限参数；
+//           stdout 是纯文本最终答案，stderr 是推理与诊断，续聊不支持（不传旧 id）。
+// 能力判定用 `dsh --version` 解析 semver 并按 exe 路径缓存（不猜参数，避免老版报
+// unknown option）；handler 双模兼容：JSON 行按 NDJSON 事件处理，非 JSON 行原样当正文。
+//
+// Windows 上 npm 全局装的是 dsh.cmd（如 C:\nvm4w\nodejs\dsh.cmd），Node 22/23 对
+// spawn .cmd 有 EINVAL 限制 → 优先解析 shim 成 node + @deepseek-ai/dsh/lib/bin.js，
+// 与 mcode 同一条思路；解不出才退回 shell 执行。
+//
+// 凭据完全交给 dsh 自己（启动环境 / <cwd>/.env / $DSH_HOME/.env 的 DEEPSEEK_API_KEY），
+// 这里不读、不写、不落盘任何密钥；只把空串的 DEEPSEEK_API_KEY 删掉，免得遮蔽 .env 后备。
+
+const dshCapabilityCache = new Map(); // exe -> Promise<boolean>(支持 --json / 权限开关 / 续聊)
+
+/** 解析 dsh 的 semver 版本；解不出返回 null。 */
+export function parseDshVersion(text) {
+  const m = String(text || '').match(/(\d+)\.(\d+)\.(\d+)/);
+  return m ? { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) } : null;
+}
+
+/** 0.3.0 起才有 --json / --session-id / --permission-mode。 */
+export function dshSupportsJson(ver) {
+  return !!ver && (ver.major > 0 || ver.minor >= 3);
+}
+
+/**
+ * 解一个 dsh 的 .cmd shim，返回 { exe, prefixArgs }（node + lib/bin.js），解不出返回 null。
+ * npm 典型内容：`"%_prog%" "%dp0%\node_modules\@deepseek-ai\dsh\lib\bin.js" %*`
+ */
+export function parseDshLauncherCmd(cmdFile) {
+  let text = '';
+  try { text = fs.readFileSync(cmdFile, 'utf8'); } catch { return null; }
+  const dir = path.dirname(cmdFile);
+  const expand = (raw) => raw
+    .replace(/%([A-Za-z_][A-Za-z0-9_]*)%/g, (m, name) => name === 'dp0' ? dir : (process.env[name] || m))
+    .replace(/%~dp0/gi, `${dir}${path.sep}`);
+  const tokens = [...text.matchAll(/"([^"\r\n]+)"/g)].map(m => m[1]);
+  const cliToken = tokens.find(t => /[\\/]@deepseek-ai[\\/]dsh[\\/].*\.(?:mjs|cjs|js)$/i.test(t));
+  if (!cliToken) return null;
+  const cli = expand(cliToken);
+  if (!fs.existsSync(cli)) return null;
+  const nodeToken = tokens.find(t => t !== cliToken && /(?:^|[\\/])node(?:\.exe)?$/i.test(t));
+  let exe = nodeToken ? expand(nodeToken) : '';
+  if (!exe || !fs.existsSync(exe)) exe = process.execPath;
+  return { exe, prefixArgs: [cli] };
+}
+
+/** 解析 dsh 可执行文件（导出仅为回归测试可见）。 */
+export function resolveDshExe() {
+  if (process.platform !== 'win32') return { exe: 'dsh', prefixArgs: [], shell: false };
+  const home = process.env.USERPROFILE || os.homedir();
+  const dirs = [path.join(process.env.APPDATA || '', 'npm'), path.join(home, '.local', 'share', 'npm')];
+  const shims = [];
+  try {
+    const found = execFileSync('where.exe', ['dsh'], { encoding: 'utf8', windowsHide: true })
+      .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    for (const f of found) {
+      if (/^[A-Z_]+=/i.test(f)) continue;
+      dirs.push(path.dirname(f));
+      if (/\.(?:cmd|bat)$/i.test(f)) shims.push(f);
+      if (/\.exe$/i.test(f) && fs.existsSync(f)) return { exe: f, prefixArgs: [], shell: false };
+    }
+  } catch { /* 退回已知位置 */ }
+  for (const shim of shims) {
+    const parsed = parseDshLauncherCmd(shim);
+    if (parsed) return { ...parsed, shell: false };
+  }
+  for (const dir of dirs.filter(Boolean)) {
+    const pkgBin = path.join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
+    if (fs.existsSync(pkgBin)) return { exe: process.execPath, prefixArgs: [pkgBin], shell: false };
+  }
+  // 最后手段：让 shell 解析 dsh.cmd（版本探测同样走 shell）
+  return { exe: 'dsh', prefixArgs: [], shell: true };
+}
+
+/**
+ * 异步探测某个 exe 是否支持 --json；按 exe + prefixArgs 缓存，不重复 spawn。
+ * ⚠️ prefixArgs 必须带上：Windows 上 exe 是 node.exe，真正的 dsh 入口在 prefixArgs[0]，
+ * 只跑 `node.exe --version` 会把 Node 的版本当成 dsh 版本（实测踩过，误判成 0.3+）。
+ */
+export function detectDshJsonSupport(exe, prefixArgs = [], shell = false) {
+  const key = `${shell ? 'shell:' : ''}${exe}|${prefixArgs.join(' ')}`;
+  if (dshCapabilityCache.has(key)) return dshCapabilityCache.get(key);
+  const task = new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(exe, [...prefixArgs, '--version'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        shell,
+      });
+    } catch { resolve(false); return; }
+    let out = '';
+    let done = false;
+    let timer;
+    const finish = (ok) => { if (!done) { done = true; clearTimeout(timer); resolve(ok); } };
+    child.stdout?.on('data', b => { out += b.toString('utf8'); });
+    child.stderr?.on('data', b => { out += b.toString('utf8'); });
+    child.on('error', () => finish(false));
+    child.on('close', () => finish(dshSupportsJson(parseDshVersion(out))));
+    timer = setTimeout(() => finish(false), 8000);
+    timer.unref?.();
+  });
+  dshCapabilityCache.set(key, task);
+  return task;
+}
+
+/** dsh spawn argv（纯函数，理由同另几家的 buildXxxArgs）。 */
+export function buildDshArgs(resumeSessionId, jsonMode = true) {
+  const args = ['--profile', 'headless'];
+  if (jsonMode) {
+    args.push('--json');
+    // headless 无人值守：danger-full-access = sandbox 全放开 + approval never（官方预设表）
+    args.push('--permission-mode', 'danger-full-access', '--approval-policy', 'never');
+    if (resumeSessionId) args.push('--session-id', String(resumeSessionId));
+  }
+  // `-` 从 stdin 读任务：0.1.5-rc.2 与 0.3.x 都支持，长 prompt 不受命令行长度限制
+  args.push('-');
+  return args;
+}
+
+/** dsh 子进程环境：继承全部（含 DEEPSEEK_API_KEY），只统一 locale 并清掉空串 key。 */
+export function buildDshEnv() {
+  const env = { ...process.env, LANG: 'zh_CN.UTF-8' };
+  // 官方 headless 凭据顺序：启动环境 → <cwd>/.env → $DSH_HOME/.env。
+  // 导出成空串会遮蔽 .env 后备，所以空值直接删掉。
+  if (env.DEEPSEEK_API_KEY === '') delete env.DEEPSEEK_API_KEY;
+  return env;
+}
+
+/** spawn dsh headless 跑一个 prompt（非交互），返回 { pid, child }。 */
+export async function launchDshHeadless(cwd, promptText, resumeSessionId) {
+  const { exe, prefixArgs, shell } = resolveDshExe();
+  const jsonMode = await detectDshJsonSupport(exe, prefixArgs, shell);
+  const spawnArgs = [...prefixArgs, ...buildDshArgs(jsonMode ? resumeSessionId : '', jsonMode)];
+  return new Promise((resolve, reject) => {
+    const opts = {
+      cwd,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: buildDshEnv(),
+      shell,
+    };
+    if (process.platform !== 'win32') opts.detached = true;
+    let child;
+    try { child = spawn(exe, spawnArgs, opts); } catch (err) { reject(err); return; }
+    attachPromptStdin(child, promptText, resolve, reject);
+  });
+}
+
+/**
+ * dsh 事件处理器（双模：0.3+ NDJSON 事件 + 0.1.x 纯文本由调用方 handleLine 兜底）。
+ *
+ * 0.3.x 真实事件流（源：@deepseek-ai/dsh-headless/lib/json-stream）：
+ *   session{ sessionId, cwd }
+ *   status{ phase:'turn_start'|'step_start'|'step_end'|'turn_end', turn, step?, usage?, reason? }
+ *   text{ text } / thinking{ text }       仅从已提交的 assistant/message 投影
+ *   tool_call{ callId, tool, input }
+ *   tool_result{ callId, status:'completed'|'error', result, error? }
+ *   final{ sessionId, reason, text }      无损终态答案，与逐块 text 重复
+ *
+ * 三个必须处理的点：
+ *   1. 失败**不发 error 事件**：藏在 status(turn_end).reason / final.reason 的
+ *      `{ kind:'error', error:{ message, code } }` 里（0.3.0-rc.4 实测 MISSING_CREDENTIAL
+ *      就是这个形状），不接住的话 runExternalTurn（无退出码判定）会发一条空 done。
+ *   2. `final.text` 与逐块 text 重复 → 忽略 final 的正文，只读它的 reason。
+ *   3. tool_result 的失败可能是 `status:'error'` 而无 error 字段，不能只看 isError/error。
+ */
+export function createDshEventHandler(job, appendOutput, appendThinking, toolCalls) {
+  const tracker = toolCalls || createToolCallTracker(job);
+  const setError = (evt) => {
+    if (job.agentError) return;
+    const reason = evt.reason && typeof evt.reason === 'object' ? evt.reason : null;
+    const code = reason?.kind === 'error' && typeof reason.error?.code === 'string' ? reason.error.code : '';
+    const message = (reason?.kind === 'error' && typeof reason.error?.message === 'string' && reason.error.message)
+      || (typeof evt.message === 'string' && evt.message)
+      || '';
+    const msg = code && message ? `${code}: ${message}` : (message || code);
+    if (msg) job.agentError = msg;
+    else if (reason?.kind === 'error' || evt.type === 'error') job.agentError = 'dsh 执行失败';
+  };
+  return (evt) => {
+    if (!evt || typeof evt !== 'object') return;
+    switch (evt.type) {
+      case 'session':
+        if (!job.claudeSessionId && typeof evt.sessionId === 'string' && evt.sessionId) {
+          job.claudeSessionId = evt.sessionId;
+          publish('job:update', job);
+        }
+        return;
+      case 'text':
+        if (typeof evt.text === 'string') appendOutput(evt.text);
+        return;
+      case 'thinking':
+        if (typeof evt.text === 'string') appendThinking(evt.text);
+        return;
+      case 'tool_call':
+        tracker.record({
+          id: evt.callId || evt.id,
+          name: evt.name || evt.tool || evt.toolName || 'tool_call',
+          input: evt.arguments ?? evt.args ?? evt.input,
+          status: 'running',
+        });
+        return;
+      case 'tool_result': {
+        const isError = evt.status === 'error' || !!evt.isError || !!evt.error;
+        tracker.record({
+          id: evt.callId || evt.id,
+          status: isError ? 'error' : 'done',
+          output: evt.output ?? evt.result ?? evt.content,
+          error: isError ? (extractToolText(evt.error) || evt.message || '工具执行失败') : '',
+        });
+        return;
+      }
+      case 'status':
+      case 'final':
+      case 'error':
+        setError(evt);
+        return;
+      default:
+        // 未来新增事件不影响正文与终态
         return;
     }
   };

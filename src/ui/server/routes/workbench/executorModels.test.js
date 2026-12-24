@@ -16,6 +16,7 @@ import {
   readTomlTopLevel,
   stripJsonComments,
   detectExecutorModels,
+  detectDsh,
   formatExecutorModel,
 } from './executorModels.js'
 
@@ -541,10 +542,10 @@ test('detectExecutorModels: claude 显式 ANTHROPIC_MODEL 优先于档位别名'
   })
 })
 
-test('detectExecutorModels: 一个配置文件都没有时八项全 null 且不抛', async () => {
+test('detectExecutorModels: 一个配置文件都没有时九项全 null 且不抛', async () => {
   const home = await makeHome()
-  const out = await detectExecutorModels({ homeDir: home })
-  assert.deepEqual(out, { claude: null, codex: null, opencode: null, codebuddy: null, pi: null, codearts: null, qoder: null, mcode: null })
+  const out = await detectExecutorModels({ homeDir: home, dshHome: path.join(home, '.dsh') })
+  assert.deepEqual(out, { claude: null, codex: null, opencode: null, codebuddy: null, pi: null, codearts: null, qoder: null, mcode: null, dsh: null })
 })
 
 test('detectExecutorModels: 配置残缺/是目录/内容不是 JSON 时只让自己变 null', async () => {
@@ -555,8 +556,8 @@ test('detectExecutorModels: 配置残缺/是目录/内容不是 JSON 时只让�
     '.codebuddy/settings.json': '{"model":123}', // 非字符串 → null
     '.pi/agent/settings.json': '{ 也不是 JSON', // 解析失败 → null
   })
-  const out = await detectExecutorModels({ homeDir: home })
-  assert.deepEqual(out, { claude: null, codex: null, opencode: null, codebuddy: null, pi: null, codearts: null, qoder: null, mcode: null })
+  const out = await detectExecutorModels({ homeDir: home, dshHome: path.join(home, '.dsh') })
+  assert.deepEqual(out, { claude: null, codex: null, opencode: null, codebuddy: null, pi: null, codearts: null, qoder: null, mcode: null, dsh: null })
 })
 
 test('detectExecutorModels: 返回值里绝不出现任何密钥', async () => {
@@ -612,4 +613,53 @@ test('formatExecutorModel: null / 空对象一律 null（前端据此走"未在�
   assert.equal(formatExecutorModel(undefined), null)
   assert.equal(formatExecutorModel({ model: null, display: null, provider: null }), null)
   assert.equal(formatExecutorModel({ model: '', display: '', provider: null }), null)
+})
+
+// ── dsh：cordis.patch.yml 的 agent-default-model 覆盖 ─────────────────────────
+
+const DSH_PATCH = `- id: credentials
+  disabled: true
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: deepseek-official
+    model: deepseek-flash
+- id: agent-loop
+`;
+
+test('detectDsh: 读 agent-default-model 行的 config.model / provider', () => {
+  assert.deepEqual(detectDsh([DSH_PATCH]), {
+    model: 'deepseek-flash',
+    display: null,
+    provider: 'deepseek-official',
+    source: 'config',
+  })
+})
+
+test('detectDsh: 后层按 id 覆盖前层，别的行不动', () => {
+  const override = `- id: agent-default-model
+  config:
+    provider: custom
+    model: deepseek-reasoner
+`;
+  assert.deepEqual(detectDsh([DSH_PATCH, override]), {
+    model: 'deepseek-reasoner',
+    display: null,
+    provider: 'custom',
+    source: 'config',
+  })
+})
+
+test('detectDsh: 没有显式覆盖就报 null（不硬编码 CLI 内置默认）', () => {
+  assert.equal(detectDsh([null, undefined, '']), null)
+  assert.equal(detectDsh(['- id: credentials\n  disabled: true\n']), null)
+})
+
+test('detectExecutorModels: 返回 dsh key，读 ~/.dsh 分层 patch', async () => {
+  const home = await makeHome({
+    '.dsh/profiles/headless/cordis.patch.yml': DSH_PATCH,
+    '.dsh/cordis.patch.yml': '- id: agent-default-model\n  config:\n    model: deepseek-reasoner\n',
+  })
+  const out = await detectExecutorModels({ homeDir: home, dshHome: path.join(home, '.dsh') })
+  assert.equal(out.dsh.model, 'deepseek-reasoner')
 })

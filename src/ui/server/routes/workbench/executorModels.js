@@ -67,6 +67,12 @@
 //            "provider/model[#variant]"（数据目录可被 MINIMAX_DATA_DIR 覆盖）。
 //            本仓库没有 yaml 依赖 → 只认行首无缩进的顶层标量赋值。
 //
+//   dsh      $DSH_HOME/profiles/headless/cordis.patch.yml + $DSH_HOME/cordis.patch.yml
+//            YAML patch 层。模型由 `agent-default-model` 这一行的 config.model /
+//            config.provider 决定（后层覆盖前层，$DSH_HOME 默认 ~/.dsh）。
+//            只读这两个 patch 里显式写出的覆盖；没写过时 CLI 用自带默认，这里如实报 null
+//            （不把内置默认硬编码进来，免得版本升级后显示假模型名）。
+//
 // ── 三条必须守住的底线 ──────────────────────────────────────────────────────
 //
 // 1. **纯只读**：只 fs.readFile，一个字节都不写。改用户 CLI 的配置是绝对禁区。
@@ -539,11 +545,49 @@ function detectMcode(yaml) {
 }
 
 /**
+ * 从 dsh 的 cordis patch 层里读 `agent-default-model` 的显式覆盖。
+ *
+ * patch 是按层叠加的（profile → home），后层按 id 整行替换前层；这里按文件顺序
+ * 逐行扫 `- id: agent-default-model` 块，只取块内缩次的 model / provider 标量，
+ * 后者覆盖前者。不猜 CLI 内置默认，没写就是 null。
+ */
+export function detectDsh(patches) {
+  let model = '';
+  let provider = '';
+  for (const raw of patches) {
+    if (typeof raw !== 'string' || !raw) continue;
+    let inBlock = false;
+    let sawConfig = false;
+    for (const line of raw.split(/\r?\n/)) {
+      if (/^\s*-\s+id\s*:\s*['"]?agent-default-model['"]?\s*$/.test(line)) {
+        inBlock = true;
+        sawConfig = false;
+        continue;
+      }
+      if (!inBlock) continue;
+      if (/^\s*-\s+(?:id|name)\s*:/.test(line) || /^\s*# ==/.test(line)) {
+        inBlock = false;
+        continue;
+      }
+      if (/^\s*config\s*:/.test(line)) { sawConfig = true; continue; }
+      if (!sawConfig) continue;
+      const kv = line.match(/^\s+(?:model|provider)\s*:\s*['"]?([^'"#\r\n]+?)['"]?\s*(?:#.*)?$/);
+      if (!kv) continue;
+      const val = kv[1].trim();
+      if (/^\s*model\s*:/.test(line)) model = val;
+      else provider = val;
+    }
+  }
+  return model ? { model, display: null, provider: provider || null, source: 'config' } : null;
+}
+
+/**
  * 探测各执行器当前在用的模型。
  *
  * @param {object} [opts]
  * @param {string} [opts.homeDir] 测试沙箱用（默认 os.homedir()）
- * @returns {Promise<{ claude: object|null, codex: object|null, opencode: object|null, codebuddy: object|null, pi: object|null, codearts: object|null, qoder: object|null, mcode: object|null }>}
+ * @param {string} [opts.dshHome] 测试沙箱用（默认 $DSH_HOME 或 <homeDir>/.dsh）
+ * @returns {Promise<{ claude: object|null, codex: object|null, opencode: object|null, codebuddy: object|null, pi: object|null, codearts: object|null, qoder: object|null, mcode: object|null, dsh: object|null }>}
  *          每项 `{ model, display, provider, source }`；该执行器没配模型时为 null。
  *          source = 'config'（配置文件里写死的）| 'state'（CLI 自己记的"上次用的"）。
  *
@@ -551,13 +595,14 @@ function detectMcode(yaml) {
  * 两处来源的执行器（opencode / pi）都是 config 优先、state 兜底，
  * 由 detectOpencode / detectPi 各自收口。
  */
-export async function detectExecutorModels({ homeDir } = {}) {
+export async function detectExecutorModels({ homeDir, dshHome } = {}) {
   const home = homeDir || os.homedir();
   const piDir = piAgentDir(home);
   // 码道的 OPENCODE_CONFIG / OPENCODE_CONFIG_FILE（见 taskRunner.buildCodeArtsEnv）
   const codeArtsDir = path.join(home, '.codeartsdoer');
 
-  const [claudeRaw, codexRaw, opencodeJsonRaw, opencodeJsoncRaw, opencodeStateRaw, codebuddyRaw, piRaw, piState, codeArtsJsonRaw, codeArtsJsoncRaw, qoderRaw, mcodeRaw] = await Promise.all([
+  const resolvedDshHome = dshHome || process.env.DSH_HOME || path.join(home, '.dsh');
+  const [claudeRaw, codexRaw, opencodeJsonRaw, opencodeJsoncRaw, opencodeStateRaw, codebuddyRaw, piRaw, piState, codeArtsJsonRaw, codeArtsJsoncRaw, qoderRaw, mcodeRaw, dshProfilePatch, dshHomePatch] = await Promise.all([
     readTextOrNull(path.join(home, '.claude', 'settings.json')),
     readTextOrNull(path.join(home, '.codex', 'config.toml')),
     // .json 优先（标准名），.jsonc 兜底。opencode 两个都认。
@@ -578,6 +623,9 @@ export async function detectExecutorModels({ homeDir } = {}) {
     readTextOrNull(qoderConfigFile(home)),
     // MiniMax Code CLI（数据目录可被 MINIMAX_DATA_DIR 覆盖，见 mcodeConfigFile）
     readTextOrNull(mcodeConfigFile(home)),
+    // DeepSeek Harness：headless profile 层 + home 层（后层覆盖前层）
+    readTextOrNull(path.join(resolvedDshHome, 'profiles', 'headless', 'cordis.patch.yml')),
+    readTextOrNull(path.join(resolvedDshHome, 'cordis.patch.yml')),
   ]);
 
   const pickJson = (raw) => {
@@ -606,6 +654,7 @@ export async function detectExecutorModels({ homeDir } = {}) {
     codearts: detectCodeArts(codeArtsCfg),
     qoder: detectQoder(qoderCfg),
     mcode: detectMcode(mcodeRaw),
+    dsh: detectDsh([dshProfilePatch, dshHomePatch]),
   };
 }
 

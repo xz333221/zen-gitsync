@@ -70,7 +70,7 @@ function makeTrackerSpy() {
 }
 
 test('normalizeTaskExecutor：qoder 在白名单里，非法值回落 claude', () => {
-  assert.deepEqual(TASK_EXECUTORS, ['claude', 'opencode', 'codex', 'codebuddy', 'pi', 'codearts', 'qoder', 'mcode']);
+  assert.deepEqual(TASK_EXECUTORS, ['claude', 'opencode', 'codex', 'codebuddy', 'pi', 'codearts', 'qoder', 'mcode', 'dsh']);
   assert.equal(normalizeTaskExecutor('qoder'), 'qoder');
   assert.equal(normalizeTaskExecutor('Qoder'), 'qoder');
   assert.equal(normalizeTaskExecutor(' qoder '), 'qoder');

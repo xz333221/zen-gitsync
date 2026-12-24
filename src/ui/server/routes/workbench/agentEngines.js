@@ -19,7 +19,7 @@
 //   gai ── 内置。**服务端**跑循环：LLM 流式 + 服务端执行工具（src/cli/ai/tools.js），
 //          前端只渲染事件。默认引擎，历史行为。
 //
-//   claude / opencode / codex / codebuddy / pi / codearts / qoder / mcode ── 外部 CLI。**CLI 自己**跑循环：它有自己的工具集、
+//   claude / opencode / codex / codebuddy / pi / codearts / qoder / mcode / dsh ── 外部 CLI。**CLI 自己**跑循环：它有自己的工具集、
 //          自己的系统提示词、自己的权限模型。服务端退化成一根管子 —— spawn 出来、
 //          把它的 NDJSON 翻译成同一组 SSE 事件。见 runExternalTurn.js。
 //          （codebuddy = 腾讯 CodeBuddy Code CLI，即 WorkBuddy 桌面版的引擎，
@@ -28,7 +28,8 @@
 //           自有 JSONL 协议，无权限系统，详见 taskRunner.js 的 pi 段。
 //           codearts = 华为云码道 CLI，2026-10-25 加入；是 opencode 的 fork，
 //           事件流同构，handler 直接转调 opencode 那套。
-//           mcode = MiniMax Code CLI，2026-12-12 加入；自有 schemaVersion 1 事件协议。）
+//           mcode = MiniMax Code CLI，2026-12-12 加入；自有 schemaVersion 1 事件协议。
+//           dsh = DeepSeek Harness，2026-12-24 加入；headless profile，0.3+ NDJSON / 0.1.x 纯文本。）
 //
 // ⚠️ 这儿**不新写一份 id 清单**：外部各家直接复用 config.js 的 TASK_EXECUTORS。
 //   本仓库为"同一份口径在多个地方各写一遍"吃过亏（见 agentParity.test.js 的注释：
@@ -62,6 +63,7 @@ export const ENGINE_LABELS = {
   codearts: 'CodeArts 码道',
   qoder: 'Qoder',
   mcode: 'MiniMax Code',
+  dsh: 'DeepSeek Harness',
 };
 
 export function isAgentEngine(value) {

@@ -39,5 +39,6 @@ export const EXECUTORS = [
   'Pi Agent',
   'CodeArts 码道',
   'Qoder',
-  'MiniMax Code'
+  'MiniMax Code',
+  'DeepSeek Harness'
 ]

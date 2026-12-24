@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 任务执行器的品牌图标：claude / opencode / codex / codebuddy / pi / codearts / qoder / mcode 各一张官方标。
+// 任务执行器的品牌图标：claude / opencode / codex / codebuddy / pi / codearts / qoder / mcode / dsh 各一张官方标。
 // 统一收口成组件的原因：执行按钮下拉、派发控制台、设置弹窗三处都要用，
 // 图标路径和尺寸口径只写一遍，以后加执行器也只改这里。
 //
@@ -30,6 +30,8 @@ import qoderIcon from '@/assets/icons/svg/qoder.svg?inline'
 // 2026-12-12 随执行器接入一起补）。11KB 超内联阈值，与另几家同一条消费路径：
 // ?inline 强制 data URL，图标指纹探针（verify-wb-card-executor-icon.cjs）才能对 content hash。
 import mcodeIcon from '@/assets/icons/mcode.png?inline'
+// DeepSeek Harness 官方标（deepseekdocs.com/img/logo.svg，2026-12-24 随执行器接入启用）
+import dshIcon from '@/assets/icons/svg/dsh.svg?inline'
 import type { TaskExecutorId } from '@/utils/taskExecutor'
 
 const props = defineProps<{ executor: TaskExecutorId }>()
@@ -43,6 +45,7 @@ const ICONS: Record<TaskExecutorId, string> = {
   codearts: codeartsIcon,
   qoder: qoderIcon,
   mcode: mcodeIcon,
+  dsh: dshIcon,
 }
 
 const src = computed(() => ICONS[props.executor])

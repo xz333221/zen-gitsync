@@ -210,7 +210,7 @@ export const DOCS = [
           { term: '进度报告', desc: '主 Agent 读每个在跑 job 的时长 / 思考 / 工具分布 / 静默情况,写汇报并给整体与单任务进度估计;按 5–60 分钟间隔自动生成,标签页关着也攒历史' },
           { term: '静默收尾', desc: '静默超 10 分钟让主 Agent 判断是否已完成:判完成则落终态并标「AI 判定完成」(带依据);判据不足就什么都不做,最多问 3 次' },
           { term: '手动标记完成', desc: '待处理 / 进行中卡片可手动标完成(进行中的会先确认并停掉那一轮),手动标的可一键撤销;标记记在任务上,再跑一轮即作废' },
-          { term: '执行器', desc: 'Claude Code / OpenCode / Codex / CodeBuddy Code / Pi Agent / 华为云码道 / Qoder / MiniMax Code 八个 CLI,管道模式 detached 进程直连,输出流回 UI;续聊固定沿用初始执行器(各家续接参数互不通用)' },
+          { term: '执行器', desc: 'Claude Code / OpenCode / Codex / CodeBuddy Code / Pi Agent / 华为云码道 / Qoder / MiniMax Code / DeepSeek Harness 九个 CLI,管道模式 detached 进程直连,输出流回 UI;续聊固定沿用初始执行器(各家续接参数互不通用);dsh 插件由它自己管理' },
           { term: 'Worktree 隔离与快照回滚', desc: '全局开关 + 任务级开关:每轮可跑进独立 git worktree(合并回主干由人决定,带文件级脏工作区预检);每轮起跑前把工作区快照进隐藏 git ref,改坏了从编辑器一键回滚,分支 / 暂存区 / 历史不被碰' },
           { term: '主动派活与优先级', desc: '设置 → 派发设置 可让 g ai 主动把多文件 / 构建测试类任务派给本地执行器,并按成本排一条执行器优先级链;本机一个执行器都没装时会明确提示,不冒充能跑' },
           { term: '完成自动回聊', desc: 'g ai 派出的任务到终态后,服务端把结果注回派发它的会话并跑一轮汇报(你的消息可抢占汇报轮,汇报渐进落盘);另提供 task_status 工具随时查任务进度' },

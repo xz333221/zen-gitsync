@@ -12,8 +12,8 @@
 //     同仓其他 UI 状态（视图模式 / 分割比例）早就为此迁到了 config.json 的 ui 字段。
 //   - 任务续聊不走这里：续哪个执行器由上一轮 job.agent 决定（服务端强制），
 //     否则 claude 的 --resume、opencode 的 --session、codex 的 exec resume、
-//     codebuddy 的 --resume、pi / codearts / mcode 的 --session 会互不认对方的会话 id
-export type TaskExecutorId = 'claude' | 'opencode' | 'codex' | 'codebuddy' | 'pi' | 'codearts' | 'qoder' | 'mcode'
+//     codebuddy 的 --resume、pi / codearts / mcode / dsh 的 --session 会互不认对方的会话 id
+export type TaskExecutorId = 'claude' | 'opencode' | 'codex' | 'codebuddy' | 'pi' | 'codearts' | 'qoder' | 'mcode' | 'dsh'
 
 export interface TaskExecutorOption {
   id: TaskExecutorId
@@ -40,6 +40,9 @@ export const TASK_EXECUTOR_OPTIONS: TaskExecutorOption[] = [
   // MiniMax Code = MiniMax 官方编程 CLI（mcode exec --input - --output-format stream-json；
   // 2026-12-12 接入）。自有 schemaVersion 1 事件协议，续聊走 --session
   { id: 'mcode', name: 'MiniMax Code' },
+  // DeepSeek Harness（dsh --profile headless；2026-12-24 接入）。插件生态由 dsh 自己管理，
+  // 0.3+ 走 --json NDJSON + --session-id，0.1.x 降级纯文本 stdout
+  { id: 'dsh', name: 'DeepSeek Harness' },
 ]
 
 // ── 执行器当前配置的模型（展示口径）─────────────────────────────────────────
