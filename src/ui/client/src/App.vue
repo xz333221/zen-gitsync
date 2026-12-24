@@ -777,7 +777,7 @@ function stopVResize() {
       <InstanceSwitcher />
       <!-- 注：命令历史 / Git 操作两个低频入口已收回 Git 视图（2026-12-24 用户反馈
            "基本不怎么用，不用放 header"）：Git 操作挂回 GitStatus 头部右侧，命令历史
-           收进 Git 操作抽屉底部。它们仍不在自动收起的提交表单里，工作区干净时也有入口。 -->
+           收进 Git 操作抽屉顶部。它们仍不在自动收起的提交表单里，工作区干净时也有入口。 -->
       <AppearanceMenu />
       <!-- 系统监控指示器：header 右侧常驻展示 CPU/内存 -->
       <div v-if="monitorStore.overview" class="header-monitor">

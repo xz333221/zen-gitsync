@@ -27,7 +27,7 @@ const gitStore = useGitStore();
 
 // 按钮尺寸：默认 large（原地不动其他调用方）。
 // variant='icon'（默认）是独立图标按钮；variant='text' 是文字入口行，
-// 供「Git 操作」抽屉底部使用（2026-12-24 从顶栏收进来）。
+// 供「Git 操作」抽屉顶部使用（2026-12-24 从顶栏收进来）。
 withDefaults(defineProps<{
   size?: 'small' | 'medium' | 'large';
   variant?: 'icon' | 'text';
@@ -492,7 +492,7 @@ onUnmounted(() => {
       </svg>
     </el-icon>
   </IconButton>
-  <!-- 文字入口形态：Git 操作抽屉底部 -->
+  <!-- 文字入口形态：Git 操作抽屉顶部 -->
   <el-button
     v-else
     text
@@ -704,7 +704,7 @@ onUnmounted(() => {
   padding: 0;
 }
 
-/* 文字入口（Git 操作抽屉底部）：整行可点，左对齐 */
+/* 文字入口（Git 操作抽屉顶部）：整行可点，左对齐 */
 .command-history-entry {
   width: 100%;
   height: 36px;

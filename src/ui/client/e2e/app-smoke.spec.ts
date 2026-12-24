@@ -70,7 +70,7 @@ test.describe('App smoke', () => {
     //    不可见，原来的 toBeVisible 不再是"懒加载成功"的判据 → 改成 attached + 自洽断言。
     //  ②「命令历史 / Git 操作」两个低频入口 2026-12-24 已收回 Git 视图：
     //    「Git 操作」常驻左侧 GitStatus 卡片头部（工作区干净、提交表单收起时也在），
-    //    「Git 命令历史」收在「Git 操作」抽屉底部 —— 不再占全局顶栏。
+    //    「Git 命令历史」收在「Git 操作」抽屉顶部 —— 不再占全局顶栏。
     const card = page.locator('.commit-form-panel .app-card').first()
     await expect(card).toHaveCount(1, { timeout: 30_000 })
     const m = await page.locator('.commit-form-panel').first().evaluate((panel) => {
@@ -91,7 +91,7 @@ test.describe('App smoke', () => {
     const gitStatus = page.locator('.git-status-card')
     const opsBtn = gitStatus.getByRole('button', { name: /Git 操作/ }).first()
     await expect(opsBtn).toBeVisible()
-    // 打开「Git 操作」抽屉，底部应有「Git 命令历史」入口
+    // 打开「Git 操作」抽屉，顶部应有「Git 命令历史」入口（无需滚动即可见）
     await opsBtn.click()
     const drawer = page.locator('.el-drawer').filter({ hasText: /基础操作/ }).last()
     await expect(drawer.getByRole('button', { name: /Git 命令历史/ })).toBeVisible()

@@ -202,6 +202,12 @@ defineExpose({
       class="git-operations-drawer"
     >
       <div class="actions-section">
+        <!-- 低频工具入口：原先在顶栏 header 的「Git 命令历史」时钟按钮（2026-12-24）
+             收进抽屉最前面 —— 和 Git 操作同一语境，不占顶部图标位，也不用滚到底才看到 -->
+        <div class="drawer-tools">
+          <CommandHistory variant="text" />
+        </div>
+
         <div class="action-groups">
           <!-- 基础操作 -->
           <div class="action-group">
@@ -341,12 +347,6 @@ defineExpose({
             </div>
           </div>
         </div>
-
-        <!-- 低频工具入口：原先在顶栏 header 的「Git 命令历史」时钟按钮（2026-12-24）
-             收进抽屉底部 —— 和 Git 操作同一语境，平时不占顶部图标位 -->
-        <div class="drawer-tools">
-          <CommandHistory variant="text" />
-        </div>
       </div>
     </el-drawer>
 
@@ -387,11 +387,11 @@ defineExpose({
   gap: 16px;  // 从 --spacing-lg (16px) 保持不变,组之间空气感
 }
 
-/* 抽屉底部低频工具（Git 命令历史入口） */
+/* 抽屉顶部低频工具（Git 命令历史入口）：贴在最前，打开抽屉即见，不必滚到底 */
 .drawer-tools {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-color-light, var(--border-color));
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-color-light, var(--border-color));
 }
 
 .action-group {
