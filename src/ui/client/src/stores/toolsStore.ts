@@ -117,12 +117,13 @@ export const useToolsStore = defineStore('tools', () => {
   }
 
   let checkPromise: Promise<void> | null = null
-  function checkTools(): Promise<void> {
+  // force=true 带 ?force=1 绕过服务端 5 分钟缓存（安装弹窗轮询检测用：装完要立刻看到结果）
+  function checkTools(force = false): Promise<void> {
     if (checkPromise) return checkPromise
     isChecking.value = true
     checkPromise = (async () => {
       try {
-        const resp = await fetch('/api/check-tools')
+        const resp = await fetch(force ? '/api/check-tools?force=1' : '/api/check-tools')
         const data = await resp.json()
         if (data.success) {
           vscodeAvailable.value = !!data.vscode

@@ -546,7 +546,10 @@ export const useConfigStore = defineStore('config', () => {
   }
 
   // 加载配置（可强制刷新）
-  async function loadConfig(force = false) {
+  // options.waitFor：调用方传一个前置 Promise（首屏的当前目录请求）。配置 fetch 与它并行发出，
+  // 但状态写入（尤其是按项目套用布局 applyProjectLayoutToRef）要等它落地后再做 ——
+  // 否则 currentDirectory 还是空串，按项目保存的布局会被漏掉。
+  async function loadConfig(force = false, options: { waitFor?: Promise<unknown> } = {}) {
     // 如果已经加载过且未强制刷新，则不再重复加载
     if (!force && isLoaded.value && !isLoading.value) {
       console.log($t('@D50BB:使用缓存的配置信息'))
@@ -575,6 +578,11 @@ export const useConfigStore = defineStore('config', () => {
       // 读取成功，清空异常状态
       configLoadError.value = ''
       configFilePath.value = ''
+
+      // 首屏并行场景：等当前目录先落地再写配置（applyProjectLayoutToRef 依赖 currentDirectory）
+      if (options.waitFor) {
+        try { await options.waitFor } catch { /* 目录请求自带兜底；失败也继续应用配置 */ }
+      }
       
       // 更新状态
       defaultCommitMessage.value = configData.defaultCommitMessage || ''

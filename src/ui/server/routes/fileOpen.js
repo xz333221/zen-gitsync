@@ -196,6 +196,78 @@ function commandExists(command, platform = process.platform) {
   return result.status === 0;
 }
 
+// ── 异步探测辅助（替代 check-tools 路径上的 spawnSync）────────────────────
+// /api/check-tools 一次要查多个 CLI 与桌面端，以前用 spawnSync 跑 reg.exe / where.exe /
+// powershell.exe / npm.cmd：这些同步调用会把服务端单线程事件循环整个堵住，首屏并发的
+// 门控请求（current_directory / getConfig / git 系列）只能排队等（实测门控 0.9s → 3-6s）。
+// 统一改用异步 execFile：同样拿 stdout，但不阻塞事件循环。
+
+async function runProbe(cmd, args, { timeoutMs = 5000, shell = false } = {}) {
+  try {
+    const { stdout } = await execFileAsync(cmd, args, {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: timeoutMs,
+      shell,
+    });
+    return stdout || '';
+  } catch (err) {
+    // 退出码非 0 是预期降级（reg 查不到值 / where 查不到命令）；stdout 仍可能有内容
+    return err?.stdout ? String(err.stdout) : '';
+  }
+}
+
+async function commandExistsAsync(command, platform = process.platform) {
+  const checker = platform === 'win32' ? 'where.exe' : 'which';
+  try {
+    await execFileAsync(checker, [command], { windowsHide: true, timeout: 3000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 用户级 PATH（HKCU\Environment 的 Path）：安装脚本改完注册表后，已运行的进程读不到。
+// 读一次缓存 30s（promise 缓存 = 并发调用也只起一条 reg.exe）：同一次 /api/check-tools
+// 里 codearts / qoder / mcode / kimi 共用一份。
+let _windowsUserPathCache = null; // { at, promise }
+const WINDOWS_USER_PATH_TTL_MS = 30_000;
+async function readWindowsUserPath() {
+  if (process.platform !== 'win32') return '';
+  const now = Date.now();
+  if (_windowsUserPathCache && now - _windowsUserPathCache.at < WINDOWS_USER_PATH_TTL_MS) {
+    return _windowsUserPathCache.promise;
+  }
+  const promise = (async () => {
+    const registryPath = await runProbe('reg.exe', ['query', 'HKCU\\Environment', '/v', 'Path']);
+    const pathLine = registryPath.split(/\r?\n/).find(line => /\sPath\s+REG_(?:EXPAND_)?SZ\s+/i.test(line));
+    return pathLine ? pathLine.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim() : '';
+  })();
+  _windowsUserPathCache = { at: now, promise };
+  return promise;
+}
+
+// 简单并发闸：check-tools 的 `--version` 子进程限并发，避免开屏/轮询叠加时
+// 同时起十几个 Node 包装 CLI 把 CPU 打满。
+function createTaskLimiter(limit) {
+  let active = 0;
+  const queue = [];
+  const pump = () => {
+    while (active < limit && queue.length > 0) {
+      const run = queue.shift();
+      active += 1;
+      run().finally(() => {
+        active -= 1;
+        pump();
+      });
+    }
+  };
+  return (task) => new Promise((resolve, reject) => {
+    queue.push(() => Promise.resolve().then(task).then(resolve, reject));
+    pump();
+  });
+}
+
 /**
  * 从 `--version` 的输出里提取 semver 版本号。
  * 各工具输出格式五花八门:
@@ -821,33 +893,29 @@ async function launchCodeArts(dirPath) {
 export async function findCodeArtsExecutable() {
   const home = process.env.USERPROFILE || '';
   if (process.platform !== 'win32') {
-    return commandExists('codearts') ? 'codearts' : null;
+    return (await commandExistsAsync('codearts')) ? 'codearts' : null;
   }
 
-  const candidates = [
+  // 先查已知安装位置：命中时连注册表都不用读（测试场景也是靠这一条）
+  const directCandidates = [
     path.join(home, '.codeartsdoer', 'installers', 'codearts.cmd'),
     path.join(home, '.codeartsdoer', 'installers', 'bin', 'codearts.exe'),
   ];
-  const registryPath = spawnSync('reg.exe', ['query', 'HKCU\\Environment', '/v', 'Path'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  }).stdout || '';
-  const pathLine = registryPath.split(/\r?\n/).find(line => /\sPath\s+REG_(?:EXPAND_)?SZ\s+/i.test(line));
-  if (pathLine) {
-    const userPath = pathLine.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
-    for (const directory of userPath.split(';').map(value => value.trim()).filter(Boolean)) {
-      candidates.push(path.join(directory, 'codearts.cmd'));
-      candidates.push(path.join(directory, 'codearts.exe'));
-    }
-  }
-
-  for (const candidate of candidates) {
+  for (const candidate of directCandidates) {
     try {
-      const stat = await fs.stat(candidate);
-      if (stat.isFile()) return candidate;
+      if ((await fs.stat(candidate)).isFile()) return candidate;
     } catch {}
   }
-  return commandExists('codearts') ? 'codearts' : null;
+
+  const userPath = await readWindowsUserPath();
+  for (const directory of userPath.split(';').map(value => value.trim()).filter(Boolean)) {
+    for (const candidate of [path.join(directory, 'codearts.cmd'), path.join(directory, 'codearts.exe')]) {
+      try {
+        if ((await fs.stat(candidate)).isFile()) return candidate;
+      } catch {}
+    }
+  }
+  return (await commandExistsAsync('codearts')) ? 'codearts' : null;
 }
 
 /**
@@ -857,19 +925,12 @@ export async function findCodeArtsExecutable() {
  * 读不到；靠 `where` 会把"明明装了"报成未安装。Qoder 的 npm 全局安装另外
  * 落在 Node 的 prefix 目录（本机是 C:\nvm4w\nodejs），那条由 commandExists 兜底。
  */
-function qoderCandidateDirs() {
+async function qoderCandidateDirs() {
   const home = process.env.USERPROFILE || '';
   const dirs = [path.join(home, '.qoder', 'bin')];
   if (process.platform !== 'win32') return dirs;
-  const registryPath = spawnSync('reg.exe', ['query', 'HKCU\\Environment', '/v', 'Path'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  }).stdout || '';
-  const pathLine = registryPath.split(/\r?\n/).find(line => /\sPath\s+REG_(?:EXPAND_)?SZ\s+/i.test(line));
-  if (pathLine) {
-    const userPath = pathLine.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
-    for (const dir of userPath.split(';').map(v => v.trim()).filter(Boolean)) dirs.push(dir);
-  }
+  const userPath = await readWindowsUserPath();
+  for (const dir of userPath.split(';').map(v => v.trim()).filter(Boolean)) dirs.push(dir);
   return dirs;
 }
 
@@ -892,11 +953,11 @@ async function firstFileInDirs(dirs, names) {
  */
 export async function findQoderExecutable() {
   if (process.platform !== 'win32') {
-    return commandExists('qodercli') ? 'qodercli' : null;
+    return (await commandExistsAsync('qodercli')) ? 'qodercli' : null;
   }
-  const direct = await firstFileInDirs(qoderCandidateDirs(), ['qodercli.exe', 'qodercli.cmd']);
+  const direct = await firstFileInDirs(await qoderCandidateDirs(), ['qodercli.exe', 'qodercli.cmd']);
   if (direct) return direct;
-  return commandExists('qodercli') ? 'qodercli' : null;
+  return (await commandExistsAsync('qodercli')) ? 'qodercli' : null;
 }
 
 /**
@@ -904,22 +965,15 @@ export async function findQoderExecutable() {
  * 理由同 qoderCandidateDirs（官方安装脚本只改用户 PATH，已运行的 g ui 读不到）；
  * 安装目录本身可被 MCODE_INSTALL_DIR 覆盖（install.ps1 的同名环境变量）。
  */
-function mcodeCandidateDirs() {
+async function mcodeCandidateDirs() {
   const home = process.env.USERPROFILE || '';
   const dirs = [];
   const installDir = (process.env.MCODE_INSTALL_DIR || '').trim();
   if (installDir) dirs.push(path.resolve(installDir));
   dirs.push(path.join(home, '.minimax-code'));
   if (process.platform !== 'win32') return dirs;
-  const registryPath = spawnSync('reg.exe', ['query', 'HKCU\\Environment', '/v', 'Path'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  }).stdout || '';
-  const pathLine = registryPath.split(/\r?\n/).find(line => /\sPath\s+REG_(?:EXPAND_)?SZ\s+/i.test(line));
-  if (pathLine) {
-    const userPath = pathLine.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
-    for (const dir of userPath.split(';').map(v => v.trim()).filter(Boolean)) dirs.push(dir);
-  }
+  const userPath = await readWindowsUserPath();
+  for (const dir of userPath.split(';').map(v => v.trim()).filter(Boolean)) dirs.push(dir);
   return dirs;
 }
 
@@ -932,11 +986,11 @@ function mcodeCandidateDirs() {
  */
 export async function findMcodeExecutable() {
   if (process.platform !== 'win32') {
-    return commandExists('mcode') ? 'mcode' : null;
+    return (await commandExistsAsync('mcode')) ? 'mcode' : null;
   }
-  const direct = await firstFileInDirs(mcodeCandidateDirs(), ['mcode.exe', 'mcode.cmd']);
+  const direct = await firstFileInDirs(await mcodeCandidateDirs(), ['mcode.exe', 'mcode.cmd']);
   if (direct) return direct;
-  return commandExists('mcode') ? 'mcode' : null;
+  return (await commandExistsAsync('mcode')) ? 'mcode' : null;
 }
 
 /**
@@ -1073,25 +1127,24 @@ async function launchDsh(dirPath) {
 //再兜底 APPDATA\npm + npm prefix -g 两个写死路径(为 where.exe 漏检的边缘情况,
 //比如 PATH 里只有 junction/symlink 时)。
 export async function findDshExecutable() {
-  if (process.platform !== 'win32') return commandExists('dsh') ? 'dsh' : null;
+  if (process.platform !== 'win32') return (await commandExistsAsync('dsh')) ? 'dsh' : null;
 
-  const where = spawnSync('where.exe', ['dsh'], { encoding: 'utf8', windowsHide: true });
-  if (where.status === 0 && where.stdout) {
-    for (const line of where.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
-      // 偶尔会输出 "PATH=..." 这种变量行,跳过
-      if (/^[A-Z_]+=/i.test(line)) continue;
-      try {
-        const stat = await fs.stat(line);
-        if (stat.isFile()) return line;
-      } catch {}
-    }
+  const whereOut = await runProbe('where.exe', ['dsh'], { timeoutMs: 3000 });
+  for (const line of whereOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)) {
+    // 偶尔会输出 "PATH=..." 这种变量行,跳过
+    if (/^[A-Z_]+=/i.test(line)) continue;
+    try {
+      const stat = await fs.stat(line);
+      if (stat.isFile()) return line;
+    } catch {}
   }
 
   const fallback = [path.join(process.env.APPDATA || '', 'npm', 'dsh.cmd')];
-  const npmPrefix = spawnSync('npm.cmd', ['prefix', '-g'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  }).stdout?.trim();
+  // npm.cmd 是批处理脚本：新版本 Node 必须经 shell 才允许 execFile，参数是常量无注入面
+  const npmPrefix = (await runProbe('npm.cmd', ['prefix', '-g'], {
+    timeoutMs: 8000,
+    shell: process.platform === 'win32',
+  })).trim();
   if (npmPrefix) fallback.push(path.join(npmPrefix, 'dsh.cmd'));
 
   for (const candidate of fallback.filter(Boolean)) {
@@ -1104,30 +1157,29 @@ export async function findDshExecutable() {
 }
 
 async function findKimiExecutable() {
-  if (process.platform !== 'win32') return commandExists('kimi') ? 'kimi' : null;
+  if (process.platform !== 'win32') return (await commandExistsAsync('kimi')) ? 'kimi' : null;
 
   const candidates = [
     path.join(process.env.USERPROFILE || '', '.kimi-code', 'bin', 'kimi.exe'),
   ];
-  const registryPath = spawnSync('reg.exe', ['query', 'HKCU\\Environment', '/v', 'Path'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  }).stdout || '';
-  const pathLine = registryPath.split(/\r?\n/).find(line => /\sPath\s+REG_(?:EXPAND_)?SZ\s+/i.test(line));
-  if (pathLine) {
-    const userPath = pathLine.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim();
-    for (const directory of userPath.split(';').map(value => value.trim()).filter(Boolean)) {
-      candidates.push(path.join(directory, 'kimi.exe'));
+  const findInCandidates = async () => {
+    for (const candidate of candidates) {
+      try {
+        const stat = await fs.stat(candidate);
+        if (stat.isFile()) return candidate;
+      } catch {}
     }
-  }
+    return null;
+  };
+  // 已知位置命中时不读注册表（少一条子进程）
+  const direct = await findInCandidates();
+  if (direct) return direct;
 
-  for (const candidate of candidates) {
-    try {
-      const stat = await fs.stat(candidate);
-      if (stat.isFile()) return candidate;
-    } catch {}
+  const userPath = await readWindowsUserPath();
+  for (const directory of userPath.split(';').map(value => value.trim()).filter(Boolean)) {
+    candidates.push(path.join(directory, 'kimi.exe'));
   }
-  return null;
+  return findInCandidates();
 }
 
 async function launchZCode(dirPath) {
@@ -1148,32 +1200,15 @@ async function findZCodeExecutable() {
       : ['/usr/bin/zcode', '/usr/local/bin/zcode'];
 
   if (process.platform === 'win32') {
-    const registryRoots = [
-      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-      'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-      'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    ];
-    for (const root of registryRoots) {
-      const output = spawnSync('reg.exe', ['query', root, '/s'], {
-        encoding: 'utf8',
-        windowsHide: true,
-      }).stdout || '';
-      for (const line of output.split(/\r?\n/)) {
-        if (!/DisplayIcon|InstallLocation/i.test(line) || !/zcode/i.test(line)) continue;
-        const value = line.replace(/^.*?REG_SZ\s+/i, '').trim().replace(/^"|"$/g, '').replace(/,\d+$/, '');
-        if (value && !/\.(ico|png|jpg|jpeg)$/i.test(value)) candidates.push(value);
-      }
+    // 卸载注册表与 findDesktopApp 共用同一遍（异步 + 30s 缓存），不再自己同步扫三遍
+    for (const value of await scanWindowsUninstallPaths()) {
+      if (/zcode/i.test(value)) candidates.push(value);
     }
-    const running = spawnSync('powershell.exe', [
-      '-NoLogo', '-NoProfile', '-Command',
-      "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'ZCode' } | Select-Object -ExpandProperty Path",
-    ], { encoding: 'utf8', windowsHide: true }).stdout || '';
-    candidates.push(...running.split(/\r?\n/).map(value => value.trim()).filter(Boolean));
   }
 
-  for (const candidate of candidates.filter(Boolean)) {
-    const normalized = String(candidate).trim().replace(/^"|"$/g, '').replace(/,\d+$/, '');
-    if (/\.(ico|png|jpg|jpeg)$/i.test(normalized)) continue;
+  const tryCandidate = async (candidate) => {
+    const normalized = String(candidate || '').trim().replace(/^"|"$/g, '').replace(/,\d+$/, '');
+    if (!normalized || /\.(ico|png|jpg|jpeg)$/i.test(normalized)) return null;
     try {
       const stat = await fs.stat(normalized);
       if (stat.isFile()) return normalized;
@@ -1187,6 +1222,25 @@ async function findZCodeExecutable() {
         }
       }
     } catch {}
+    return null;
+  };
+
+  for (const candidate of candidates.filter(Boolean)) {
+    const hit = await tryCandidate(candidate);
+    if (hit) return hit;
+  }
+
+  // 兜底：固定路径 / 注册表都没登记、但 ZCode 正开着 → 从进程列表拿 exe 路径。
+  // PowerShell 启动很慢（弱机 1-3s），只在前面全部落空时异步跑一次、给 3s 超时。
+  if (process.platform === 'win32') {
+    const running = await runProbe('powershell.exe', [
+      '-NoLogo', '-NoProfile', '-Command',
+      "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'ZCode' } | Select-Object -ExpandProperty Path",
+    ], { timeoutMs: 3000 });
+    for (const value of running.split(/\r?\n/).map(v => v.trim()).filter(Boolean)) {
+      const hit = await tryCandidate(value);
+      if (hit) return hit;
+    }
   }
   return null;
 }
@@ -1203,29 +1257,41 @@ async function isDirAt(p) {
 
 /**
  * Windows 卸载注册表里所有 DisplayIcon / InstallLocation 的值（三个根各查一次，
- * 五个桌面应用共用这一遍 —— check-tools 每 10 分钟跑一轮，不能每个应用各查三遍）。
+ * 各调用方共用这一遍 —— check-tools 会对每个桌面应用各调一次 findDesktopApp，
+ * 旧实现在每个应用里同步跑 3 条 `reg query /s`（8 个应用 = 24 条同步子进程），
+ * 直接把事件循环堵死）。改异步 execFile + 30s promise 缓存。
  * 为什么查注册表：NSIS / Inno 安装的桌面应用（Claude、CodeBuddy IDE、Kimi）
  * 安装路径随用户选择变，固定路径猜不中，注册表是唯一权威登记处。
  */
-function scanWindowsUninstallPaths() {
-  const roots = [
-    'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-  ];
-  const values = [];
-  for (const root of roots) {
-    const output = spawnSync('reg.exe', ['query', root, '/s'], {
-      encoding: 'utf8',
-      windowsHide: true,
-    }).stdout || '';
-    for (const line of output.split(/\r?\n/)) {
-      if (!/DisplayIcon|InstallLocation/i.test(line)) continue;
-      const value = line.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim().replace(/^"|"$/g, '').replace(/,\d+$/, '');
-      if (value) values.push(value);
-    }
+let _uninstallPathsCache = null; // { at, promise }
+const UNINSTALL_PATHS_TTL_MS = 30_000;
+async function scanWindowsUninstallPaths() {
+  if (process.platform !== 'win32') return [];
+  const now = Date.now();
+  if (_uninstallPathsCache && now - _uninstallPathsCache.at < UNINSTALL_PATHS_TTL_MS) {
+    return _uninstallPathsCache.promise;
   }
-  return values;
+  const promise = (async () => {
+    const roots = [
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+      'HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+      'HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
+    ];
+    const outputs = await Promise.all(roots.map(root =>
+      runProbe('reg.exe', ['query', root, '/s'], { timeoutMs: 8000 })
+    ));
+    const values = [];
+    for (const output of outputs) {
+      for (const line of output.split(/\r?\n/)) {
+        if (!/DisplayIcon|InstallLocation/i.test(line)) continue;
+        const value = line.replace(/^.*?REG_(?:EXPAND_)?SZ\s+/i, '').trim().replace(/^"|"$/g, '').replace(/,\d+$/, '');
+        if (value) values.push(value);
+      }
+    }
+    return values;
+  })();
+  _uninstallPathsCache = { at: now, promise };
+  return promise;
 }
 
 /** 递归找一个名字匹配的项（开始菜单目录都很浅，递归开销可忽略） */
@@ -1291,7 +1357,7 @@ async function findDesktopApp(tool) {
     }
     // 注册表值两种形态：DisplayIcon 多直接指向 exe；InstallLocation 是目录，
     // 在目录下拼期望的 exe 名。值与 exe 名对不上的一律不算（防误报）。
-    for (const value of scanWindowsUninstallPaths()) {
+    for (const value of await scanWindowsUninstallPaths()) {
       if (/\.(ico|png|jpg|jpeg|svg)$/i.test(value)) continue;
       if (app.winExeRe.test(value) && (await isFileAt(value))) {
         return { installed: true, target: value };
@@ -1999,139 +2065,169 @@ export function registerFileOpenRoutes({
   // 检测方式: spawn 'tool --version',exit 0 即视为已安装;stdout/stderr 里提取 semver。
   // 超时 15s:Claude CLI / opencode 等 Node 包装的工具首次冷启动
   // 在 Windows 上经常 5-7s(磁盘 cache + Defender 扫描),3s 永远命中超时。
-  app.get('/api/check-tools', asyncRoute(async (req, res) => {
-      const checkCmd = (cmd) => new Promise((resolve) => {
-        const child = spawn(cmd, ['--version'], {
-          // 要捕获输出来解析版本号,不能再用 'ignore'
+  //
+  // 结果缓存 5 分钟（?force=1 绕过）：前端每次刷新页面都会打这个接口，没缓存时按一次
+  // F5 就重起 8+ 个 CLI `--version` 子进程，把首屏并发的门控请求拖慢数倍（实测门控
+  // 0.9s → 3-6s）。安装弹窗轮询检测带 force=1（装完要立刻看到结果），启动/刷新吃缓存。
+  // 同一时刻只跑一轮（in-flight 合并），CLI `--version` 并发限 3。
+  const CHECK_TOOLS_CACHE_TTL_MS = 5 * 60 * 1000;
+  let checkToolsCache = null; // { at, payload }
+  let checkToolsInFlight = null; // Promise<payload>
+
+  async function collectToolsStatus() {
+    const checkCmd = (cmd) => new Promise((resolve) => {
+      const child = spawn(cmd, ['--version'], {
+        // 要捕获输出来解析版本号,不能再用 'ignore'
+        stdio: ['ignore', 'pipe', 'pipe'],
+        shell: process.platform === 'win32',
+        windowsHide: true,
+      });
+      let output = '';
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        try { child.kill('SIGKILL'); } catch {}
+        resolve({ installed: ok, version: parseVersionOutput(output) });
+      };
+      // 有些 CLI 把版本号打到 stderr(如部分 Node 包装工具),两边都收
+      child.stdout.on('data', (chunk) => { output += chunk; });
+      child.stderr.on('data', (chunk) => { output += chunk; });
+      child.on('error', () => finish(false));
+      child.on('exit', (code) => finish(code === 0));
+      setTimeout(() => finish(false), 15000);
+    });
+
+    // dsh / kimi 走 find*Executable 拿到完整路径,再补一次 --version 采版本。
+    // zcode 是纯 GUI 桌面应用,ZCode.exe --version 行为未知(可能弹窗),不采集。
+    const versionOfExecutable = (executable) => {
+      if (!executable) return Promise.resolve(null);
+      return new Promise((resolve) => {
+        const child = spawn(executable, ['--version'], {
           stdio: ['ignore', 'pipe', 'pipe'],
           shell: process.platform === 'win32',
           windowsHide: true,
         });
         let output = '';
         let done = false;
-        const finish = (ok) => {
+        const finish = () => {
           if (done) return;
           done = true;
           try { child.kill('SIGKILL'); } catch {}
-          resolve({ installed: ok, version: parseVersionOutput(output) });
+          resolve(parseVersionOutput(output));
         };
-        // 有些 CLI 把版本号打到 stderr(如部分 Node 包装工具),两边都收
         child.stdout.on('data', (chunk) => { output += chunk; });
         child.stderr.on('data', (chunk) => { output += chunk; });
-        child.on('error', () => finish(false));
-        child.on('exit', (code) => finish(code === 0));
-        setTimeout(() => finish(false), 15000);
+        child.on('error', () => finish());
+        child.on('exit', () => finish());
+        setTimeout(() => finish(), 15000);
       });
+    };
 
-      // dsh / kimi 走 find*Executable 拿到完整路径,再补一次 --version 采版本。
-      // zcode 是纯 GUI 桌面应用,ZCode.exe --version 行为未知(可能弹窗),不采集。
-      const versionOfExecutable = (executable) => {
-        if (!executable) return Promise.resolve(null);
-        return new Promise((resolve) => {
-          const child = spawn(executable, ['--version'], {
-            stdio: ['ignore', 'pipe', 'pipe'],
-            shell: process.platform === 'win32',
-            windowsHide: true,
-          });
-          let output = '';
-          let done = false;
-          const finish = () => {
-            if (done) return;
-            done = true;
-            try { child.kill('SIGKILL'); } catch {}
-            resolve(parseVersionOutput(output));
-          };
-          child.stdout.on('data', (chunk) => { output += chunk; });
-          child.stderr.on('data', (chunk) => { output += chunk; });
-          child.on('error', () => finish());
-          child.on('exit', () => finish());
-          setTimeout(() => finish(), 15000);
-        });
-      };
+    const limit = createTaskLimiter(3);
+    const checkCmdLimited = (cmd) => limit(() => checkCmd(cmd));
+    const versionLimited = (exe) => limit(() => versionOfExecutable(exe));
 
-      // dsh / kimi 的版本采集依赖 find 结果,用 then 链接保持全并行
-      // (find 会跑两次——一次拿路径一次链版本——都是纯 fs/注册表查询,开销可忽略)
-      // ⚠️ codebuddy 的 --version 是安全的:实测它只打印版本号就退出,不起引擎服务器
-      // (裸跑 codebuddy 才会占 62443,与 checkCmd 的 --version 用法无关)。
-      const [vscodeRes, claudeRes, codexRes, opencodeRes, codebuddyRes, piRes, codeArtsExecutable, kimiExecutable, zcodeExecutable, dshExecutable, kimiVersion, dshVersion, codeArtsVersion, qoderRes, qoderExecutable, mcodeRes, mcodeExecutable] = await Promise.all([
-        checkCmd('code'),
-        checkCmd('claude'),
-        checkCmd('codex'),
-        checkCmd('opencode'),
-        checkCmd('codebuddy'),
-        checkCmd('pi'),
-        findCodeArtsExecutable(),
-        findKimiExecutable(),
-        findZCodeExecutable(),
-        findDshExecutable(),
-        findKimiExecutable().then(versionOfExecutable),
-        findDshExecutable().then(versionOfExecutable),
-        findCodeArtsExecutable().then(versionOfExecutable),
-        checkCmd('qodercli'),
-        findQoderExecutable(),
-        checkCmd('mcode'),
-        findMcodeExecutable(),
-      ]);
+    // 找可执行文件各只跑一次（旧实现 kimi / dsh / codearts 各跑两遍纯属浪费）
+    const [codeArtsExecutable, kimiExecutable, zcodeExecutable, dshExecutable, qoderExecutable, mcodeExecutable] = await Promise.all([
+      findCodeArtsExecutable(),
+      findKimiExecutable(),
+      findZCodeExecutable(),
+      findDshExecutable(),
+      findQoderExecutable(),
+      findMcodeExecutable(),
+    ]);
 
-      // qoder 的版本：npm 全局 shim 能直接 --version（有 shell），
-      // 只有 PATH 里还没有、但已知位置找到了原生 exe 时，才补一次直接 spawn。
-      const qoderVersion = qoderRes.version
-        || (qoderExecutable && /\.exe$/i.test(qoderExecutable)
-          ? await versionOfExecutable(qoderExecutable)
-          : null);
-      // mcode 只有 .cmd（见 findMcodeExecutable）：PATH 里有就 checkCmd 已经拿到版本，
-      // 只在"装了但 PATH 还没生效"时才补一次直接 spawn。
-      const mcodeVersion = mcodeRes.version
-        || (mcodeExecutable ? await versionOfExecutable(mcodeExecutable) : null);
+    // 官方桌面应用探测：与 CLI 检测并行跑（各自只做 fs / 注册表查询，不起进程）。
+    // 前端据此把菜单项翻成「打开 X 桌面端」（装了）/「下载 X 桌面端」（没装）。
+    // downloadUrl 可能是函数（dsh 按平台/架构给固定下载地址），在这里统一解析成
+    // 字符串再下发 —— 前端只认一个地址，平台判断留在服务端（与 UI 同机）。
+    const desktopPromise = Promise.all(
+      Object.entries(TOOL_DESKTOP_APPS).map(async ([tool, app]) => {
+        const found = await findDesktopApp(tool);
+        return [tool, {
+          installed: found.installed,
+          name: app.name,
+          downloadUrl: typeof app.downloadUrl === 'function'
+            ? app.downloadUrl(process.platform, process.arch)
+            : app.downloadUrl,
+        }];
+      }),
+    );
 
-      const installers = getToolInstallers();
-      // 官方桌面应用探测：与 CLI 检测并行跑（各自只做 fs / 注册表查询，不起进程）。
-      // 前端据此把菜单项翻成「打开 X 桌面端」（装了）/「下载 X 桌面端」（没装）。
-      // downloadUrl 可能是函数（dsh 按平台/架构给固定下载地址），在这里统一解析成
-      // 字符串再下发 —— 前端只认一个地址，平台判断留在服务端（与 UI 同机）。
-      const desktopEntries = await Promise.all(
-        Object.entries(TOOL_DESKTOP_APPS).map(async ([tool, app]) => {
-          const found = await findDesktopApp(tool);
-          return [tool, {
-            installed: found.installed,
-            name: app.name,
-            downloadUrl: typeof app.downloadUrl === 'function'
-              ? app.downloadUrl(process.platform, process.arch)
-              : app.downloadUrl,
-          }];
-        }),
-      );
-      res.json({
-        success: true,
-        platform: process.platform,
-        installers: publicInstallerInfo(installers),
-        desktopApps: Object.fromEntries(desktopEntries),
-        vscode: vscodeRes.installed,
-        claude: claudeRes.installed,
-        codex: codexRes.installed,
-        opencode: opencodeRes.installed,
-        codebuddy: codebuddyRes.installed,
-        pi: piRes.installed,
-        codearts: !!codeArtsExecutable,
-        qoder: qoderRes.installed || !!qoderExecutable,
-        mcode: mcodeRes.installed || !!mcodeExecutable,
-        kimi: !!kimiExecutable,
-        zcode: !!zcodeExecutable,
-        dsh: !!dshExecutable,
-        versions: {
-          vscode: vscodeRes.version,
-          claude: claudeRes.version,
-          codex: codexRes.version,
-          opencode: opencodeRes.version,
-          codebuddy: codebuddyRes.version,
-          pi: piRes.version,
-          codearts: codeArtsVersion,
-          qoder: qoderVersion,
-          mcode: mcodeVersion,
-          kimi: kimiExecutable ? kimiVersion : null,
-          zcode: null, // 桌面应用,无 CLI 版本通道
-          dsh: dshExecutable ? dshVersion : null,
-        },
-      });
-    }));
+    // ⚠️ codebuddy 的 --version 是安全的:实测它只打印版本号就退出,不起引擎服务器
+    // (裸跑 codebuddy 才会占 62443,与 checkCmd 的 --version 用法无关)。
+    const [vscodeRes, claudeRes, codexRes, opencodeRes, codebuddyRes, piRes, qoderRes, mcodeRes, kimiVersion, dshVersion, codeArtsVersion] = await Promise.all([
+      checkCmdLimited('code'),
+      checkCmdLimited('claude'),
+      checkCmdLimited('codex'),
+      checkCmdLimited('opencode'),
+      checkCmdLimited('codebuddy'),
+      checkCmdLimited('pi'),
+      checkCmdLimited('qodercli'),
+      checkCmdLimited('mcode'),
+      kimiExecutable ? versionLimited(kimiExecutable) : Promise.resolve(null),
+      dshExecutable ? versionLimited(dshExecutable) : Promise.resolve(null),
+      codeArtsExecutable ? versionLimited(codeArtsExecutable) : Promise.resolve(null),
+    ]);
+
+    // qoder 的版本：npm 全局 shim 能直接 --version（有 shell），
+    // 只有 PATH 里还没有、但已知位置找到了原生 exe 时，才补一次直接 spawn。
+    const qoderVersion = qoderRes.version
+      || (qoderExecutable && /\.exe$/i.test(qoderExecutable)
+        ? await versionLimited(qoderExecutable)
+        : null);
+    // mcode 只有 .cmd（见 findMcodeExecutable）：PATH 里有就 checkCmd 已经拿到版本，
+    // 只在"装了但 PATH 还没生效"时才补一次直接 spawn。
+    const mcodeVersion = mcodeRes.version
+      || (mcodeExecutable ? await versionLimited(mcodeExecutable) : null);
+
+    const installers = getToolInstallers();
+    const desktopEntries = await desktopPromise;
+    return {
+      success: true,
+      platform: process.platform,
+      installers: publicInstallerInfo(installers),
+      desktopApps: Object.fromEntries(desktopEntries),
+      vscode: vscodeRes.installed,
+      claude: claudeRes.installed,
+      codex: codexRes.installed,
+      opencode: opencodeRes.installed,
+      codebuddy: codebuddyRes.installed,
+      pi: piRes.installed,
+      codearts: !!codeArtsExecutable,
+      qoder: qoderRes.installed || !!qoderExecutable,
+      mcode: mcodeRes.installed || !!mcodeExecutable,
+      kimi: !!kimiExecutable,
+      zcode: !!zcodeExecutable,
+      dsh: !!dshExecutable,
+      versions: {
+        vscode: vscodeRes.version,
+        claude: claudeRes.version,
+        codex: codexRes.version,
+        opencode: opencodeRes.version,
+        codebuddy: codebuddyRes.version,
+        pi: piRes.version,
+        codearts: codeArtsVersion,
+        qoder: qoderVersion,
+        mcode: mcodeVersion,
+        kimi: kimiExecutable ? kimiVersion : null,
+        zcode: null, // 桌面应用,无 CLI 版本通道
+        dsh: dshExecutable ? dshVersion : null,
+      },
+    };
+  }
+
+  app.get('/api/check-tools', asyncRoute(async (req, res) => {
+    const force = req?.query?.force === '1' || req?.query?.force === 'true';
+    if (!force && checkToolsCache && Date.now() - checkToolsCache.at < CHECK_TOOLS_CACHE_TTL_MS) {
+      return res.json(checkToolsCache.payload);
+    }
+    if (!checkToolsInFlight) {
+      checkToolsInFlight = collectToolsStatus().finally(() => { checkToolsInFlight = null; });
+    }
+    const payload = await checkToolsInFlight;
+    checkToolsCache = { at: Date.now(), payload };
+    res.json(payload);
+  }));
 }

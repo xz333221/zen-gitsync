@@ -14,12 +14,17 @@
   ~ limitations under the License.
   -->
 <script setup lang="ts">
-import { onMounted, ref, computed, onBeforeUnmount } from 'vue'
+import { onMounted, ref, computed, onBeforeUnmount, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { $t } from '@/lang/static'
 import { fetchAppVersion, startAppUpgrade, restartApp, type AppVersionInfo } from '@/utils/appVersion'
 import { urlForPort } from '@/utils/backendUrl'
 import UpgradeDialog from './UpgradeDialog.vue'
+
+// autoCheck=false：由 App.vue 传 initCompleted 控制，等首屏门控完成后再发 /api/app-version。
+// 该接口要探测外网 registry 源（弱网/多镜像超时可达数秒），跟首屏门控请求同时发出会抢连接；
+// 默认 true 保持独立挂载时的原有行为。
+const props = withDefaults(defineProps<{ autoCheck?: boolean }>(), { autoCheck: true })
 
 // 由 vite.config.ts 在构建时从外层 package.json 注入
 const buildVersion = import.meta.env.PKG_VERSION
@@ -227,8 +232,17 @@ async function handleRestart() {
 }
 
 function handleVisibilityChange() {
+  if (!initialCheckStarted) return
   if (document.visibilityState !== 'visible') return
   if (Date.now() - lastCheckAt < RECHECK_INTERVAL_MS) return
+  checkUpdate(true)
+}
+
+let initialCheckStarted = false
+function startInitialCheck() {
+  if (initialCheckStarted) return
+  initialCheckStarted = true
+  // 静默检查（1 小时内的结果走缓存，命中时不打扰用户）
   checkUpdate(true)
 }
 
@@ -238,9 +252,12 @@ onBeforeUnmount(() => {
 })
 
 onMounted(() => {
-  // 静默检查（1 小时内的结果走缓存，命中时不打扰用户）
-  checkUpdate(true)
+  if (props.autoCheck) startInitialCheck()
   document.addEventListener('visibilitychange', handleVisibilityChange)
+})
+
+watch(() => props.autoCheck, (enabled) => {
+  if (enabled) startInitialCheck()
 })
 </script>
 

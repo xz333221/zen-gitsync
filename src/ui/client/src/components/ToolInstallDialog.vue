@@ -63,7 +63,7 @@ function stopPolling() {
 
 async function recheck() {
   if (!props.tool) return
-  await toolsStore.checkTools()
+  await toolsStore.checkTools(true)
   if (toolsStore.isToolAvailable(props.tool)) {
     status.value = 'installed'
     stopPolling()
@@ -135,7 +135,7 @@ watch(() => [props.modelValue, props.tool] as const, ([visible]) => {
   if (visible) {
     status.value = 'idle'
     errorMessage.value = ''
-    void toolsStore.checkTools()
+    void toolsStore.checkTools(true)
   } else {
     stopPolling()
   }

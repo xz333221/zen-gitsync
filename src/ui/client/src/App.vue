@@ -128,6 +128,9 @@ function stopHeaderMonitor() {
   }
 }
 
+// 首屏门控完成后延迟启动后台探测的定时器（toolsStore 检测 / header CPU 监控）
+let backgroundStartTimer: number | null = null
+
 // 任务执行结束提示：独立订阅一条 workbench SSE（不依赖是否打开工作台视图），
 // 只把「跑着 → 结束」的跃迁翻译成系统通知 / 应用内提示。
 // 开关在 设置 → 通用设置 → 任务完成提示（默认开），每次事件实时读取。
@@ -240,23 +243,27 @@ onMounted(async () => {
   // 启动实例注册表轮询 + Socket.IO 监听
   instancesStore.start()
 
-  // 启动本地工具检测(vscode / claude 是否已安装),决定要不要显示对应按钮
-  toolsStore.startPolling()
-
-  // 启动 header 右侧 CPU/内存监控轮询（全局常驻，不依赖是否打开系统监控面板）
-  startHeaderMonitor()
+  // 注：本地工具检测(toolsStore.startPolling) 与 header CPU/内存监控(startHeaderMonitor)
+  // 刻意延后到首屏门控完成之后（见 finally 的 backgroundStartTimer）：
+  //   /api/check-tools 要探测 8+ 个 CLI 的 --version；header monitor 首调要拉起 PowerShell。
+  //   和门控请求同时发出会抢事件循环/CPU（实测门控 0.9s → 3-6s）。
+  //   检测完成前工具按钮仍显示（走安装引导），CPU/内存区等数据回来再出现（v-if overview）。
 
   // 启动任务结束提示的 SSE 订阅（同样全局常驻：任务跑完时用户多半不在工作台视图）
   taskNotifier.start()
 
   try {
-    // 并行加载配置和目录信息
-    const dirData = await loadCurrentDirectory()
+    // 目录信息与配置并行拉取：loadConfig 内部会等目录先落地再套用「按项目布局」（waitFor），
+    // 所以把目录 Promise 传进去，两边的网络请求同时发出。
+    const directoryPromise = loadCurrentDirectory()
+    const configPromise = configStore.isLoaded
+      ? Promise.resolve()
+      : configStore.loadConfig(false, { waitFor: directoryPromise })
+
+    const dirData = await directoryPromise
 
     // 确保配置已加载
-    if (!configStore.isLoaded) {
-      await configStore.loadConfig()
-    }
+    await configPromise
 
     // 更新配置信息显示
     updateConfigInfo()
@@ -316,6 +323,14 @@ onMounted(async () => {
     armNotifyPermissionPrompt()
     console.log($t('@F13B4:---------- 页面初始化完成 ----------'))
 
+    // 首屏后台探测错峰启动：等主界面挂载、Git 视图首批数据请求发出后再开始，
+    // 别和门控阶段抢资源（实测 /api/check-tools 并发能把门控从 0.9s 拖到 3s+）。
+    backgroundStartTimer = window.setTimeout(() => {
+      backgroundStartTimer = null
+      toolsStore.startPolling()
+      startHeaderMonitor()
+    }, 1500)
+
     // g ai 上下文快照:首屏起来后全量刷一次。
     // 服务端自己在 listening 后 2s 也预热过一遍（server/index.js），这里是补第二次，
     // 覆盖"服务端一直没重启、只是刷新了页面"这种情况——那时服务端那份可能已经放了很久。
@@ -339,6 +354,11 @@ onBeforeUnmount(() => {
 
   // 停止实例注册表轮询 + 断开 Socket.IO
   instancesStore.stop()
+
+  if (backgroundStartTimer !== null) {
+    window.clearTimeout(backgroundStartTimer)
+    backgroundStartTimer = null
+  }
 
   // 停止本地工具检测轮询
   toolsStore.stopPolling()
@@ -1179,7 +1199,7 @@ function stopVResize() {
       <span class="footer-model-hint__name">{{ defaultModelName }}</span>
     </button>
     <div class="footer-right">
-      <AppVersionBadge />
+      <AppVersionBadge :auto-check="initCompleted" />
     </div>
   </footer>
 
