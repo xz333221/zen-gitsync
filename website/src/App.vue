@@ -18,7 +18,7 @@ const gitPoints = [
 ]
 
 const filePoints = [
-  { title: '当成笔记本来用', desc: 'Markdown、代码、图片都能直接预览，拖进来就能读。' },
+  { title: '当成笔记本来用', desc: 'Markdown、HTML 打开即全屏预览，代码、图片也能直接看；HTML 还能一键交给浏览器打开。' },
   { title: '复制富文本', desc: 'Markdown 一键复制成带样式的富文本，粘到公众号一类平台不用重排。' },
   { title: '对着文件问智能体', desc: '打开的文件就是上下文，直接问这段在做什么，或者让它动手改。' }
 ]

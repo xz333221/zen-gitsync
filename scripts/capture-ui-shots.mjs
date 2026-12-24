@@ -158,12 +158,23 @@ page.on('console', (m) => {
 
 // 活动栏按角色门控后(project 只剩 3 个 tab),控制台/文件空间/项目管理/监控/思维导图全被藏掉。
 // 整场以 full 角色跑(与 g ui --role=full 同形态),各视图才都有入口;原来只在仓库浏览器那一步临时桩。
+// 但 2026-10 起 g ai 悬浮 dock 只在 project 角色挂载(full 角色用活动栏里独立的 g ai tab),
+// 所以截 dock 前要临时切回 project,截完再切回 full 继续后面的视图。
+let captureRole = 'full'
 await page.route('**/api/app-role*', (route) =>
   route.fulfill({
     status: 200,
     contentType: 'application/json',
-    body: JSON.stringify({ success: true, role: 'full', version: 'probe' }),
+    body: JSON.stringify({ success: true, role: captureRole, version: 'probe' }),
   }))
+
+async function switchRole(role) {
+  if (captureRole === role) return
+  captureRole = role
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.locator('button.activity-btn[aria-label^="Git"]').first().waitFor({ state: 'visible', timeout: 45000 })
+  await waitSettled(page)
+}
 
 console.log(`打开 ${BASE} ...`)
 // dev 环境下后端启动会写 .env.local 触发 vite 重启一次,首屏模块请求可能撞上重启窗口;
@@ -209,9 +220,7 @@ console.log('预热巡航(触发各视图的冷接口)...')
 for (const view of ['控制台', '文件空间', '工作台', '项目管理', '系统监控', '思维导图']) {
   await gotoView(page, view)
 }
-// g ai dock：2026-10 起 AI 对话住右下角，预热它的异步 chunk + 会话列表冷接口
-await openDock(page)
-await page.locator('.agent-dock__btn--close').first().click().catch(() => {})
+// g ai dock 在 full 角色下不挂载，预热留到第 10 步切回 project 角色后一起做
 await gotoView(page, 'Git')
 
 // ── 1. Git 面板(文件列表 + diff + 提交区)────────────────────────────────────
@@ -331,10 +340,12 @@ if (await captureView(page, '文件空间', path.join(L, '06-file-space-preview.
     // 文件树里点开根目录的 README.md
     await page.locator('.tree-node', { hasText: 'README.md' }).first().click()
     await page.waitForTimeout(2500)
-    // 预览切换按钮(.preview-toggle-btn,只有 title 没有 aria-label)
-    const previewBtn = page.locator('button.preview-toggle-btn').first()
-    if (await previewBtn.count()) await previewBtn.click()
-    await page.waitForTimeout(2000)
+    // Markdown / HTML 现在默认直接全屏预览；只有预览没开时才点切换按钮（否则会把它点关）
+    if (!(await page.locator('.preview-panel').isVisible().catch(() => false))) {
+      const previewBtn = page.locator('button.preview-toggle-btn').first()
+      if (await previewBtn.count()) await previewBtn.click()
+      await page.waitForTimeout(2000)
+    }
     await shot(page, path.join(L, '06-file-space-preview.png'), '文件空间-预览(官网)')
   } catch (e) {
     results.push(`  skip 文件空间打开文件: ${e.message}`)
@@ -342,6 +353,8 @@ if (await captureView(page, '文件空间', path.join(L, '06-file-space-preview.
 }
 
 // ── 10. g ai 悬浮 dock（右下角 mascot + 展开的对话面板）────────────────────
+// dock 只在 project 角色挂载（full 角色把它换成活动栏里的独立 g ai tab）
+await switchRole('project')
 if (await openDock(page)) {
   await shot(page, path.join(L, '04-agent-assistant-gui.png'), 'g ai 悬浮 dock(官网)')
 }
@@ -353,6 +366,8 @@ if (await openDock(page, { maximize: true })) {
 //（切视图保对话是产品要求），不关的话后面每张图都会被这块面板挡住
 await page.locator('.agent-dock__btn--close').first().click().catch(() => {})
 await page.waitForSelector('.agent-dock__panel', { state: 'hidden', timeout: 5000 }).catch(() => {})
+// 后面的工作台 / 项目管理 / 远程仓库 / 系统监控 / 思维导图都是公共板块，需要 full 角色出活动栏入口
+await switchRole('full')
 
 // ── 11. 工作台看板 ─────────────────────────────────────────────────────────
 if (await captureView(page, '工作台', path.join(L, '02-workbench-board.png'), '工作台看板(官网)')) {

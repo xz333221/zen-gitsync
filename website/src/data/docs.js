@@ -29,7 +29,7 @@ export const DOCS = [
         rows: [
           { cmd: 'npm i -g zen-gitsync', note: '全局安装' },
           { cmd: 'g', note: '在任意 Git 仓库里交互式提交并推送' },
-          { cmd: 'g ui', note: '打开浏览器里的图形界面(4000–6000 自动挑端口)' },
+          { cmd: 'g ui', note: '打开浏览器里的图形界面(默认在 4000–6000 内顺序挑端口,可在设置里改范围/随机)' },
           { cmd: 'g ai', note: '终端里直接和内置智能体对话;没配模型会先跑配置向导' }
         ]
       },
@@ -67,7 +67,8 @@ export const DOCS = [
           { term: '拉取 / 重置', desc: 'pull / fetch,以及一键 git reset --hard origin/<分支>(点前先刷新分支信息,避免重置到陈旧分支)' },
           { term: '合并', desc: '合并其他分支,自动检测并引导处理合并中间状态' },
           { term: '差异视图', desc: 'Monaco 并排 diff;差异下方可展开预览:html / svg 走沙箱 iframe,md 走渲染,Office 文档走服务端转换' },
-          { term: '提交历史', desc: '作者、时间、分支标签、变更文件一览' },
+          { term: '提交历史', desc: '作者、时间、分支标签、变更文件一览；提交详情里标出每个文件是新增 / 修改 / 删除' },
+          { term: 'Git 操作与命令历史', desc: 'Git 操作抽屉顶部保留 Git 命令历史入口；暂存 / 提交阶段只让左侧按钮转圈，不盖全屏 loading' },
           { term: '导航徽标', desc: '左侧 Git 图标直接带数字:未提交文件数 + 当前分支领先 / 落后(落后橙、领先绿、分叉红)' }
         ]
       }
@@ -149,7 +150,7 @@ export const DOCS = [
         type: 'list',
         items: [
           { term: '自定义命令', desc: '名称 + 命令 + 工作目录,支持 {{paramName}} 参数与默认值;可存模板,可逐条启用 / 禁用预排一组命令' },
-          { term: '定时提交', desc: '按间隔自动 git add -A + git commit:间隔可选分钟 / 小时 / 天,可启动即提交一次;提交信息支持默认 / 自定义 / AI 生成;每次提交后可自动推送' },
+          { term: '定时提交', desc: '按间隔自动 git add -A + git commit:间隔可选分钟 / 小时 / 天,可启动即提交一次;提交信息支持默认 / 自定义 / AI 生成。每轮都会检查远程,分支落后时自动 pull(没有本地变更也同步),提交 / 拉取成功后再按开关自动推送' },
           { term: '等效命令行', desc: '定时提交面板同步显示等效的 g 命令(如 g -y --interval=1800 --path="<目录>"),一键复制,终端里可复现同一套任务' },
           { term: '终端会话', desc: 'SSE 实时流式输出,多会话并行,运行中进程可逐个停止;Windows 用 cmd.exe,Unix 用 sh' },
           { term: '可视化流程编排', desc: '拖拽画布编排自动化流水线:命令 / 等待 / 版本管理 / 条件 / 用户确认 / 用户输入 / 代码节点,拓扑序执行,节点可逐个启停,流程可保存复用' },
@@ -178,9 +179,10 @@ export const DOCS = [
           { term: '多标签编辑', desc: '同时开多个文件,未保存显示标记;Ctrl+S 保存,失焦自动保存默认开启' },
           { term: '跟盘同步', desc: '窗口聚焦、切 tab、切回视图时对账,另有 30 秒兜底轮询;无未保存改动就静默换新(光标与撤销栈保留),有则先问' },
           { term: '工作区恢复', desc: '按项目记住展开的目录与打开的标签,刷新 / 切回项目自动恢复' },
-          { term: '预览', desc: 'md 切换源码 / 渲染预览;html 走应用内沙箱 iframe,也可右键交系统浏览器' },
+          { term: '预览', desc: 'Markdown / HTML 打开即默认全屏预览(Esc 退出),Mermaid 图表内联渲染并可全屏放大;HTML 预览 header 有「在浏览器中打开」按钮,文件树右键同样可交系统浏览器;Markdown header 带复制源码 / 渲染 HTML / 富文本菜单' },
           { term: '复制富文本', desc: 'Markdown 一键复制成带样式的富文本,粘到公众号一类平台不用重排' },
-          { term: 'g ai 对话面板', desc: '编辑器右侧开一条对话,当前打开的文件即上下文;带引擎选择器(内置 g ai 或 Claude Code / OpenCode / Codex)' }
+          { term: '最近修改的文件', desc: '按磁盘 mtime 排序,默认收起把左栏空间留给文件树,点标题展开' },
+          { term: 'g ai 悬浮 dock', desc: '右下角 dock 在任何视图都能唤起,当前打开的文件作为请求级上下文;带引擎选择器(内置 g ai、外部 CLI 或已配对的跨机器 g ai)' }
         ]
       }
     ]
@@ -208,11 +210,14 @@ export const DOCS = [
           { term: '进度报告', desc: '主 Agent 读每个在跑 job 的时长 / 思考 / 工具分布 / 静默情况,写汇报并给整体与单任务进度估计;按 5–60 分钟间隔自动生成,标签页关着也攒历史' },
           { term: '静默收尾', desc: '静默超 10 分钟让主 Agent 判断是否已完成:判完成则落终态并标「AI 判定完成」(带依据);判据不足就什么都不做,最多问 3 次' },
           { term: '手动标记完成', desc: '待处理 / 进行中卡片可手动标完成(进行中的会先确认并停掉那一轮),手动标的可一键撤销;标记记在任务上,再跑一轮即作废' },
-          { term: '执行器', desc: 'Claude Code / OpenCode / Codex / CodeBuddy Code / Pi / 华为云码道 / Qoder 七个 CLI,管道模式 detached 进程直连,输出流回 UI;续聊固定沿用初始执行器(各家续接参数互不通用)' },
+          { term: '执行器', desc: 'Claude Code / OpenCode / Codex / CodeBuddy Code / Pi Agent / 华为云码道 / Qoder / MiniMax Code 八个 CLI,管道模式 detached 进程直连,输出流回 UI;续聊固定沿用初始执行器(各家续接参数互不通用)' },
+          { term: 'Worktree 隔离与快照回滚', desc: '全局开关 + 任务级开关:每轮可跑进独立 git worktree(合并回主干由人决定,带文件级脏工作区预检);每轮起跑前把工作区快照进隐藏 git ref,改坏了从编辑器一键回滚,分支 / 暂存区 / 历史不被碰' },
+          { term: '主动派活与优先级', desc: '设置 → 派发设置 可让 g ai 主动把多文件 / 构建测试类任务派给本地执行器,并按成本排一条执行器优先级链;本机一个执行器都没装时会明确提示,不冒充能跑' },
+          { term: '完成自动回聊', desc: 'g ai 派出的任务到终态后,服务端把结果注回派发它的会话并跑一轮汇报(你的消息可抢占汇报轮,汇报渐进落盘);另提供 task_status 工具随时查任务进度' },
           { term: '提示词预置', desc: '可复用模板,支持 {{task.title}} / {{task.desc}} / {{repo.path}} / {{branch}} 插值;AI 生成项目架构说明一键成稿' },
           { term: '跨轮记忆', desc: '每次派发告知智能体本机记忆库 ~/.zen-gitsync/memory/:只有索引进 prompt,正文按需读;收尾自检四问,该记的记一条' },
           { term: '结束提示', desc: '页面提示 / 浏览器通知 / 提示音三个独立开关;智能体提问时第三种音色,切窗也听得到' },
-          { term: '本地工具检测', desc: '启动 + 每 10 分钟探测 7 个 CLI(code / claude / codex / opencode / kimi / zcode / dsh),未安装置灰并可一键安装引导' }
+          { term: '本地工具检测', desc: '启动 + 每 10 分钟探测 12 个工具 / CLI(含 code / claude / codex / opencode / codebuddy / pi / codearts / qoder / mcode / kimi / zcode / dsh),未安装置灰并可一键安装引导' }
         ]
       },
       { type: 'note', text: '任务、提示词、执行记录分别在 ~/.zen-gitsync/tasks.json、prompts.json、jobs.json,跨项目共享。' }
@@ -233,8 +238,14 @@ export const DOCS = [
       {
         type: 'list',
         items: [
-          { term: '会话列表', desc: '浏览 / 搜索 / 重命名 / 删除;CLI 创建的会话带 CLI 标记;列表可收成窄收纳条,状态跨刷新记住' },
-          { term: '引擎选择', desc: '新建会话可跑内置 g ai,也可交给 Claude Code / OpenCode / Codex;未安装置灰,会话落盘后引擎锁定' },
+          { term: '悬浮 dock 与运行提示', desc: '右下角 mascot 常驻所有视图,点开原地展开,最大化恢复两栏;有对话在生成时 mascot 外圈转 loading 环并显示运行中数量徽标,面板关着也能看见' },
+          { term: '会话列表', desc: '浏览 / 搜索 / 重命名 / 删除;CLI 创建的会话带 CLI 标记,飞书 / 跨机器来的会话带各自来源图标;列表可收成窄收纳条,状态跨刷新记住' },
+          { term: '引擎选择', desc: '新建会话可跑内置 g ai,也可交给 Claude Code / OpenCode / Codex,或选已配对的「跨机器 g ai」;未安装置灰,会话落盘后引擎锁定' },
+          { term: '模型自动切换', desc: '设置 → AI 模型配置里拖动模型列表定优先级;默认模型不可用时自动切到下一个可用模型并提示' },
+          { term: '会话文件空间与快捷提示词', desc: '每个会话可选文件空间(智能体干活的工作目录);欢迎页快捷卡片可选固定预设或由 Agent 按最近对话与项目清单现场生成,每张卡片带对应文件空间' },
+          { term: '提示词设置', desc: '智能体 → 设置 里改 g ai 默认提示词(上限 2 万字,定时任务同样注入)与和看板共用的派发提示词(全局 + 按项目);同页还有派发设置与跨机器配置' },
+          { term: '跨机器 g ai', desc: '在 跨机器 面板设置昵称 / 头像 / 端口 / 令牌,用地址 + 令牌(或 feishu://<open_id>)配对另一台机器;配对后可把「跨机器 g ai」当引擎直接对话,外部智能体也可通过 peers_list / peer_ask MCP 工具访问对端' },
+          { term: '飞书机器人', desc: '填飞书企业自建应用 App ID / App Secret / 群 Chat ID 后由本机主动建长连接,不用开入站端口;手机私聊或群里 @ 机器人即可指挥本机 g ai,/new 开新会话,长任务后台跑并回告,图片双向互通' },
           { term: '流式对话', desc: 'SSE 实时流式;每条回答头部常显本轮总用时(流式期间实时跳,跑完用服务端定格值)' },
           { term: '任务计划', desc: '多步任务先调 update_plan 拆 3–8 步,逐步更新状态;工具组折叠时计划卡片仍常驻' },
           { term: '向用户提问', desc: 'ask_user 把问题与选项摆在输入框上方,回答后作为只读「已回答」留在消息流里' },
@@ -304,15 +315,16 @@ export const DOCS = [
     shots: [
       {
         src: asset('shots/settings-dialog-dark.png'),
-        alt: '设置弹窗:六个设置 tab',
-        caption: '设置弹窗:六个 tab,大部分开关即时生效'
+        alt: '设置弹窗:左侧七个设置 tab,右侧通用设置',
+        caption: '设置弹窗:七个 tab,大部分开关即时生效'
       }
     ],
     blocks: [
       {
         type: 'list',
         items: [
-          { term: '六个设置 tab', desc: '通用设置(主题 / 语言 / 任务执行器 / 完成提示三通道)、AI 模型配置(多端点 + 默认模型 + 单轮工具上限)、Git 全局设置、提交设置、编辑配置(裸 JSON)、编辑器设置' },
+          { term: '七个设置 tab', desc: '通用设置(三种明暗模式 + 六套主题色 / 语言 / 启动端口 / 任务执行器 / WorkTree 隔离 / 完成提示三通道)、AI 模型配置(多端点 + 拖动排序自动切换 + 预设提示词 + 单轮工具上限)、Git 全局设置、提交设置、编辑配置(裸 JSON)、文件空间设置、记忆库' },
+          { term: '启动端口', desc: '默认在配置范围内顺序取第一个空闲端口(origin 稳定,浏览器通知授权不会反复申请),也可改随机;范围 1024–65535,下次启动 g ui 生效' },
           { term: '即时生效', desc: '大部分开关即时生效,无需重启 GUI' },
           { term: '记忆库面板', desc: '设置 → 记忆库,浏览 ~/.zen-gitsync/memory/ 的全局篇与各仓库篇;删除一条会连带删掉索引行' },
           { term: '自升级', desc: '有新版本时点「升级」,弹窗里实时回传 npm install -g 输出;成功后「立即重启并刷新」自行 spawn 新进程、换端口、浏览器重定向;15 秒没起来旧进程保留、会话不断' }

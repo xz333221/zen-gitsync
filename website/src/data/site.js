@@ -31,4 +31,13 @@ export const SHOTS = {
   mindmap: asset('shots/mindmap.png')
 }
 
-export const EXECUTORS = ['Claude Code', 'Codex', 'OpenCode']
+export const EXECUTORS = [
+  'Claude Code',
+  'OpenCode',
+  'Codex',
+  'CodeBuddy Code',
+  'Pi Agent',
+  'CodeArts 码道',
+  'Qoder',
+  'MiniMax Code'
+]

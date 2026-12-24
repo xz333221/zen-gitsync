@@ -9,8 +9,8 @@ import { SHOTS } from '../data/site.js'
       <div class="ag__head" v-reveal>
         <h2 class="h2">g ai:在你原来的地方顺手把活派出去</h2>
         <p class="lede">
-          它同时活在终端和 g ui 里。连上 GitHub / Gitee 之后，它就知道你远端有哪些仓库，可以自己克隆下来、
-          改完提交;也能装 Skill 和 MCP,派发执行器任务，或者登记定时任务到点自己跑。
+          它同时活在终端和 g ui 里:右下角的悬浮 dock 在哪都能唤起。连上 GitHub / Gitee 之后,它就知道你远端有哪些仓库,可以自己克隆下来、
+          改完提交;也能装 Skill 和 MCP、按文件空间干活、把任务派给八个本地执行器,或者通过飞书和另一台机器的 g ai 接力。
         </p>
       </div>
 
@@ -25,8 +25,8 @@ import { SHOTS } from '../data/site.js'
         <div v-reveal="190">
           <ShotFrame
             :src="SHOTS.agentGui"
-            alt="g ui 中的智能体对话面板：左侧为项目与文件，右侧为对话与指令输入框"
-            caption="g ui:右侧常驻的对话与指令面板"
+            alt="g ui 中的智能体对话：右下角悬浮 dock 展开后，左侧是会话列表，右侧是欢迎页与输入框"
+            caption="g ui:右下角悬浮 dock,在哪都能唤起"
           />
         </div>
       </div>

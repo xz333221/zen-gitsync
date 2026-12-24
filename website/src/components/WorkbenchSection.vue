@@ -29,7 +29,7 @@ import { EXECUTORS, SHOTS } from '../data/site.js'
           <li v-for="name in EXECUTORS" :key="name" class="wb__chip">{{ name }}</li>
         </ul>
         <p class="wb__exec-note body-2">
-          手动挑一个执行器，或者直接在主智能体控制台里说一句要做什么，它替你派、替你盯。
+          手动挑一个执行器，或者直接在主智能体控制台里说一句要做什么，它替你派、替你盯；任务跑完还会自己回到对话里汇报。
         </p>
       </div>
     </div>
