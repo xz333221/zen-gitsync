@@ -3373,6 +3373,7 @@ export default {
   '@DIFFAI:重新生成': 'Regenerate',
   '@DIFFAI:展开说明': 'Expand summary',
   '@DIFFAI:收起说明': 'Collapse summary',
+  '@DIFFAI:拖拽调整高度': 'Drag to resize',
   '@DIFFAI:重试': 'Retry',
   '@DIFFAI:生成失败': 'Generation failed',
   // @DIFFAI: file end

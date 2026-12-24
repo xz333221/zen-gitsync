@@ -54,6 +54,8 @@ const props = withDefaults(defineProps<Props>(), {
   auto: true
 })
 
+const emit = defineEmits<{ (e: 'resized'): void }>()
+
 const configStore = useConfigStore()
 const hasModel = computed(() => Array.isArray(configStore.models) && configStore.models.length > 0)
 const locale = computed(() => (configStore.locale || '').startsWith('en') ? 'en' : 'zh')
@@ -71,6 +73,56 @@ const modelKey = computed(() => {
 const state = ref<SummaryState>({ status: 'idle', text: '', error: '' })
 const collapsed = ref(false)
 const dialogVisible = ref(false)
+const bodyRef = ref<HTMLElement | null>(null)
+// 拖拽顶部手柄调出来的正文高度（px）；null = 沿用 CSS 默认的 max-height
+const bodyHeight = ref<number | null>(null)
+const bodyStyle = computed(() => bodyHeight.value == null
+  ? undefined
+  : { height: `${bodyHeight.value}px`, maxHeight: 'none' })
+
+// 说明区贴着左栏底部：往上拉顶部边缘 → 面板长高、上方文件列表相应让出高度
+const MIN_RESIZED_BODY_HEIGHT = 48
+const MIN_FILES_LIST_HEIGHT = 96
+let resizeStartY = 0
+let resizeStartHeight = 0
+let resizeMaxHeight = Infinity
+let resizing = false
+
+function startResize(e: PointerEvent) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  if (collapsed.value || !bodyRef.value) return
+  const host = e.currentTarget as HTMLElement
+  const filesPanel = host.closest('.files-panel') as HTMLElement | null
+  const filesList = filesPanel?.querySelector('.files-list') as HTMLElement | null
+  resizeStartY = e.clientY
+  resizeStartHeight = bodyRef.value.getBoundingClientRect().height
+  // 最多能拉多高：给上方文件列表留至少 MIN_FILES_LIST_HEIGHT 的可视高度
+  const filesListHeight = filesList ? filesList.getBoundingClientRect().height : 0
+  resizeMaxHeight = resizeStartHeight + Math.max(0, filesListHeight - MIN_FILES_LIST_HEIGHT)
+  resizing = true
+  window.addEventListener('pointermove', onResizeMove)
+  window.addEventListener('pointerup', stopResize)
+  window.addEventListener('pointercancel', stopResize)
+  e.preventDefault()
+}
+
+function onResizeMove(e: PointerEvent) {
+  if (!resizing) return
+  const delta = resizeStartY - e.clientY
+  const next = Math.min(resizeMaxHeight, Math.max(MIN_RESIZED_BODY_HEIGHT, resizeStartHeight + delta))
+  const rounded = Math.round(next)
+  if (bodyHeight.value === rounded) return
+  bodyHeight.value = rounded
+  emit('resized')
+}
+
+function stopResize() {
+  if (!resizing) return
+  resizing = false
+  window.removeEventListener('pointermove', onResizeMove)
+  window.removeEventListener('pointerup', stopResize)
+  window.removeEventListener('pointercancel', stopResize)
+}
 const cache = new Map<string, string>()
 let controller: AbortController | null = null
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -232,6 +284,7 @@ watch(
 
 onBeforeUnmount(() => {
   abort()
+  stopResize()
   if (debounceTimer) clearTimeout(debounceTimer)
 })
 
@@ -246,6 +299,15 @@ const context = computed(() => {
 
 <template>
   <section v-if="hasModel" class="ai-diff-summary" :class="`is-${scope}`">
+    <!-- 顶部拖拽手柄：往上拉调高本说明区（下方是展开/收起按钮与内容区） -->
+    <div
+      v-if="!collapsed"
+      class="summary-resize-handle"
+      role="separator"
+      aria-orientation="horizontal"
+      :aria-label="$t('@DIFFAI:拖拽调整高度')"
+      @pointerdown="startResize"
+    ></div>
     <header class="summary-head">
       <div class="summary-heading">
         <el-icon class="ai-badge"><Memo /></el-icon>
@@ -274,14 +336,14 @@ const context = computed(() => {
         <el-button
           text
           size="small"
-          :icon="collapsed ? ArrowDown : ArrowUp"
+          :icon="collapsed ? ArrowUp : ArrowDown"
           :title="collapsed ? $t('@DIFFAI:展开说明') : $t('@DIFFAI:收起说明')"
           @click="collapsed = !collapsed"
         />
       </div>
     </header>
 
-    <div v-show="!collapsed" class="summary-body">
+    <div v-show="!collapsed" ref="bodyRef" class="summary-body" :style="bodyStyle">
       <MarkdownPreview v-if="state.text" :content="state.text" :allow-html="false" :theme="summaryMarkdownTheme" />
       <div v-else-if="state.status === 'loading'" class="summary-placeholder is-loading">
         {{ $t('@DIFFAI:正在生成差异说明...') }}
@@ -327,10 +389,42 @@ const context = computed(() => {
 
 <style scoped lang="scss">
 .ai-diff-summary {
+  position: relative;
   flex: 0 0 auto;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-container);
   overflow: hidden;
+}
+
+/* 顶部拖拽条：只占标题栏最上面 5px，不挡标题栏按钮（按钮居中，顶部留白 > 6px） */
+.summary-resize-handle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 5px;
+  z-index: 2;
+  cursor: var(--cursor-row-resize);
+  touch-action: none;
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 32px;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--text-tertiary, var(--text-meta));
+    opacity: 0.35;
+    transform: translate(-50%, -50%);
+    transition: opacity var(--transition-fast), background var(--transition-fast);
+  }
+
+  &:hover::after {
+    opacity: 0.85;
+    background: var(--color-primary);
+  }
 }
 
 .ai-diff-summary.is-overall {

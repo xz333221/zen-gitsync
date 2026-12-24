@@ -175,7 +175,9 @@ const aiSource = computed<'worktree' | 'commit' | ''>(() => {
   if (props.context === 'git-status') return 'worktree';
   return '';
 });
-const showAiDiffSummary = computed(() => Boolean(aiSource.value && configStore.aiDiffSummaryEnabled));
+const showAiDiffSummary = computed(() => Boolean(aiSource.value && configStore.aiDiffSummaryEnabled))
+// 用户拖拽调整过 AI 说明区高度后，放开默认 45% 的封顶，允许一直拉到给文件列表留出最小高度
+const aiSummaryResized = ref(false);
 const overallDiffRevision = computed(() => props.files
   .map(file => `${file.path}\0${file.type || ''}`)
   .sort()
@@ -1316,13 +1318,14 @@ onMounted(() => {
             </el-scrollbar>
           </div>
           <!-- AI 说明悬浮窗：固定在文件列表底部 -->
-          <div v-if="showAiDiffSummary" class="ai-summary-float">
+          <div v-if="showAiDiffSummary" class="ai-summary-float" :class="{ 'is-resized': aiSummaryResized }">
             <AiDiffSummary
               class="ai-summary-item"
               :source="aiSource || 'worktree'"
               scope="overall"
               :commit-hash="commitHash"
               :revision="overallDiffRevision"
+              @resized="aiSummaryResized = true"
             />
             <AiDiffSummary
               v-if="currentSelectedFile"
@@ -1333,6 +1336,7 @@ onMounted(() => {
               :file="currentSelectedFile"
               :file-name="selectedFileName"
               :file-revision="diffContent"
+              @resized="aiSummaryResized = true"
             />
           </div>
         </div>
@@ -1924,6 +1928,11 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+
+  /* 用户手动拉高过：取消 45% 封顶（至少给上方文件列表留 160px） */
+  &.is-resized {
+    max-height: calc(100% - 160px);
+  }
 }
 
 .ai-summary-item {

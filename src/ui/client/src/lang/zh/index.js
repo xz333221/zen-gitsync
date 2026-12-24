@@ -3383,6 +3383,7 @@ export default {
   '@DIFFAI:重新生成': '重新生成',
   '@DIFFAI:展开说明': '展开说明',
   '@DIFFAI:收起说明': '收起说明',
+  '@DIFFAI:拖拽调整高度': '拖拽调整高度',
   '@DIFFAI:重试': '重试',
   '@DIFFAI:生成失败': '生成失败',
   // @DIFFAI: file end
