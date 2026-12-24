@@ -261,6 +261,11 @@ export const useConfigStore = defineStore('config', () => {
   // 只在「设置 → 通用设置 → 任务执行器」里改。执行入口旁的临时切换记在 ui.lastTaskExecutor，
   // 两者分开存 —— 前者是"配好的默认"，后者是"上次用的"，互相覆盖就没有各自的意义了。
   const taskExecutor = ref<TaskExecutorId>('claude')
+  // GUI 启动端口策略（全局配置，下次启动 g ui 生效；默认值与 src/config.js 一致：
+  // sequential + 4000-6000 含两端。默认顺序起端口 → 端口稳定，浏览器通知授权不会每次重弹）
+  const startupPortMode = ref<'sequential' | 'random'>('sequential')
+  const startupPortMin = ref(4000)
+  const startupPortMax = ref(6000)
   // Worktree 隔离的全局总开关（全局配置，默认开，与 src/config.js 的 defaultConfig 一致）。
   // 关掉后**所有**任务直接在项目目录执行，任务上的三态隔离开关（WorkbenchView 的按钮）
   // 也随之隐藏 —— 看板卡片上的「隔离」徽标仍是事实展示（那轮真跑在了 worktree 里）。
@@ -689,6 +694,22 @@ export const useConfigStore = defineStore('config', () => {
       // 加载工作台任务执行器默认值（后端已规范化为 claude | opencode | codex）
       if (isTaskExecutorId(configData.taskExecutor)) {
         taskExecutor.value = configData.taskExecutor
+      }
+      // 加载启动端口策略（后端已规范化；老配置缺字段 → 保留默认 sequential 4000-6000）
+      if (configData.startupPortMode === 'sequential' || configData.startupPortMode === 'random') {
+        startupPortMode.value = configData.startupPortMode
+      }
+      {
+        const portMin = Number(configData.startupPortMin)
+        const portMax = Number(configData.startupPortMax)
+        if (Number.isInteger(portMin) && Number.isInteger(portMax)
+          && portMin >= 1024 && portMax <= 65535 && portMin <= portMax) {
+          startupPortMin.value = portMin
+          startupPortMax.value = portMax
+        } else {
+          startupPortMin.value = 4000
+          startupPortMax.value = 6000
+        }
       }
       // g ai 默认提示词：后端保证是字符串（'' = 没设），这里只防字段缺失
       if (typeof configData.agentDefaultPrompt === 'string') {
@@ -1902,7 +1923,7 @@ export const useConfigStore = defineStore('config', () => {
   }
 
   // 保存通用设置
-  async function saveGeneralSettings(settings: { colorTheme?: ColorTheme, theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean }, applyAppearance = true) {
+  async function saveGeneralSettings(settings: { colorTheme?: ColorTheme, theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean, startupPortMode?: 'sequential' | 'random', startupPortMin?: number, startupPortMax?: number }, applyAppearance = true) {
     try {
       const response = await fetch('/api/config/save-general-settings', {
         method: 'POST',
@@ -1938,6 +1959,13 @@ export const useConfigStore = defineStore('config', () => {
         if (typeof settings.worktreeIsolation === 'boolean') {
           worktreeIsolation.value = settings.worktreeIsolation
         }
+        if (settings.startupPortMode === 'sequential' || settings.startupPortMode === 'random') {
+          startupPortMode.value = settings.startupPortMode
+        }
+        if (typeof settings.startupPortMin === 'number' && typeof settings.startupPortMax === 'number') {
+          startupPortMin.value = settings.startupPortMin
+          startupPortMax.value = settings.startupPortMax
+        }
         return true
       } else {
         ElMessage.error(`保存通用设置失败: ${result.error}`)
@@ -1963,6 +1991,9 @@ export const useConfigStore = defineStore('config', () => {
     aiRequestBudget,
     taskExecutor,
     resolvedTaskExecutor,
+    startupPortMode,
+    startupPortMin,
+    startupPortMax,
     setLastTaskExecutor,
     saveDispatchSettings,
     notifyPageOnTaskDone,

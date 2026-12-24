@@ -979,7 +979,11 @@ export function registerConfigRoutes({
   // 保存通用设置（主题、语言、工作台任务执行器、任务完成提示、Worktree 隔离总开关）
   app.post('/api/config/save-general-settings', express.json(), async (req, res) => {
     try {
-      const { theme, colorTheme, locale, taskExecutor, notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone } = req.body
+      const {
+        theme, colorTheme, locale, taskExecutor,
+        notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone,
+        startupPortMode, startupPortMin, startupPortMax
+      } = req.body
 
       // 读取原始配置以保留项目设置
       const rawConfig = await configManager.readRawConfigFile()
@@ -1027,13 +1031,37 @@ export function registerConfigRoutes({
         rawConfig.worktreeIsolation = normalizedWorktreeIsolation
       }
 
+      // 启动端口策略（全局，下次启动 g ui 生效）：模式白名单 + 1024-65535 合法范围（含两端）
+      // 端口配置非法时直接 400（不写盘，其它字段也一并放弃），避免把坏范围固化进配置。
+      let normalizedStartupPortMode
+      if (startupPortMode !== undefined) {
+        normalizedStartupPortMode = configManager.normalizeStartupPortMode(startupPortMode)
+        if (!normalizedStartupPortMode) {
+          return res.status(400).json({ success: false, error: 'Invalid startup port mode' })
+        }
+        rawConfig.startupPortMode = normalizedStartupPortMode
+      }
+      let normalizedStartupPortRange = null
+      if (startupPortMin !== undefined || startupPortMax !== undefined) {
+        const min = configManager.normalizeStartupPortNumber(startupPortMin)
+        const max = configManager.normalizeStartupPortNumber(startupPortMax)
+        if (min === null || max === null || min > max) {
+          return res.status(400).json({ success: false, error: 'Invalid startup port range' })
+        }
+        rawConfig.startupPortMin = min
+        rawConfig.startupPortMax = max
+        normalizedStartupPortRange = { startupPortMin: min, startupPortMax: max }
+      }
+
       // 直接写入原始配置，避免覆盖项目设置
       await configManager.writeRawConfigFile(rawConfig)
       res.json({
         success: true,
         taskExecutor: normalizedExecutor || undefined,
         ...normalizedNotifies,
-        ...(normalizedWorktreeIsolation !== null ? { worktreeIsolation: normalizedWorktreeIsolation } : {})
+        ...(normalizedWorktreeIsolation !== null ? { worktreeIsolation: normalizedWorktreeIsolation } : {}),
+        ...(normalizedStartupPortMode ? { startupPortMode: normalizedStartupPortMode } : {}),
+        ...(normalizedStartupPortRange || {})
       })
     } catch (error) {
       res.status(500).json({ success: false, error: error.message })

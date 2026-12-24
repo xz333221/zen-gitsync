@@ -877,6 +877,17 @@ export default {
   '@42BB9:跟随系统': 'System',
   '@42BB9:语言': 'Language',
   '@42BB9:界面语言': 'Interface Language',
+  // Startup port policy (global; takes effect on next g ui launch). Sequential by default
+  // so the origin port stays stable and browser notification permission isn't re-requested.
+  '@42BB9:启动端口': 'Startup Port',
+  '@42BB9:端口分配方式': 'Port Assignment',
+  '@42BB9:范围内顺序': 'Sequential in range',
+  '@42BB9:随机': 'Random',
+  '@42BB9:顺序：从起始端口起按顺序找第一个空闲端口，端口稳定（浏览器通知授权不会因换端口反复申请）；随机：在范围内随机选起点。修改后下次启动 g ui 生效': 'Sequential: starting from the start port, pick the first free port in order. Keeping the port stable avoids re-requesting browser notification permission after port changes. Random: pick a random starting point within the range. Takes effect on the next g ui launch.',
+  '@42BB9:端口范围': 'Port Range',
+  '@42BB9:范围 1024-65535，起始端口不能大于结束端口': 'Range 1024-65535; the start port cannot be greater than the end port',
+  '@42BB9:端口范围必须在 1024 到 65535 之间': 'Port range must be between 1024 and 65535',
+  '@42BB9:起始端口不能大于结束端口': 'Start port cannot be greater than end port',
   '@42BB9:通用设置已保存': 'General settings saved',
   // The three channels of the task / chat finished notice (global, **independent peers**).
   // Two trigger sources share them: workbench job terminal frames (useTaskNotifier) and a

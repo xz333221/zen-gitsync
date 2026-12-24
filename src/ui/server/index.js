@@ -755,20 +755,39 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
   perfMark(`Git 仓库检测完成 (isGitRepo=${isGitRepo})`)
 
   // 启动服务器
-  // 端口策略：默认从 [4000, 6000) 随机挑起点，再顺序扫描 EADDRINUSE；
-  // 可通过 PORT 环境变量强制使用固定端口（向后兼容 + 便于书签/调试）
+  // 端口策略（2026-12-24 起可在 设置 → 通用设置 → 启动端口 配置）：
+  //   sequential（默认）：从 startupPortMin 起在 [min, max]（含两端）顺序找第一个空闲端口，
+  //                       重启端口稳定，避免浏览器通知授权因 origin 变化反复弹窗；
+  //   random：在范围内随机挑起点，再顺序扫描 EADDRINUSE。
+  // 优先级：hub 的 --port 固定端口 > 环境变量 PORT > config.json 配置 > 默认 sequential 4000-6000。
   //
   // hub 用 --port 显式钉死一个端口（maxTries=1）：它要长期被别的进程/脚本按固定
   // 地址访问，悄悄顺延等于把地址改掉，比启动失败更难查。
+  const hasEnvPort = (() => {
+    const p = Number(process.env.PORT);
+    return Number.isInteger(p) && p > 0 && p < 65536;
+  })();
+  let portConfigInput = {};
+  if (!fixedPort && !hasEnvPort) {
+    try {
+      const rawConfig = await config.readRawConfigFile();
+      portConfigInput = config.resolveStartupPortConfig(rawConfig);
+    } catch (e) {
+      // 配置文件损坏/读不到不阻断启动：按默认 sequential 4000-6000 走
+      console.warn(chalk.yellow(`[端口] 读取启动端口配置失败，使用默认策略: ${e?.message || e}`));
+    }
+  }
   const portStrategy = fixedPort
-    ? { startPort: fixedPort, source: 'fixed', min: fixedPort, max: fixedPort + 1 }
-    : resolveStartPort();
+    ? { startPort: fixedPort, source: 'fixed', mode: 'fixed', min: fixedPort, max: fixedPort }
+    : resolveStartPort(portConfigInput);
   if (portStrategy.source === 'fixed') {
     console.log(chalk.cyan(`[端口] hub 固定端口 ${portStrategy.startPort}（被占用则直接失败，不顺延）`));
   } else if (portStrategy.source === 'env') {
     console.log(chalk.cyan(`[端口] 使用环境变量 PORT=${portStrategy.startPort}`));
-  } else {
+  } else if (portStrategy.source === 'random') {
     console.log(chalk.cyan(`[端口] 随机起点 ${portStrategy.startPort}（范围 ${portStrategy.min}-${portStrategy.max}，遇到占用会顺延）`));
+  } else {
+    console.log(chalk.cyan(`[端口] 顺序起点 ${portStrategy.startPort}（范围 ${portStrategy.min}-${portStrategy.max}，遇到占用会顺延）`));
   }
 
   // 创建一个函数来保存端口号到文件和环境变量
@@ -863,7 +882,11 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
     isGitRepo,
     savePortToFile,
     fsSync,
-    maxTries: fixedPort ? 1 : 100,
+    // 配置了端口范围时只在范围内依次尝试（含上界）；固定端口 / hub 只试 1 次；
+    // 环境变量 PORT 保持原有行为（最多顺延 100 个）。
+    maxTries: fixedPort
+      ? 1
+      : (portStrategy.source === 'env' ? 100 : portStrategy.max - portStrategy.startPort + 1),
     callbackExecutedRef
   }).catch((e) => {
     logger.error('启动服务器失败:', e);

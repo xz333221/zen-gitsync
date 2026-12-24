@@ -132,6 +132,63 @@ export function normalizeNotifySwitch(value) {
   return typeof value === 'boolean' ? value : null;
 }
 
+// ── GUI 启动端口策略（全局配置，跨项目共享）──────────────────────────
+// 2026-12-24：随机端口每次启动 origin 都变，浏览器通知授权要重新点一遍；
+// 默认改为「范围内顺序」——从 4000 起找第一个空闲端口，通常每次都是 4000，权限与
+// localStorage 都稳定。仍可在设置里切回随机或改端口范围（1024-65535，含两端）。
+export const STARTUP_PORT_LOWER_BOUND = 1024;
+export const STARTUP_PORT_UPPER_BOUND = 65535;
+export const DEFAULT_STARTUP_PORT_MODE = 'sequential';
+export const DEFAULT_STARTUP_PORT_MIN = 4000;
+export const DEFAULT_STARTUP_PORT_MAX = 6000;
+
+/**
+ * 规范化启动端口分配方式：仅接受 'sequential' | 'random'，其它返回 null。
+ */
+export function normalizeStartupPortMode(value) {
+  return value === 'sequential' || value === 'random' ? value : null;
+}
+
+/**
+ * 规范化单个端口号：只接受 [1024, 65535] 的整数，其它返回 null。
+ */
+export function normalizeStartupPortNumber(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < STARTUP_PORT_LOWER_BOUND || n > STARTUP_PORT_UPPER_BOUND) {
+    return null;
+  }
+  return n;
+}
+
+/**
+ * 解析启动端口范围：两端都合法且 min <= max 才采用，否则整体回落默认 [4000, 6000]。
+ */
+export function resolveStartupPortRange(raw) {
+  const min = normalizeStartupPortNumber(raw?.startupPortMin);
+  const max = normalizeStartupPortNumber(raw?.startupPortMax);
+  if (min !== null && max !== null && min <= max) {
+    return { startupPortMin: min, startupPortMax: max };
+  }
+  return {
+    startupPortMin: DEFAULT_STARTUP_PORT_MIN,
+    startupPortMax: DEFAULT_STARTUP_PORT_MAX,
+  };
+}
+
+/**
+ * 从原始 config 对象解析出 resolveStartPort 需要的参数（服务端启动时用）。
+ * 注意返回键名必须是 min/max（resolveStartPort 的入参口径），不是 startupPortMin/Max。
+ */
+export function resolveStartupPortConfig(raw) {
+  const range = resolveStartupPortRange(raw);
+  return {
+    mode: normalizeStartupPortMode(raw?.startupPortMode) ?? DEFAULT_STARTUP_PORT_MODE,
+    min: range.startupPortMin,
+    max: range.startupPortMax,
+  };
+}
+
 // 「预设提示词」（智能体视图欢迎页的快捷卡片）的上限。
 // 只防"手改配置把 UI/请求写爆"，不是产品硬约束：卡片区是自适应网格，
 // 12 条在常见窗口里已经铺满；label 上限覆盖"一句话标题"，prompt 上限
@@ -405,6 +462,10 @@ const defaultConfig = {
   // 通用设置
   theme: 'light',  // 主题: light | dark | auto
   locale: 'zh-CN',  // 语言: zh-CN | en-US
+  // GUI 启动端口策略（全局配置，下次启动 g ui 生效；规范化见 resolveStartupPortConfig）
+  startupPortMode: DEFAULT_STARTUP_PORT_MODE, // sequential | random
+  startupPortMin: DEFAULT_STARTUP_PORT_MIN,
+  startupPortMax: DEFAULT_STARTUP_PORT_MAX,
   // AI 模型配置
   // 空列表 = 用内置的免费默认模型（见 builtinModels / resolveModels）。
   models: builtinModels(),
@@ -875,6 +936,9 @@ async function loadConfig() {
         ?? defaultConfig.aiMergeTurnTimeline,
       webSearch: normalizeWebSearch(raw.webSearch) ?? defaultConfig.webSearch,
       worktreeIsolation: normalizeNotifySwitch(raw.worktreeIsolation) ?? defaultConfig.worktreeIsolation,
+      // 启动端口策略：全局配置，始终取顶层
+      startupPortMode: normalizeStartupPortMode(raw.startupPortMode) ?? defaultConfig.startupPortMode,
+      ...resolveStartupPortRange(raw),
       ...resolveNotifySwitches(raw)
     };
   }
@@ -914,6 +978,9 @@ async function loadConfig() {
     webSearch: normalizeWebSearch(raw?.webSearch) ?? defaultConfig.webSearch,
     // 同 webSearch：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     worktreeIsolation: normalizeNotifySwitch(raw?.worktreeIsolation) ?? defaultConfig.worktreeIsolation,
+    // 启动端口策略：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
+    startupPortMode: normalizeStartupPortMode(raw?.startupPortMode) ?? defaultConfig.startupPortMode,
+    ...resolveStartupPortRange(raw),
     ...resolveNotifySwitches(raw)
   };
 }
@@ -968,6 +1035,7 @@ async function saveConfig(config) {
   const {
     theme, locale, models, modelsSeeded, ui, aiMaxToolIterations, aiMaxRequestTokens, taskExecutor,
     agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, agentPresetMode, aiMergeTurnTimeline, webSearch, worktreeIsolation,
+    startupPortMode, startupPortMin, startupPortMax,
     notifyOnTaskDone: legacyNotifyOnTaskDone,
     notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone,
     ...projectConfig
@@ -1025,6 +1093,19 @@ async function saveConfig(config) {
   const normalizedWorktreeIsolation = normalizeNotifySwitch(worktreeIsolation);
   if (normalizedWorktreeIsolation !== null) {
     raw.worktreeIsolation = normalizedWorktreeIsolation;
+  }
+  // 启动端口策略同属全局设置：非法值不落盘（保留磁盘旧值），与上面同一套语义
+  const normalizedStartupPortMode = normalizeStartupPortMode(startupPortMode);
+  if (normalizedStartupPortMode !== null) {
+    raw.startupPortMode = normalizedStartupPortMode;
+  }
+  if (startupPortMin !== undefined || startupPortMax !== undefined) {
+    const normalizedMin = normalizeStartupPortNumber(startupPortMin);
+    const normalizedMax = normalizeStartupPortNumber(startupPortMax);
+    if (normalizedMin !== null && normalizedMax !== null && normalizedMin <= normalizedMax) {
+      raw.startupPortMin = normalizedMin;
+      raw.startupPortMax = normalizedMax;
+    }
   }
   // 预设提示词同属全局设置：空数组是**合法值**（= 恢复内置默认），照写；
   // 非法值（结构坏）不落盘，保留磁盘旧值 —— 与上面各键同一套语义。
@@ -1280,6 +1361,11 @@ export default {
   // 联网搜索的规范化/白名单(同上,见 /api/config/save-ai-settings;CLI 工具层也要用)
   normalizeWebSearch,
   WEB_SEARCH_PROVIDERS,
+  // 启动端口策略（GUI 保存校验 + 服务端启动时解析端口用）
+  normalizeStartupPortMode,
+  normalizeStartupPortNumber,
+  resolveStartupPortRange,
+  resolveStartupPortConfig,
 };
 
 // 命名导出 — 用于测试与外部复用

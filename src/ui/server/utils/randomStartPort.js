@@ -12,40 +12,50 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// 随机起点端口选择
-// 默认：避免与系统保留 / 常见服务端口重叠，在较宽的"用户态"范围里随机挑一个起点
-// 然后由 startServerOnAvailablePort 在该起点基础上顺序往上扫描 EADDRINUSE
-// 覆盖：环境变量 PORT 强制使用固定端口（向后兼容 + 便于书签/调试）
+// 启动端口选择（g ui）
+// 默认（2026-12-24 起因浏览器通知授权按 origin 记住，随机端口每次启动都要重新授权）：
+//   范围内顺序：从 min 起在 [min, max]（含两端）里找第一个空闲端口，重启端口稳定；
+// 可选 random：在 [min, max] 内随机挑一个起点，再由 startServerOnAvailablePort 往上扫 EADDRINUSE。
+// 覆盖：环境变量 PORT 强制使用固定端口（向后兼容 + 便于书签/调试）。
+// 配置来源：设置 → 通用设置 → 启动端口（config.json 的 startupPortMode / startupPortMin / startupPortMax）。
 
 const DEFAULT_MIN = 4000;
-const DEFAULT_MAX = 6000; // 2000 端口的池子；配合 maxTries 100 实际能覆盖 (max - min) 区间
+const DEFAULT_MAX = 6000; // 含两端（4000-6000）
 
-function pickRandomInt(min, max) {
-  // 含 min，不含 max（与 Math.random 习惯一致）
-  return Math.floor(Math.random() * (max - min)) + min;
+function isValidPort(n) {
+  return Number.isInteger(n) && n >= 1 && n <= 65535;
+}
+
+function pickRandomIntInclusive(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
 }
 
 /**
  * 解析本次启动应使用的起始端口
+ * 优先级：环境变量 PORT > 传入的 mode/range > 默认 sequential [4000, 6000]
  * @param {object} [opts]
- * @param {number} [opts.min] 随机范围下界（默认 4000）
- * @param {number} [opts.max] 随机范围上界（默认 6000）
- * @returns {{ startPort: number, source: 'env'|'random', min: number, max: number }}
+ * @param {'sequential'|'random'} [opts.mode] 端口分配方式（默认 sequential）
+ * @param {number} [opts.min] 范围下界（含，默认 4000）
+ * @param {number} [opts.max] 范围上界（含，默认 6000）
+ * @returns {{ startPort: number, source: 'env'|'sequential'|'random', mode: string, min: number, max: number }}
  */
-export function resolveStartPort({ min = DEFAULT_MIN, max = DEFAULT_MAX } = {}) {
+export function resolveStartPort({ mode = 'sequential', min = DEFAULT_MIN, max = DEFAULT_MAX } = {}) {
   // 1) 环境变量优先：用户显式指定 > 一切
   const envPort = Number(process.env.PORT);
-  if (Number.isInteger(envPort) && envPort > 0 && envPort < 65536) {
-    return { startPort: envPort, source: 'env', min, max };
+  if (isValidPort(envPort)) {
+    return { startPort: envPort, source: 'env', mode: 'fixed', min: envPort, max: envPort };
   }
 
-  // 2) 兜底：参数范围非法就回退到 [4000, 6000)
-  if (!Number.isInteger(min) || !Number.isInteger(max) || min < 1 || max > 65535 || min >= max) {
+  // 2) 兜底：参数范围非法就回退到 [4000, 6000]（含两端）
+  if (!isValidPort(min) || !isValidPort(max) || min > max) {
     min = DEFAULT_MIN;
     max = DEFAULT_MAX;
   }
 
-  // 3) 随机挑一个起点
-  const startPort = pickRandomInt(min, max);
-  return { startPort, source: 'random', min, max };
+  // 3) 未知 mode 一律按 sequential（默认行为）
+  if (mode === 'random') {
+    const startPort = pickRandomIntInclusive(min, max);
+    return { startPort, source: 'random', mode: 'random', min, max };
+  }
+  return { startPort: min, source: 'sequential', mode: 'sequential', min, max };
 }

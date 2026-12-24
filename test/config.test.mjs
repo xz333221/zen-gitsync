@@ -641,3 +641,51 @@ test('saveConfig: modelsSeeded 不会漏进项目配置(全局键的经典坑)',
     assert.equal(proj?.modelsSeeded, undefined, `项目配置 ${key} 里不该出现 modelsSeeded`)
   }
 })
+
+// ========== 启动端口策略（2026-12-24） ==========
+
+test('loadConfig: 启动端口默认 sequential 4000-6000，非法值回落默认', async () => {
+  await writeRawConfig({ projects: {} })
+  let cfg = await loadConfig()
+  assert.equal(cfg.startupPortMode, 'sequential')
+  assert.equal(cfg.startupPortMin, 4000)
+  assert.equal(cfg.startupPortMax, 6000)
+
+  await writeRawConfig({ projects: {}, startupPortMode: 'weird', startupPortMin: 70000, startupPortMax: 5000 })
+  cfg = await loadConfig()
+  assert.equal(cfg.startupPortMode, 'sequential')
+  assert.equal(cfg.startupPortMin, 4000)
+  assert.equal(cfg.startupPortMax, 6000)
+
+  await writeRawConfig({ projects: {}, startupPortMode: 'random', startupPortMin: 5000, startupPortMax: 5005 })
+  cfg = await loadConfig()
+  assert.equal(cfg.startupPortMode, 'random')
+  assert.equal(cfg.startupPortMin, 5000)
+  assert.equal(cfg.startupPortMax, 5005)
+})
+
+test('resolveStartupPortConfig: 输出 resolveStartPort 的 min/max 口径', () => {
+  const resolved = configMod.resolveStartupPortConfig({
+    startupPortMode: 'random', startupPortMin: 4150, startupPortMax: 4152,
+  })
+  assert.deepEqual(resolved, { mode: 'random', min: 4150, max: 4152 })
+  assert.deepEqual(
+    configMod.resolveStartupPortConfig({ startupPortMode: 'bad', startupPortMin: 70000, startupPortMax: 5000 }),
+    { mode: 'sequential', min: 4000, max: 6000 }
+  )
+})
+
+test('saveConfig: 启动端口策略写顶层且规范化，非法值不落盘', async () => {
+  await writeRawConfig({ projects: {} })
+  await saveConfig({ startupPortMode: 'random', startupPortMin: 5100, startupPortMax: 5110, defaultCommitMessage: 'x' })
+  let raw = await readRawConfig()
+  assert.equal(raw.startupPortMode, 'random')
+  assert.equal(raw.startupPortMin, 5100)
+  assert.equal(raw.startupPortMax, 5110)
+
+  await saveConfig({ startupPortMode: 'bad', startupPortMin: 5000, startupPortMax: 4000 })
+  raw = await readRawConfig()
+  assert.equal(raw.startupPortMode, 'random', '非法 mode 不应覆盖磁盘旧值')
+  assert.equal(raw.startupPortMin, 5100, '非法范围不应覆盖磁盘旧值')
+  assert.equal(raw.startupPortMax, 5110)
+})

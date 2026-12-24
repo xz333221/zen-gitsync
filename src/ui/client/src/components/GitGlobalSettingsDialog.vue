@@ -131,6 +131,58 @@
             </div>
           </div>
 
+          <!-- 启动端口：g ui 启动时怎么挑端口。默认范围内顺序（端口稳定，浏览器通知授权
+               按 origin 记住，不会每次启动都要重新允许）；随机仍保留给需要避开固定端口的人。
+               端口在启动时决定，所以是草稿模式、下次启动生效。 -->
+          <div class="settings-section">
+            <div class="section-title">
+              <span>{{ $t('@42BB9:启动端口') }}</span>
+            </div>
+            <div class="settings-grid">
+              <div class="setting-row">
+                <label class="setting-label">{{ $t('@42BB9:端口分配方式') }}</label>
+                <div class="project-toggle">
+                  <el-radio-group v-model="tempStartupPortMode" size="default">
+                    <el-radio-button value="sequential">{{ $t('@42BB9:范围内顺序') }}</el-radio-button>
+                    <el-radio-button value="random">{{ $t('@42BB9:随机') }}</el-radio-button>
+                  </el-radio-group>
+                  <span class="setting-hint-block startup-port-hint">
+                    {{ $t('@42BB9:顺序：从起始端口起按顺序找第一个空闲端口，端口稳定（浏览器通知授权不会因换端口反复申请）；随机：在范围内随机选起点。修改后下次启动 g ui 生效') }}
+                  </span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label class="setting-label">{{ $t('@42BB9:端口范围') }}</label>
+                <div class="project-toggle">
+                  <div class="port-range-controls">
+                    <el-input-number
+                      v-model="tempStartupPortMin"
+                      :min="1024"
+                      :max="65535"
+                      :step="1"
+                      :precision="0"
+                      controls-position="right"
+                      class="port-range-input"
+                    />
+                    <span class="port-range-sep">–</span>
+                    <el-input-number
+                      v-model="tempStartupPortMax"
+                      :min="1024"
+                      :max="65535"
+                      :step="1"
+                      :precision="0"
+                      controls-position="right"
+                      class="port-range-input"
+                    />
+                  </div>
+                  <span class="setting-hint-block startup-port-hint">
+                    {{ $t('@42BB9:范围 1024-65535，起始端口不能大于结束端口') }}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- 任务执行：工作台任务默认用哪个本地 CLI 执行 -->
           <div class="settings-section">
             <div class="section-title">
@@ -1179,6 +1231,10 @@ const tempTheme = ref<'light' | 'dark' | 'auto'>('light')
 const tempLocale = ref<SupportLocale>('zh-CN')
 // 任务执行器（全局默认值；工作台执行按钮旁的临时切换不归这里管）
 const tempTaskExecutor = ref<TaskExecutorId>('claude')
+// 启动端口策略（全局草稿，随「保存设置」保存；下次启动 g ui 生效）
+const tempStartupPortMode = ref<'sequential' | 'random'>('sequential')
+const tempStartupPortMin = ref(4000)
+const tempStartupPortMax = ref(6000)
 
 // 选中执行器**当前配置的模型**（跟随 tempTaskExecutor：切换下拉立即看到对应的模型）。
 // 空串 = 还没探测到 —— 那种情况整块不渲染，不能先说"未在配置中指定"（理由见 toolsStore）。
@@ -1524,7 +1580,7 @@ function handleAiDiffSummaryEnabledChange(value: string | number | boolean) {
 const hasChanges = computed(() => {
   if (activeTab.value === 'config') return true
   if (activeTab.value === 'general') {
-    return tempColorTheme.value !== initColorTheme || tempTheme.value !== initTheme || tempLocale.value !== initLocale || tempTaskExecutor.value !== initTaskExecutor || tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone || tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone || tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone
+    return tempColorTheme.value !== initColorTheme || tempTheme.value !== initTheme || tempLocale.value !== initLocale || tempTaskExecutor.value !== initTaskExecutor || tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone || tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone || tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone || tempStartupPortMode.value !== initStartupPortMode || tempStartupPortMin.value !== initStartupPortMin || tempStartupPortMax.value !== initStartupPortMax
   }
   if (activeTab.value === 'git') {
     return (
@@ -1581,6 +1637,9 @@ let initColorTheme = tempColorTheme.value
 let initTheme: 'light' | 'dark' | 'auto' = 'light'
 let initLocale: SupportLocale = 'zh-CN'
 let initTaskExecutor: TaskExecutorId = 'claude'
+let initStartupPortMode: 'sequential' | 'random' = 'sequential'
+let initStartupPortMin = 4000
+let initStartupPortMax = 6000
 let initNotifyPageOnTaskDone = true
 let initNotifyBrowserOnTaskDone = false
 let initNotifySoundOnTaskDone = true
@@ -1611,6 +1670,9 @@ watch(() => props.modelValue, async (val) => {
     tempColorTheme.value = configStore.ui.colorTheme
     tempLocale.value = configStore.locale
     tempTaskExecutor.value = configStore.taskExecutor
+    tempStartupPortMode.value = configStore.startupPortMode
+    tempStartupPortMin.value = configStore.startupPortMin
+    tempStartupPortMax.value = configStore.startupPortMax
     tempNotifyPageOnTaskDone.value = configStore.notifyPageOnTaskDone
     tempNotifyBrowserOnTaskDone.value = configStore.notifyBrowserOnTaskDone
     tempNotifySoundOnTaskDone.value = configStore.notifySoundOnTaskDone
@@ -1657,6 +1719,9 @@ watch(() => props.modelValue, async (val) => {
     initTheme = tempTheme.value
     initLocale = tempLocale.value
     initTaskExecutor = tempTaskExecutor.value
+    initStartupPortMode = tempStartupPortMode.value
+    initStartupPortMin = tempStartupPortMin.value
+    initStartupPortMax = tempStartupPortMax.value
     initNotifyPageOnTaskDone = tempNotifyPageOnTaskDone.value
     initNotifyBrowserOnTaskDone = tempNotifyBrowserOnTaskDone.value
     initNotifySoundOnTaskDone = tempNotifySoundOnTaskDone.value
@@ -1873,7 +1938,19 @@ async function saveGlobalGitConfigs() {
 
 // 保存通用设置
 async function saveGeneralSettings() {
-  const settings: { colorTheme?: ColorTheme, theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean } = {}
+  const settings: { colorTheme?: ColorTheme, theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean, startupPortMode?: 'sequential' | 'random', startupPortMin?: number, startupPortMax?: number } = {}
+
+  // 启动端口校验放在最前：范围非法时整次通用设置保存中止（避免只保存了主题/语言却悄悄丢了端口修改）
+  const draftPortMin = Number(tempStartupPortMin.value)
+  const draftPortMax = Number(tempStartupPortMax.value)
+  if (!Number.isInteger(draftPortMin) || !Number.isInteger(draftPortMax) || draftPortMin < 1024 || draftPortMax > 65535) {
+    ElMessage.warning($t('@42BB9:端口范围必须在 1024 到 65535 之间'))
+    return false
+  }
+  if (draftPortMin > draftPortMax) {
+    ElMessage.warning($t('@42BB9:起始端口不能大于结束端口'))
+    return false
+  }
 
   if (tempTheme.value !== initTheme) settings.theme = tempTheme.value
   if (tempColorTheme.value !== initColorTheme) settings.colorTheme = tempColorTheme.value
@@ -1910,6 +1987,14 @@ async function saveGeneralSettings() {
     settings.worktreeIsolation = tempWorktreeIsolation.value
     initWorktreeIsolation = tempWorktreeIsolation.value
   }
+  // 启动端口策略（只发改了的；保存成功后再更新初始值，失败时保存按钮仍保留）
+  if (tempStartupPortMode.value !== initStartupPortMode) {
+    settings.startupPortMode = tempStartupPortMode.value
+  }
+  if (draftPortMin !== initStartupPortMin || draftPortMax !== initStartupPortMax) {
+    settings.startupPortMin = draftPortMin
+    settings.startupPortMax = draftPortMax
+  }
 
   // 只要有设置项就保存（包括主题或语言）
   if (Object.keys(settings).length) {
@@ -1917,6 +2002,9 @@ async function saveGeneralSettings() {
     if (saved) {
       initTheme = tempTheme.value
       initColorTheme = tempColorTheme.value
+      initStartupPortMode = tempStartupPortMode.value
+      initStartupPortMin = draftPortMin
+      initStartupPortMax = draftPortMax
       ElMessage.success($t('@42BB9:通用设置已保存'))
     }
     return saved
@@ -2472,6 +2560,24 @@ async function openSystemConfigFile() {
   overflow: visible;
   text-overflow: clip;
   line-height: 1.5;
+}
+/* 启动端口说明较长：允许换行完整展示，不截断 */
+.project-toggle .startup-port-hint {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.5;
+}
+.port-range-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.port-range-input {
+  width: 130px;
+}
+.port-range-sep {
+  color: var(--el-text-color-secondary);
 }
 /* 「当前模型：xxx」这行第三个：它和上面两条不同 —— 上面是"说明"，这条是**事实值**。
    单行截断会把模型名腰斩在 `opencode-go/space-bunn…`（实测），而那正是这行唯一的信息量，
