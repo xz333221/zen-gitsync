@@ -31,13 +31,18 @@ import { mockFetchResponse, resetFetch } from '@/test-utils/mockFetch'
 import { ElMessage } from 'element-plus'
 
 let _lastWrapper: any = null
+const GitActionButtonsStub = {
+  name: 'GitActionButtons',
+  emits: ['beforePush', 'pushStart', 'afterPush', 'afterCommit', 'clearFields', 'aiQuickPush'],
+  template: '<div><slot /></div>',
+}
 function mountCommitForm() {
   if (_lastWrapper) { try { _lastWrapper.unmount() } catch {} }
   _lastWrapper = mountWithSetup(CommitForm, {
     global: { stubs: {
       TemplateManager: true,
       GitCommandPreview: true,
-      GitActionButtons: { template: '<div><slot /></div>' },
+      GitActionButtons: GitActionButtonsStub,
       GlobalLoading: true,
       SuccessModal: true,
       IconButton: true,
@@ -237,19 +242,36 @@ describe('CommitForm.vue', () => {
 
   // ========== loading state hooks ==========
 
-  test('CF-18: handleQuickPushBefore 调 showLoading + setLoadingText', () => {
+  // 2026-12-24 用户："暂存和提交操作的时候不想要全屏的 loading ... 左边有按钮，
+  // loading 放按钮上也可以吧？" —— 暂存/提交阶段的反馈交给左侧按钮自己的
+  // :loading（StageButton / CommitButton），CommitForm 不再挂全屏遮罩。
+  test('CF-18: 暂存/提交进行中不盖全屏遮罩（loading 只在左侧按钮上）', async () => {
     const w = mountCommitForm()
-    const vm: any = w.vm
-    vm.handleQuickPushBefore()
-    // 内部调 useGlobalLoading 包装;只断言不抛错
-    expect(true).toBe(true)
+    const buttons = w.findComponent({ name: 'GitActionButtons' })
+    expect(buttons.exists()).toBe(true)
+    // 即便旧链路再发 beforePush / pushStart，也不该触发全屏 loading
+    buttons.vm.$emit('beforePush')
+    buttons.vm.$emit('pushStart')
+    mockGitStore.isAddingFiles = true
+    await w.vm.$nextTick()
+    expect(mockGlobalLoading.show).not.toHaveBeenCalled()
+    expect(mockGlobalLoading.hide).not.toHaveBeenCalled()
+    mockGitStore.isAddingFiles = false
+    mockGitStore.isCommiting = true
+    await w.vm.$nextTick()
+    expect(mockGlobalLoading.show).not.toHaveBeenCalled()
+    expect(mockGlobalLoading.hide).not.toHaveBeenCalled()
+    expect(w.findComponent({ name: 'GlobalLoading' }).exists()).toBe(false)
   })
 
-  test('CF-19: handleQuickPushAfter(true) → hideLoading', () => {
+  test('CF-19: handleQuickPushAfter 不再操作全屏 loading', () => {
     const w = mountCommitForm()
     const vm: any = w.vm
+    vm.handleQuickPushAfter(false)
     vm.handleQuickPushAfter(true)
-    expect(true).toBe(true)
+    expect(mockGlobalLoading.hide).not.toHaveBeenCalled()
+    expect(mockGlobalLoading.show).not.toHaveBeenCalled()
+    expect(vm.isUpdatingStatus).toBe(true)
   })
 
   test('CF-20: clearCommitFields 清空 message/description/body/footer,重置 type=feat', () => {
@@ -364,12 +386,23 @@ describe('CommitForm.vue', () => {
     expect(mockGlobalLoading.hide).not.toHaveBeenCalled()
   })
 
-  // 反向对照：暂存/推送那条链路**该**保留全屏遮罩（本轮只撤 AI 生成这一段），
-  // 免得"撤全屏"被理解成"把 GlobalLoading 整个删掉"
-  test('CF-30: handleQuickPushBefore 仍走全屏遮罩（对照）', () => {
+  // 暂存/提交阶段（AI 提交并推送 / 一键推送的后半段）同样不盖全屏遮罩：
+  // 左侧「暂存 / 提交」按钮本来就绑了 isAddingFiles / isCommiting 的 loading。
+  test('CF-30: AI 提交并推送的暂存/提交阶段不盖全屏遮罩', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts' }]
+    mockFetchResponse('/api/config/generate-commit-message', {
+      success: true, type: 'fix', scope: 'ui', description: '修复按钮',
+    })
     const w = mountCommitForm()
-    w.vm.handleQuickPushBefore()
-    expect(mockGlobalLoading.show).toHaveBeenCalled()
+    const vm: any = w.vm
+    await vm.handleAiQuickPush()
+    mockGitStore.isAddingFiles = true
+    await w.vm.$nextTick()
+    mockGitStore.isAddingFiles = false
+    mockGitStore.isCommiting = true
+    await w.vm.$nextTick()
+    expect(mockGlobalLoading.show).not.toHaveBeenCalled()
+    expect(mockGlobalLoading.hide).not.toHaveBeenCalled()
   })
 
   test('CF-28: handleAiQuickPush 非标准模式 → 生成整条 commitMessage', async () => {

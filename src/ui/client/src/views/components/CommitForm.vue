@@ -18,9 +18,7 @@ import { $t } from "@/lang/static";
 import { ref, computed, watch, onMounted, nextTick } from "vue";
 import { ElMessage } from "element-plus";
 import { LoaderCircle as Loading, ArrowDown, Bot } from 'kubai-icons-vue/line'
-import GlobalLoading from "@/components/GlobalLoading.vue";
 import SuccessModal from "@/components/SuccessModal.vue";
-import { useGlobalLoading } from "@/composables/useGlobalLoading";
 import { useSuccessModal } from "@/composables/useSuccessModal";
 import { useGitStore } from "@stores/gitStore";
 import { useConfigStore } from "@stores/configStore";
@@ -152,12 +150,6 @@ async function handleAiQuickPush() {
 const gitStore = useGitStore();
 const configStore = useConfigStore();
 const commitMessage = ref("");
-const {
-  loadingState,
-  show: showLoading,
-  hide: hideLoading,
-  setText: setLoadingText,
-} = useGlobalLoading();
 const { successState } = useSuccessModal();
 const isUpdatingStatus = ref(false); // 添加状态更新中的标识
 // 添加默认提交信息变量
@@ -368,25 +360,10 @@ function clearCommitFields() {
   }
 }
 
-// 处理QuickPushButton的推送前事件
-function handleQuickPushBefore() {
-  // 显示全局loading，初始显示暂存文件
-  showLoading({
-    text: $t("@76872:正在暂存文件…"),
-    showProgress: false,
-  });
-}
-
-// 处理QuickPushButton的推送开始事件（进度弹窗就要显示，关闭全局loading）
-function handlePushStart() {
-  hideLoading();
-}
-
 // 处理QuickPushButton的推送后事件
+// 暂存/提交阶段的反馈由左侧「暂存 / 提交 / 推送」按钮自己的 loading 承担
+// （gitStore.isAddingFiles / isCommiting / isPushing），不再盖全屏遮罩。
 function handleQuickPushAfter(success: boolean) {
-  // 关闭loading
-  hideLoading();
-
   if (success) {
     // 等待分支状态刷新完成
     isUpdatingStatus.value = true;
@@ -489,35 +466,6 @@ watch(
       // 清空待处理消息，避免重复填充
       gitStore.pendingMergeMessage = '';
       ElMessage.info($t('@76872:已自动填充合并提交信息'));
-    }
-  }
-);
-
-// 监听GitStore状态变化，更新loading文字
-watch(
-  () => gitStore.isAddingFiles,
-  (isAdding) => {
-    if (isAdding && loadingState.visible) {
-      setLoadingText($t("@76872:正在暂存文件…"));
-    }
-  }
-);
-
-watch(
-  () => gitStore.isCommiting,
-  (isCommiting) => {
-    if (isCommiting && loadingState.visible) {
-      setLoadingText($t("@76872:正在提交更改..."));
-    }
-  }
-);
-
-watch(
-  () => gitStore.isPushing,
-  (isPushing) => {
-    if (isPushing && loadingState.visible) {
-      // 推送阶段关闭loading，让进度弹窗接管
-      hideLoading();
     }
   }
 );
@@ -687,8 +635,6 @@ function handleMessageSelect(item: { value: string; isSettings?: boolean }) {
             }
           "
           @after-push="handleQuickPushAfter"
-          @before-push="handleQuickPushBefore"
-          @push-start="handlePushStart"
           @clear-fields="clearCommitFields"
           @ai-quick-push="handleAiQuickPush"
         />
@@ -941,14 +887,6 @@ git config --global user.email "your.email@example.com"</pre
       <span>{{ $t("@76872:更新状态中...") }}</span>
     </div>
   </transition>
-
-  <!-- 全局Loading组件 -->
-  <GlobalLoading
-    :visible="loadingState.visible"
-    :text="loadingState.text"
-    :show-progress="loadingState.showProgress"
-    :progress="loadingState.progress"
-  />
 
   <!-- 成功提示组件 -->
   <SuccessModal
