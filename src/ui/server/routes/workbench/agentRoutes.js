@@ -30,6 +30,10 @@ import { runAgentTurn, buildWorkspaceFocusBlock } from './agentChat.js';
 import { runExternalTurn } from './runExternalTurn.js';
 import { normalizeAgentEngine, isExternalEngine, isPeerEngine, engineLabel } from './agentEngines.js';
 import { runPeerTurn } from './runPeerTurn.js';
+// 外部 CLI 引擎的 Skill/MCP/工具接入块：它们看不到 g ai 的扩展层，只能靠提示词告诉它
+// 有哪些 Skill（路径）、MCP 清单，以及怎么用 `g mcp call` 当轮调用 zen 自己的工具。
+import { getWebExtensions } from './agentExtensions.js';
+import { buildExternalExtensionSection, summarizeMcpServers, EXTERNAL_DISPATCH_CMD } from './externalExtensions.js';
 import { saveAgentAttachments, MAX_ATTACHMENTS } from '../../utils/agentAttachments.js';
 import { registerAgentMarketplaceRoutes } from './agentMarketplace.js';
 import { createProjectListProvider } from './projectTool.js';
@@ -1118,6 +1122,19 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       } else {
         // 外部引擎：不落具体模型名（它随 CLI 自己的配置变），只记引擎，便于列表里辨认
         session.model = '';
+        // 外部引擎的派活走 MCP（`g mcp call workbench_dispatch`），策略段同样吃
+        // ui.agentProactiveDispatch —— 读不到就按默认（开）。不能让它停在默认值上不读配置，
+        // 否则用户关掉「主动派活」后外部引擎仍会自己派。
+        if (useExternal) {
+          try {
+            const rawConfig = await configManager?.readRawConfigFile?.();
+            if (typeof rawConfig?.ui?.agentProactiveDispatch === 'boolean') {
+              dispatchProactive = rawConfig.ui.agentProactiveDispatch;
+            }
+          } catch (err) {
+            logger.warn(`[agent] 读取派发策略配置失败，外部引擎按默认(主动派发): ${err?.message || err}`);
+          }
+        }
       }
 
       // 工作目录：会话归属目录（cwd，决定列表过滤 / 项目归属）与「文件空间」分开；
@@ -1285,6 +1302,35 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         // 外部引擎那条链路的 system 提示词是 CLI 自己的，进不去 —— 只能靠这个前缀。
         if (promptSection) {
           promptPrefix = promptPrefix ? `${promptSection}\n\n${promptPrefix}` : promptSection;
+        }
+        // 扩展接入块：外部 CLI 看不到 g ai 的扩展层 —— Skill 清单（只给路径，靠它自己读）、
+        // 已配置的 MCP 清单，以及 `g mcp call`（调用 zen 自己的工具，含派发）。
+        // 用独立的 buildExternalExtensionSection 而不是 g ai 的 promptSuffix：后者会说
+        // "MCP 工具已挂在你的工具列表里"，对外部引擎是假话（详见该模块文件头）。
+        try {
+          const extensions = await getWebExtensions({ cwd, locale });
+          const extensionBlock = buildExternalExtensionSection({
+            skills: extensions?.skills || [],
+            mcpServers: summarizeMcpServers(extensions),
+            locale,
+          });
+          if (extensionBlock) {
+            promptPrefix = promptPrefix ? `${promptPrefix}\n\n${extensionBlock}` : extensionBlock;
+          }
+        } catch (err) {
+          logger.warn(`[agent] 外部引擎扩展接入块生成失败，本轮跳过: ${err?.message || err}`);
+        }
+        // 派活策略：外部引擎没有 dispatch_task 工具，通过 `g mcp call workbench_dispatch`
+        // 调同一个派发实现（dispatchInstruction.js）。不注入的话模型不知道能派/怎么派。
+        if (dispatchTask) {
+          const externalDispatchPolicy = buildDispatchPolicySection({
+            proactive: dispatchProactive,
+            locale,
+            toolCmd: EXTERNAL_DISPATCH_CMD,
+          });
+          if (externalDispatchPolicy) {
+            promptPrefix = promptPrefix ? `${promptPrefix}\n\n${externalDispatchPolicy}` : externalDispatchPolicy;
+          }
         }
         // 图片附件转成文件路径交给 CLI（它们收路径不收 base64）。走同一套落盘校验。
         const imageAttachments = images.map((u, i) => ({ name: `pasted-${i + 1}.png`, dataUrl: u }));

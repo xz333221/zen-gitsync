@@ -136,3 +136,20 @@ test('buildSkillsPrompt: 只注入名字/描述/路径,不注入正文(渐进式
   assert.match(en, /project/);
   assert.doesNotMatch(en, /已安装/);
 });
+
+test('buildSkillsPrompt: external 变体不假定有 read_file（外部 CLI 用自己的文件读取工具）', () => {
+  const skills = [{ id: 'a', name: 'pdf', description: '处理 PDF', file: 'C:/x/pdf/SKILL.md', scope: 'global' }];
+  const zh = buildSkillsPrompt(skills, { locale: 'zh-CN', external: true });
+  assert.match(zh, /已安装的 Skill/);
+  assert.match(zh, /C:\/x\/pdf\/SKILL\.md/);
+  assert.doesNotMatch(zh, /read_file/);
+  assert.match(zh, /你自己的文件读取工具/);
+
+  const en = buildSkillsPrompt(skills, { locale: 'en-US', external: true });
+  assert.match(en, /Installed skills/);
+  assert.doesNotMatch(en, /read_file/);
+  assert.match(en, /your own file-reading tool/);
+
+  // 默认（内置 g ai）保持原样：仍告诉模型用 read_file
+  assert.match(buildSkillsPrompt(skills, { locale: 'zh-CN' }), /read_file/);
+});

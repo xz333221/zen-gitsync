@@ -2472,7 +2472,7 @@ export default {
   // @WORKBENCH: file path: components/AgentChatSurface.vue, components/TaskExecutorPicker.vue (追加: 主 Agent 控制台改用 g ai 派发)
   '@WORKBENCH:派发执行器': '派发执行器',
   '@WORKBENCH:它派出去的任务由这个执行器跑（与执行按钮的临时切换共用）': '它派出去的任务由这个执行器跑（与执行按钮的临时切换共用）',
-  '@WORKBENCH:当前引擎「{name}」只能对话，不能派发任务 —— 切到内置 g ai 才能派活': '当前引擎「{name}」只能对话，不能派发任务 —— 切到内置 g ai 才能派活',
+  '@WORKBENCH:当前引擎「{name}」通过 g mcp 派发任务（执行器跟随设置里的默认值）': '当前引擎「{name}」通过 g mcp 派发任务（执行器跟随设置里的默认值）',
   '@WORKBENCH:任务会落到看板，跑完有完成提示': '任务会落到看板，跑完有完成提示',
   // @WORKBENCH: file end (追加: 主 Agent 控制台改用 g ai 派发)
 

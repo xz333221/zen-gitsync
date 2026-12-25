@@ -145,3 +145,29 @@ test('返回值是字符串而不是 undefined（调用方直接拼进 system，
   assert.equal(typeof out, 'string')
   assert.equal(out, '')
 })
+
+test('外部引擎走 toolCmd：文案指向 MCP 调用命令，不再提内置 dispatch_task', () => {
+  const cmd = "g mcp call workbench_dispatch '{\"text\":\"...\"}'"
+  const zh = buildDispatchPolicySection({ proactive: true, locale: 'zh-CN', toolCmd: cmd })
+  assert.match(zh, /调用方式/)
+  assert.ok(zh.includes(cmd), '必须把真实命令写进提示词')
+  assert.match(zh, /不要传 `executor`/)
+  assert.match(zh, /跟随设置里的默认值/)
+  assert.doesNotMatch(zh, /dispatch_task/)
+
+  const en = buildDispatchPolicySection({ proactive: true, locale: 'en-US', toolCmd: cmd })
+  assert.match(en, /How to call/)
+  assert.ok(en.includes(cmd))
+  assert.match(en, /default configured in Settings/)
+  assert.doesNotMatch(en, /dispatch_task/)
+
+  // 非主动 / 定时任务两版同样换成命令，而不是仍然说 dispatch_task
+  for (const proactive of [false]) {
+    const off = buildDispatchPolicySection({ proactive, toolCmd: cmd })
+    assert.ok(off.includes(cmd))
+    assert.doesNotMatch(off, /dispatch_task/)
+  }
+  const sched = buildDispatchPolicySection({ proactive: true, scheduled: true, toolCmd: cmd })
+  assert.ok(sched.includes(cmd))
+  assert.doesNotMatch(sched, /dispatch_task/)
+})

@@ -662,3 +662,24 @@ describe('AgentView 当前文档上下文卡（dock 编辑器上下文）', () =
     expect(sent.openFilePath).toBeUndefined()
   })
 })
+
+describe('AgentView 外部引擎派发（走 g mcp，不再禁用派发）', () => {
+  it('切到外部引擎：底栏提示改为 g mcp 派发，发送时仍带 allowDispatch', async () => {
+    agent.isEngineLocked.value = true
+    agent.currentEngine.value = 'claude'
+    const w = mountView()
+    await nextTick()
+    await nextTick()
+
+    const foot = w.find('.agent-dispatch-foot')
+    expect(foot.exists()).toBe(true)
+    expect(foot.text()).toContain('@WORKBENCH:当前引擎「{name}」通过 g mcp 派发任务')
+    // 外部引擎的执行器由设置默认值决定，不摆选择器
+    expect(foot.findComponent({ name: 'TaskExecutorPicker' }).exists()).toBe(false)
+
+    const chat = w.findComponent({ name: 'ChatContainer' })
+    await chat.vm.$emit('send', { text: '派个任务', files: [] })
+    const sent = agent.sendMessage.mock.calls[0][2]
+    expect(sent.allowDispatch).toBe(true)
+  })
+})

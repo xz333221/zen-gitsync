@@ -329,6 +329,18 @@ async function main() {
       await runMcpInstall(process.argv.slice(4));
       return;
     }
+    // `g mcp call` / `g mcp list`:一次性调用/列出工具,当轮就能用,不用注册 MCP 客户端。
+    // 必须在 stdio 服务端之前分流 —— 否则它们会被当成 MCP 协议连接(一行 JSON 都不是)。
+    if (process.argv[3] === 'call') {
+      const { runMcpCall } = await import('./mcp/call.js');
+      process.exitCode = await runMcpCall(process.argv.slice(4));
+      return;
+    }
+    if (process.argv[3] === 'list') {
+      const { runMcpList } = await import('./mcp/call.js');
+      process.exitCode = runMcpList(process.argv.slice(4));
+      return;
+    }
     const { runStdioServer } = await import('./mcp/stdio.js');
     await runStdioServer({ cwd: process.cwd() });
     return;

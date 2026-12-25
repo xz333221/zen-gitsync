@@ -220,8 +220,8 @@ const {
 // 下拉本体、可用性映射、未安装→安装弹窗都收口在 AgentEngineSelector 里
 //（文件空间 g ai 面板同一处消费，免得同一套实现抄两遍）。
 const displayEngine = computed(() => (isEngineLocked.value ? currentEngine.value : pendingEngine.value))
-/** 外部 CLI 引擎自带一套工具集、根本不认识 dispatch_task —— 切到它们时对话不能派活 */
-const engineCantDispatch = computed(() => displayEngine.value !== 'gai')
+/** 外部 CLI 引擎没有内置 dispatch_task，派发走 g mcp（服务端会把调用方式写进提示词） */
+const usesMcpDispatch = computed(() => displayEngine.value !== 'gai')
 
 function handleEngineSelect(id: AgentEngineId) {
   // 已落盘的会话不允许中途换引擎（服务端也会拦），要换必须新建会话
@@ -515,17 +515,13 @@ async function onSend(payload: { text: string; files: any[] }) {
     ...(docNote ? { docNote } : {}),
     // 本会话选定的文件空间（空串 = 不设定，由 Agent 自行查找）：随这一轮带给服务端
     fileSpace: currentFileSpace.value,
-    // 派活能力：只有内置 g ai 认识 dispatch_task（外部 CLI 自带工具集，不认识它）。
-    // 服务端以 `allowDispatch === true` 为闸门注入工具；executor / useDefaultPrompt
-    // 与工作台指令栏共用同一份全局选择。
-    ...(engineCantDispatch.value
-      ? {}
-      : {
-          allowDispatch: true,
-          // 具体 id 由前端算好（可用性只有前端有）；优先级生效时服务端会忽略模型自选的那个
-          dispatchExecutor: dispatchTarget.value,
-          dispatchUseDefaultPrompt: true,
-        }),
+    // 派活能力：内置 g ai 走内置工具 dispatch_task；外部 CLI 引擎通过 g mcp call
+    // workbench_dispatch 派发（服务端把调用方式写进提示词）。两种都要求 allowDispatch === true
+    // 才注入派活策略；executor / useDefaultPrompt 与工作台指令栏共用同一份全局选择。
+    allowDispatch: true,
+    // 具体 id 由前端算好（可用性只有前端有）；优先级生效时服务端会忽略模型自选的那个
+    dispatchExecutor: dispatchTarget.value,
+    dispatchUseDefaultPrompt: true,
   }
   await sendMessage(payload.text, payload.files, ctx)
   await nextTick()
@@ -964,12 +960,13 @@ defineExpose({
           </Teleport>
 
           <!-- 派发执行器：dock 的对话就是"主 Agent"—— 聊着聊着可以直接把活派到看板
-               （服务端按请求里的 allowDispatch 注入 dispatch_task）。这一行交代"派出去的
-               活谁跑"，与工作台指令栏共用同一份全局选择；外部 CLI 引擎不认识这个工具，
-               换成一句提示。 -->
+               （服务端按请求里的 allowDispatch 注入派发策略）。g ai 用内置 dispatch_task；
+               外部 CLI 引擎通过 g mcp call workbench_dispatch 派发。这一行交代"派出去的
+               活谁跑"，与工作台指令栏共用同一份全局选择；外部引擎跟随设置里的默认执行器，
+               所以那里不摆选择器、只给一句说明。 -->
           <div class="agent-dispatch-foot">
-            <p v-if="engineCantDispatch" class="agent-dispatch-notice">
-              {{ $t('@WORKBENCH:当前引擎「{name}」只能对话，不能派发任务 —— 切到内置 g ai 才能派活', { name: agentEngineName(displayEngine) }) }}
+            <p v-if="usesMcpDispatch" class="agent-dispatch-notice">
+              {{ $t('@WORKBENCH:当前引擎「{name}」通过 g mcp 派发任务（执行器跟随设置里的默认值）', { name: agentEngineName(displayEngine) }) }}
             </p>
             <p v-else-if="noExecutorInstalled" class="agent-dispatch-notice agent-dispatch-notice--warn" role="status">
               <el-icon class="agent-dispatch-notice-icon"><Warning /></el-icon>

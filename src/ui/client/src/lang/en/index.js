@@ -2473,7 +2473,7 @@ export default {
   // @WORKBENCH: file path: components/AgentChatSurface.vue, components/TaskExecutorPicker.vue (append: orchestrator console dispatches via g ai)
   '@WORKBENCH:派发执行器': 'Dispatch executor',
   '@WORKBENCH:它派出去的任务由这个执行器跑（与执行按钮的临时切换共用）': 'Tasks it dispatches run with this executor (shared with the run button toggle)',
-  '@WORKBENCH:当前引擎「{name}」只能对话，不能派发任务 —— 切到内置 g ai 才能派活': 'Engine "{name}" can only chat, not dispatch tasks — switch to the built-in g ai to dispatch',
+  '@WORKBENCH:当前引擎「{name}」通过 g mcp 派发任务（执行器跟随设置里的默认值）': 'Engine "{name}" dispatches via g mcp (executor follows the default in Settings)',
   '@WORKBENCH:任务会落到看板，跑完有完成提示': 'Tasks land on the board and notify you when they finish',
   // @WORKBENCH: file end (append: orchestrator console dispatches via g ai)
 

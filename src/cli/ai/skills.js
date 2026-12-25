@@ -175,10 +175,12 @@ export async function loadSkills({ cwd } = {}) {
  * 没有 skill 时返回空串,调用方直接拼接到提示词末尾即可(不会留下空标题)。
  *
  * @param {Array<object>} skills
- * @param {{ locale?: string }} [options]
+ * @param {{ locale?: string, external?: boolean }} [options]
+ *        external = true 时面向外部 CLI 引擎(它们有自己的文件读取工具,不叫 read_file);
+ *        默认输出保持给内置 g ai 的原文不变。
  * @returns {string}
  */
-export function buildSkillsPrompt(skills, { locale } = {}) {
+export function buildSkillsPrompt(skills, { locale, external = false } = {}) {
   if (!Array.isArray(skills) || skills.length === 0) return '';
   const zh = !String(locale || '').startsWith('en');
   const shown = skills.slice(0, MAX_SKILLS_IN_PROMPT);
@@ -191,12 +193,29 @@ export function buildSkillsPrompt(skills, { locale } = {}) {
   });
 
   if (zh) {
+    if (external) {
+      return `
+
+# 已安装的 Skill(技能说明书)
+用户可以在 zen-gitsync 里安装新的 Skill。下面是当前可用的清单,**只列出了名字、用途和说明书路径**。
+当某个 Skill 明显贴合当前任务时,先用你自己的文件读取工具读它的说明书,再严格按说明书的步骤执行 —— 不要凭名字猜测它的做法。
+${lines.join('\n')}${omitted > 0 ? `\n(还有 ${omitted} 个 Skill 未列出,用户可以缩小范围或自行告知)` : ''}`
+    }
     return `
 
 # 已安装的 Skill(技能说明书)
 用户可以随时给 g ai 装新的 Skill。下面是当前可用的清单,**只列出了名字、用途和说明书路径**。
 当某个 Skill 明显贴合当前任务时,先用 read_file 读它的说明书,再严格按说明书的步骤执行 —— 不要凭名字猜测它的做法。
 ${lines.join('\n')}${omitted > 0 ? `\n(还有 ${omitted} 个 Skill 未列出,用户可以缩小范围或自行告知)` : ''}`
+  }
+
+  if (external) {
+    return `
+
+# Installed skills
+The user can install new skills in zen-gitsync at any time. Below is the current list — **name, purpose and the path to its instructions only**.
+When a skill clearly matches the current task, read its instruction file first with your own file-reading tool, then follow it literally. Never guess what a skill does from its name.
+${lines.join('\n')}${omitted > 0 ? `\n(${omitted} more skills are not listed; the user can narrow it down or name one directly)` : ''}`
   }
 
   return `

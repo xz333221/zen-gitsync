@@ -14,8 +14,8 @@
  *   C7  持久化：切成 chat（**非默认**值）后 reload，仍是 chat（常驻栏不该每次跳回默认「指令」）
  *   C8  反复切换后对话面不塌（回到对话模式仍 > 200px）
  *   C9  折叠右栏：对话面跟着收起（不是"折叠了但对话还在底下跑"）
- *   C10 独立上下文里把引擎设成外部 CLI → 底部换成"只能对话、不能派发"的提示，
- *       执行器下拉让位（产品约束要当场说清，不能等用户撞上去）
+ *   C10 独立上下文里把引擎设成外部 CLI → 底部换成"通过 g mcp 派发"的说明，
+ *       执行器下拉让位（外部引擎的执行器跟随设置默认值，不能让人误以为这里能改）
  *   R1  反证：清掉偏好键 → 回落默认「指令」（证明 C2b / C6b / C7b 真的在看这个键）
  *
  * ⚠️ 模式默认值与 localStorage key 是**产品契约**，会变（v1「对话」→ v2「指令」，
@@ -55,7 +55,7 @@ const T = {
   chat: ['对话', 'Chat'],
   command: ['指令', 'Command'],
   title: ['g ai 对话', 'g ai chat'],
-  notice: ['只能对话，不能派发任务', 'can only chat, not dispatch'],
+  notice: ['通过 g mcp 派发任务', 'dispatches via g mcp'],
   footLabel: ['派发执行器', 'Dispatch executor'],
 }
 const hasText = (actual, alts) => alts.some((a) => String(actual || '').includes(a))
@@ -334,7 +334,7 @@ async function main() {
     check('C9c 展开后对话面与拨片都回来', !!m.chat?.visible && !!m.modeWrap?.visible,
       `chat=${m.chat?.visible} mode=${m.modeWrap?.visible}`)
 
-    /* ══ C10 外部引擎：不能派发的提示（独立上下文，避免污染上面那轮） ══ */
+    /* ══ C10 外部引擎：走 g mcp 派发的说明（独立上下文，避免污染上面那轮） ══ */
     const ctx2 = await browser.newContext({ viewport: { width: 1600, height: 900 } })
     await ctx2.addInitScript(() => {
       try { localStorage.setItem('zen-gitsync-agent-engine', 'opencode') } catch { /* 忽略 */ }
@@ -347,7 +347,7 @@ async function main() {
     const m2 = await page2.evaluate(MEASURE)
     check('C10a 引擎键被读到（外部 CLI 生效）',
       m2.engineKey === 'opencode', `zen-gitsync-agent-engine=${JSON.stringify(m2.engineKey)} engineBtn="${m2.engineBtn?.text}"`)
-    check('C10b 底部换成"只能对话、不能派发任务"的提示',
+    check('C10b 底部换成"通过 g mcp 派发任务"的说明',
       hasText(m2.footNotice, T.notice), `notice="${m2.footNotice}"`)
     check('C10c 提示态下执行器下拉让位（说清为什么 + 别让人白点）',
       m2.footHasTep === false, `footHasTep=${m2.footHasTep}`)
@@ -377,7 +377,7 @@ async function main() {
     { title: '对话 vs 指令（同一右栏，互斥的两块）', a: '1600-chat-mode', b: '1600-command-mode' },
     { title: 'reload 后仍是「指令」（偏好落盘）', a: '1600-command-after-reload', b: null },
     { title: '折叠右栏：对话面跟着收起', a: '1600-collapsed', b: null },
-    { title: '引擎 = 外部 CLI：换成"不能派发"的提示，执行器下拉让位', a: '1600-chat-external-engine', b: null },
+    { title: '引擎 = 外部 CLI：换成"通过 g mcp 派发"的说明，执行器下拉让位', a: '1600-chat-external-engine', b: null },
   ]
   const b64 = (f) => fs.readFileSync(path.join(SHOT_DIR, `${f}.png`)).toString('base64')
   const rowsHtml = pairs
