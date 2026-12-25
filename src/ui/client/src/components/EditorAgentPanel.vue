@@ -60,6 +60,7 @@
         :messages="messages"
         :title="currentSessionTitle"
         :engine="agentEngineName(displayEngine)"
+        :assistant-name="assistantName"
       />
       <!-- 会话列表按钮：只有"列表是独立一页"时才需要它（宽屏列表就在旁边） -->
       <button
@@ -246,13 +247,10 @@ import {
   MESSAGE_RAIL_CONFIG,
   MESSAGE_META_CONFIG,
 } from '@/utils/agentConversations'
-import { useAgentIdentity } from '@/composables/useAgentIdentity'
+import { useAssistantIdentity } from '@/composables/useAssistantIdentity'
 import { usePeerAvatars } from '@/composables/usePeers'
 import AgentEngineSelector from '@/components/AgentEngineSelector.vue'
 import CopySessionButton from '@/components/CopySessionButton.vue'
-
-// 昵称 + 头像跟着「跨机器」里设的身份走
-const { name: assistantName, avatar: assistantAvatar } = useAgentIdentity()
 import ChatSilenceBadge from '@/components/ChatSilenceBadge.vue'
 
 const props = defineProps<{
@@ -349,6 +347,10 @@ const inputModelIcon = computed(() =>
 // 这条面板自己持有一个 useAgentChat 实例（见文件头注释），所以选择状态与
 // 那边的「对话」Tab 天然隔离 —— 但用的一定是同一个 AgentEngineSelector。
 const displayEngine = computed(() => (isEngineLocked.value ? currentEngine.value : pendingEngine.value))
+
+// 昵称 + 头像：本机引擎用本机 g ai 的身份；跨机器对端（peer:<id>）用那台对端的
+// 昵称 + 头像（见 useAssistantIdentity）—— 必须放在 displayEngine 之后
+const { name: assistantName, avatar: assistantAvatar } = useAssistantIdentity(displayEngine)
 
 function onEngineSelect(id: AgentEngineId) {
   if (isEngineLocked.value) return

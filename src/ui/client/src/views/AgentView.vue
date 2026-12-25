@@ -35,7 +35,7 @@ import { useGitStore } from '@/stores/gitStore'
 import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
-import { useAgentIdentity } from '@/composables/useAgentIdentity'
+import { useAssistantIdentity } from '@/composables/useAssistantIdentity'
 import { usePeerAvatars } from '@/composables/usePeers'
 import { useAgentFileSpaces, agentFileSpaceLabels } from '@/utils/agentFileSpaces'
 import { resolveAgentPresets, type AgentPresetPrompt } from '@/utils/agentPresets'
@@ -275,9 +275,22 @@ const currentSessionTitle = computed(
 // 改造成图片盒子，背景图走这里。SVG 被 vite 内联成 data URI，而它内部含单引号
 // （xmlns='...'），所以外层必须用**双引号**包 url() —— 用单引号会被 data URI
 // 里的第一个单引号截断，整条 background 声明作废（实测 bgImage=none，图标空白）。
-// 昵称 + 头像：跟着「跨机器」里设的身份走（没设头像就是产品自带的 g ai 图标）
-const { name: assistantName, avatar: assistantAvatar } = useAgentIdentity()
+// 昵称 + 头像：本机引擎用本机 g ai 的身份；引擎是跨机器对端（peer:<id>）时换成**那台对端**
+// 的昵称 + 头像（气泡、欢迎页、复制会话都读这一份，见 useAssistantIdentity）
+const {
+  isPeer: peerEngine,
+  peer: activePeer,
+  name: assistantName,
+  avatar: assistantAvatar
+} = useAssistantIdentity(displayEngine)
 const welcomeAvatarStyle = computed(() => ({ '--welcome-avatar': `url("${assistantAvatar.value}")` }))
+// 欢迎页文案：跨机器对端时不再摆本机「智能体助手」那一套，改显示对端昵称 + 跨机器对话说明
+const welcomeTitle = computed(() => (peerEngine.value
+  ? (activePeer.value?.name || $t('@AGENT:跨机器 g ai'))
+  : $t('@AGENT:智能体助手')))
+const welcomeDescription = computed(() => (peerEngine.value
+  ? $t('@AGENT:跨机器对话：你的消息会交给对方电脑上的 g ai 处理，直接输入你的问题开始。')
+  : $t('@AGENT:我可以帮你阅读代码、执行命令、修改文件。选择下方话题或直接输入你的问题。')))
 
 // ── 当前文档上下文卡：锚点插进库输入框容器，和附件同处一行 ────────
 // 与 EditorAgentPanel 同一套形状（那里是文件空间面板的常住实现）：组件库的
@@ -403,6 +416,8 @@ const aiPresetSourceSignature = computed(() => {
 async function ensureAiPresetSuggestions(force = false) {
   if (!isAiPresetMode.value) return
   if (messages.value.length > 0) return
+  // 跨机器对端：AI 建议是按**本机**最近会话 + 本机项目清单生成的，对那台对端没意义
+  if (peerEngine.value) return
   const sig = aiPresetSourceSignature.value
   if (!force && aiPresetSig === sig && aiPresetItems.value.length) return
   const nonce = ++aiPresetNonce
@@ -446,6 +461,9 @@ async function ensureAiPresetSuggestions(force = false) {
 }
 
 const presetQuestions = computed<PresetQuestion[]>(() => {
+  // 跨机器对端：本机预设提示词 / 基于本机最近对话的 AI 建议都对它没意义 ——
+  // 首页不摆本机话题卡片（用户反馈 2026-12-25：连「xz的服务器」时还挂着本机的待办话题）
+  if (peerEngine.value) return []
   if (isAiPresetMode.value) {
     if (aiPresetItems.value.length) {
       return aiPresetItems.value.map((q, i) => ({
@@ -463,7 +481,7 @@ const presetQuestions = computed<PresetQuestion[]>(() => {
 })
 
 const presetLoading = computed(() =>
-  isAiPresetMode.value && activeTab.value === 'chat' && messages.value.length === 0
+  !peerEngine.value && isAiPresetMode.value && activeTab.value === 'chat' && messages.value.length === 0
   && aiPresetLoading.value && !aiPresetItems.value.length
 )
 const presetLoadingText = computed(() => $t('@AGENT:正在根据最近对话生成建议…'))
@@ -472,7 +490,7 @@ const presetLoadingText = computed(() => $t('@AGENT:正在根据最近对话生�
 watch(
   () => [configStore.agentPresetMode, activeTab.value, messages.value.length, aiPresetSourceSignature.value] as const,
   () => {
-    if (isAiPresetMode.value && activeTab.value === 'chat' && messages.value.length === 0) {
+    if (!peerEngine.value && isAiPresetMode.value && activeTab.value === 'chat' && messages.value.length === 0) {
       void ensureAiPresetSuggestions()
     }
   },
@@ -790,6 +808,7 @@ defineExpose({
           :messages="messages"
           :title="currentSessionTitle"
           :engine="agentEngineName(displayEngine)"
+          :assistant-name="assistantName"
         />
 
         <!-- 本轮静默：挂在 Tab 行最右端（与引擎 / 复制同一条右对齐线）。
@@ -876,8 +895,8 @@ defineExpose({
                 :preset-questions="presetQuestions"
                 :preset-loading="presetLoading"
                 :preset-loading-text="presetLoadingText"
-                :welcome-title="$t('@AGENT:智能体助手')"
-                :welcome-description="$t('@AGENT:我可以帮你阅读代码、执行命令、修改文件。选择下方话题或直接输入你的问题。')"
+                :welcome-title="welcomeTitle"
+                :welcome-description="welcomeDescription"
                 :assistant-name="assistantName"
                 :assistant-avatar="assistantAvatar"
                 :theme="chatTheme"

@@ -2720,6 +2720,8 @@ export default {
   '@AGENT:跨机器提问': 'Cross-machine question',
   '@AGENT:来自 {name}': 'From {name}',
   '@AGENT:跨机器 g ai': 'Remote g ai',
+  // 新建会话首页：引擎选中跨机器对端时的欢迎页描述（标题直接显示对端昵称）
+  '@AGENT:跨机器对话：你的消息会交给对方电脑上的 g ai 处理，直接输入你的问题开始。': 'Cross-machine chat: your messages go to the g ai on the other computer. Type your question to start.',
   '@AGENT:未连接': 'Offline',
   '@AGENT:该会话由跨机器 g ai 运行，不支持重试上一轮，请重新发送': 'This session runs on a remote g ai, which cannot retry the last turn — please send the message again',
   '@AGENT:查看项目结构': 'View project structure',

@@ -64,3 +64,46 @@ export function toStoredAvatar(sourceName: string): string {
   return `${PEER_AVATAR_PREFIX}${sourceName}`
 }
 
+/** XML 文本转义（emoji 一般是安全的，首字/符号可能带 & < >） */
+function escapeXml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+/**
+ * 把 emoji / 首字画成一张圆形 SVG 的 data URL。
+ *
+ * 为什么需要它：跨机器对话里，对方头像是 `resolveAvatar` 那套「图片 / emoji」两路值，
+ * 但对话组件（ChatContainer 的 assistant-avatar、欢迎页的 --welcome-avatar）只吃**图片 URL** ——
+ * 直接把 emoji 传进去会变成一个坏掉的 <img src="🐭">。这里在调用侧折成图，与引擎选择器
+ * 里「emoji 直接显示」是同一个视觉结果。
+ */
+export function emojiAvatarDataUrl(text: string, background = '#eef2f7'): string {
+  const label = String(text || '').trim().slice(0, 2) || '🌐'
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+    + `<rect width="64" height="64" rx="32" fill="${background}"/>`
+    + '<text x="32" y="33" font-size="32" text-anchor="middle" dominant-baseline="central"'
+    + " font-family=\"'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif\">"
+    + `${escapeXml(label)}</text></svg>`
+  // 整体 encodeURIComponent：SVG 里有引号/尖括号，裸塞进 CSS url("…") 或 <img src> 会被截断。
+  // encodeURIComponent 不编码单引号（font-family 里有），补一刀 —— 生成出来的 URL 里不留任何裸引号。
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg).replace(/'/g, '%27')}`
+}
+
+/**
+ * 对端头像值 → 可直接塞进 <img src> / CSS background 的图片 URL。
+ *
+ *   · 图片（builtin: / data: / http(s)）→ 原样用
+ *   · emoji / 首字 → 画成圆形 SVG
+ *   · 空 / 认不出 → 通用 🌐（**绝不**回落到本机 g ai 的头像 —— 那是给错人贴脸）
+ */
+export function peerAvatarImageUrl(value?: string | null, fallbackText = '🌐'): string {
+  const resolved = resolveAvatar(value)
+  if (resolved.kind === 'image') return resolved.src
+  return emojiAvatarDataUrl(resolved.kind === 'text' ? resolved.text : fallbackText)
+}
+

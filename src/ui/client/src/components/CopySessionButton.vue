@@ -27,7 +27,7 @@ import { useAgentIdentity } from '@/composables/useAgentIdentity'
 import { buildAgentSessionText, type AgentSessionScope } from '@/utils/agentSessionExport'
 import { copyTextToClipboard } from '@/utils/clipboard'
 
-const { name: assistantName } = useAgentIdentity()
+const { name: localAssistantName } = useAgentIdentity()
 
 const props = defineProps<{
   /** 当前会话的消息（useAgentChat 的 messages） */
@@ -36,6 +36,11 @@ const props = defineProps<{
   title?: string
   /** 这条会话跑在哪个引擎上（内置 g ai / claude / codex …） */
   engine?: string
+  /**
+   * 导出正文里助手那一方的称呼。不传用本机 g ai 的昵称；跨机器对端会话由宿主传
+   * 那台对端的昵称（见 useAssistantIdentity）—— 不然导出来写着本机的名字。
+   */
+  assistantName?: string
 }>()
 
 /** 刚复制完的标志（图标换成对勾 1.5s）——与工作台那个按钮同一副反馈 */
@@ -53,7 +58,7 @@ onBeforeUnmount(() => {
 async function doCopy(scope: AgentSessionScope) {
   const text = buildAgentSessionText(
     props.messages || [],
-    { title: props.title, engine: props.engine, assistantName: assistantName.value },
+    { title: props.title, engine: props.engine, assistantName: props.assistantName || localAssistantName.value },
     { scope }
   )
   // 空串 = 这条会话一条有内容的消息都没有（刚新建 / 还没跑过）：
