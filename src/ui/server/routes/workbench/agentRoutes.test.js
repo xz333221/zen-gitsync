@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
@@ -216,6 +216,79 @@ test('agent chat rejects a cwd that differs from the active server project', asy
   await chatHandler(req, res);
   assert.match(output, /PROJECT_MISMATCH/);
   assert.match(output, /项目不一致/);
+});
+
+// hub（跨机器常驻节点）没有「当前项目」：会话列表展示全量，点开别的项目的会话也要能续聊。
+// 工具链的工作目录仍取会话自己的 cwd，续聊不能把会话的项目归属改写到 hub 目录。
+test('hub 角色允许续聊其他项目的会话；项目窗口仍按 PROJECT_MISMATCH 拒绝', async () => {
+  const activeCwd = path.resolve('active-project');
+  const otherCwd = path.resolve('other-project');
+  const sessionId = 'ag-hubtest-abc123';
+  const dir = path.join(SANDBOX, '.zen-gitsync', 'agent-sessions');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, `${sessionId}.json`), JSON.stringify({
+    version: 1, sessionId, title: '别的项目的会话', source: 'web', cwd: otherCwd,
+    fileSpace: '', model: '', engine: 'gai',
+    createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z',
+    messages: []
+  }));
+
+  const mount = (role) => {
+    let chatHandler;
+    const app = {
+      get() {}, delete() {}, put() {},
+      post(route, handler) { if (route === '/api/agent/chat') chatHandler = handler; }
+    };
+    registerAgentRoutes({
+      app,
+      role,
+      getCurrentProjectPath: () => activeCwd,
+      configManager: {
+        readRawConfigFile: async () => ({
+          models: [{ model: 'test', name: 'T', baseURL: 'https://example.invalid/v1', apiKey: 'k', isDefault: true }]
+        })
+      },
+      snapshotter: STUB_SNAPSHOTTER
+    });
+    return chatHandler;
+  };
+
+  const run = async (handler) => {
+    let output = '';
+    const req = { body: { userMessage: '继续聊', sessionId, cwd: activeCwd }, headers: {}, socket: { once() {} } };
+    const res = { set() {}, flushHeaders() {}, write(c) { output += c; }, end() {} };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response(new ReadableStream({
+      start(stream) {
+        const bytes = new TextEncoder();
+        stream.enqueue(bytes.encode(event({ choices: [{ delta: { content: '接着跑' } }] })));
+        stream.enqueue(bytes.encode('data: [DONE]\n\n'));
+        stream.close();
+      }
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    try {
+      await handler(req, res);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    return output;
+  };
+
+  // project 角色（既有行为）：属于别的项目的会话照样被拦
+  const denied = await run(mount('project'));
+  assert.match(denied, /PROJECT_MISMATCH/);
+
+  // hub：放行，并沿用会话自己的 cwd
+  try {
+    const allowed = await run(mount('hub'));
+    assert.doesNotMatch(allowed, /PROJECT_MISMATCH/);
+    assert.match(allowed, /接着跑/);
+    const saved = JSON.parse(readFileSync(path.join(dir, `${sessionId}.json`), 'utf-8'));
+    assert.equal(saved.cwd, otherCwd, '续聊不得改写会话的项目归属');
+  } finally {
+    // 同文件的「停止后会话仍要落盘」按文件总数断言 1 条，这条造的会话要收走
+    try { unlinkSync(path.join(dir, `${sessionId}.json`)); } catch {}
+  }
 });
 
 // 回归：用户点"停止"（客户端断开连接 → 服务端 abort）后，这条会话仍要落盘。

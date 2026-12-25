@@ -32,6 +32,7 @@ import {
 import { resolveAgentImages } from '@/utils/localImageSrc'
 import type { ConversationSearchView } from '@/utils/agentConversations'
 import { isConversationSearchInput } from '@/utils/agentConversations'
+import { useAppRole } from '@/composables/useAppRole'
 
 // ── 附件口径 ──────────────────────────────────────────────
 // 图片走多模态（转 dataURL 随请求发给模型）；**非图片只在服务端落盘，把绝对路径写进
@@ -547,6 +548,13 @@ interface SessionRun {
 // ── composable ───────────────────────────────────────────
 export function useAgentChat() {
   const configStore = useConfigStore()
+  // hub 角色没有「当前项目」：会话列表 / 检索按全量（不带 cwd 过滤），
+  // 项目窗口仍按当前项目隔离（见 loadSessions / runSessionSearch）。
+  const { role: appRole } = useAppRole()
+  const isHubRole = () => appRole.value === 'hub'
+  /** 列表 / 检索的归属范围键（hub = 全部会话）：与请求参数的取法一一对应 */
+  const HUB_SCOPE_KEY = '__all_sessions__'
+  const sessionScopeKey = () => (isHubRole() ? HUB_SCOPE_KEY : (configStore.currentDirectory || ''))
   // 全局活动计数（左侧机器人图标徽标读它）：本实例起的流在起流/收流时登记/销号
   const agentActivity = useAgentActivityStore()
   const instanceId = ++instanceSeed
@@ -1016,8 +1024,9 @@ export function useAgentChat() {
    */
   async function loadSessions(options: { silent?: boolean } = {}) {
     const requestNonce = ++sessionsRequestNonce
+    const isHub = isHubRole()
     const cwd = configStore.currentDirectory || ''
-    if (!cwd) {
+    if (!isHub && !cwd) {
       sessions.value = []
       sessionsLoading.value = false
       // 没有当前项目就没有列表，检索态也得跟着作废（否则会停在「检索中」的骨架上）
@@ -1028,7 +1037,11 @@ export function useAgentChat() {
     const showLoading = !options.silent
     if (showLoading) sessionsLoading.value = true
     try {
-      const url = `/api/agent/sessions?cwd=${encodeURIComponent(cwd)}`
+      // hub 没有当前项目概念：不带 cwd（服务端不过滤，返回全量会话）。
+      // 项目窗口仍带当前项目 cwd，按项目隔离。
+      const url = isHub
+        ? '/api/agent/sessions'
+        : `/api/agent/sessions?cwd=${encodeURIComponent(cwd)}`
       // no-store：会话列表要的是"这一刻的真实列表"，任何缓存副本都是错的。
       // 服务端已经关掉 ETag 并对 /api 发了 Cache-Control: no-store（见 index.js），
       // 这里再显式声明一次，是为了绕开**改之前就已经存在**于浏览器里的旧副本 ——
@@ -1050,6 +1063,15 @@ export function useAgentChat() {
     } finally {
       if (requestNonce === sessionsRequestNonce && showLoading) sessionsLoading.value = false
     }
+  }
+
+  // 运行角色是异步取回的（useAppRole 的 /api/app-role）：hub 首屏可能先按 project
+  // 角色带着当前 cwd 拉了一份过滤后的列表。角色到齐并切成 hub 后必须重拉成「全部
+  // 会话」，否则 hub 页面会一直停在只看到某个目录的样子。
+  if (getCurrentScope()) {
+    watch(appRole, () => {
+      if (isHubRole()) loadSessions({ silent: true }).catch(() => {})
+    })
   }
 
   // ── 会话全文检索（侧栏搜索框） ────────────────────────────
@@ -1092,10 +1114,14 @@ export function useAgentChat() {
 
   async function runSessionSearch(raw: string) {
     const nonce = ++sessionSearchNonce
+    const isHub = isHubRole()
     const cwd = configStore.currentDirectory || ''
-    sessionSearchCwd = cwd
+    sessionSearchCwd = sessionScopeKey()
     try {
-      const url = `/api/agent/sessions/search?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(raw)}`
+      // 范围与列表同口径：hub 不带 cwd（全量），项目窗口带当前项目
+      const url = isHub
+        ? `/api/agent/sessions/search?q=${encodeURIComponent(raw)}`
+        : `/api/agent/sessions/search?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(raw)}`
       const res = await fetch(url, { cache: 'no-store' }).then(r => r.json())
       if (nonce !== sessionSearchNonce) return
       if (!res.success) {
@@ -1127,7 +1153,7 @@ export function useAgentChat() {
     const active = sessionSearch.value
     if (!active || !active.query.trim()) return
     if (sessionSearchTimer) return   // 防抖还没到点，等那次请求
-    if (sessionSearchCwd === (configStore.currentDirectory || '')) return
+    if (sessionSearchCwd === sessionScopeKey()) return
     sessionSearch.value = { query: active.query, hits: null }
     runSessionSearch(active.query).catch(() => {})
   }

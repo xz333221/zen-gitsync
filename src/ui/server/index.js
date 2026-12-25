@@ -601,7 +601,8 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
     app,
     getCurrentProjectPath: () => currentProjectPath,
     configManager,
-    snapshotter: aiContextSnapshotter
+    snapshotter: aiContextSnapshotter,
+    role
   });
 
   // 定时任务调度器：注册阶段只建实例（单测调 registerAgentRoutes 不会真的开跑），

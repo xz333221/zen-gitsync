@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useConfigStore } from '@/stores/configStore'
 import { useAgentChat } from './useAgentChat'
+import { __setAppRoleForTest } from './useAppRole'
 
 // 通知链路单独测，这里只要它别真的弹东西
 vi.mock('@/utils/agentTurnNotify', () => ({
@@ -72,6 +73,10 @@ describe('useAgentChat · 会话全文检索', () => {
           scanned: 2,
         })
       }
+      // hub 不带 cwd 时请求的是裸路径 /api/agent/sessions（无问号）
+      if (String(url) === '/api/agent/sessions') {
+        return json({ success: true, sessions: [meta('A', '会话 A'), meta('B', '会话 B')] })
+      }
       if (String(url).startsWith('/api/agent/sessions?')) {
         return json({ success: true, sessions: [meta('A', '会话 A'), meta('B', '会话 B')] })
       }
@@ -80,6 +85,7 @@ describe('useAgentChat · 会话全文检索', () => {
   })
 
   afterEach(() => {
+    __setAppRoleForTest('project')
     vi.unstubAllGlobals()
   })
 
@@ -143,5 +149,39 @@ describe('useAgentChat · 会话全文检索', () => {
 
     expect(chat.sessionSearch.value).toBeNull()
     expect(chat.sessionSearchLoading.value).toBe(false)
+  })
+
+  // hub（5599）没有「当前项目」：会话列表 / 检索都要显示所有项目的对话，
+  // 请求不带 cwd（服务端不过滤）。项目窗口的行为保持不变（上面的用例守着 cwd）。
+  test('hub 角色：列表与检索都不带 cwd（全量会话）', async () => {
+    __setAppRoleForTest('hub')
+    const chat = useAgentChat()
+    // hub 页面的当前目录来自进程 cwd（非空），仍然必须按全量去拉
+    useConfigStore().setCurrentDirectory('C:/Users/000000')
+    await chat.loadSessions()
+
+    expect(urls).toContain('/api/agent/sessions')
+    expect(urls.some(u => u.startsWith('/api/agent/sessions') && u.includes('cwd='))).toBe(false)
+    expect(chat.sessions.value.map(s => s.sessionId)).toEqual(['A', 'B'])
+
+    urls = []
+    typeInto(chat, '统计口径')
+    await new Promise(resolve => setTimeout(resolve, 400))
+
+    const searchUrl = urls.find(u => u.includes('/api/agent/sessions/search'))
+    expect(searchUrl, 'hub 下也要发检索请求').toBeTruthy()
+    expect(searchUrl).toContain(`q=${encodeURIComponent('统计口径')}`)
+    expect(searchUrl).not.toContain('cwd=')
+    expect(chat.sessionSearch.value?.hits?.get('A')?.count).toBe(3)
+  })
+
+  test('hub 角色：没有当前目录也照样拉会话列表（不清空）', async () => {
+    __setAppRoleForTest('hub')
+    const chat = useAgentChat()
+    useConfigStore().setCurrentDirectory('')
+    await chat.loadSessions()
+
+    expect(urls).toContain('/api/agent/sessions')
+    expect(chat.sessions.value.map(s => s.sessionId)).toEqual(['A', 'B'])
   })
 })

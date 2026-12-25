@@ -237,7 +237,10 @@ export async function runDispatchTask({ dispatch, payload, defaults, onDispatche
   }
 }
 
-export function registerAgentRoutes({ app, getCurrentProjectPath, configManager, snapshotter, scheduler }) {
+export function registerAgentRoutes({ app, getCurrentProjectPath, configManager, snapshotter, scheduler, role = 'project' }) {
+  // hub 是跨项目的常驻节点：没有「当前项目」，会话列表展示全量（前端不带 cwd），
+  // 因此点开别的项目的会话也必须能续聊 —— 工作目录仍以会话自己的 cwd 为准（见 baseCwd）。
+  const isHub = role === 'hub';
 
   registerAgentMarketplaceRoutes({ app, getCurrentProjectPath });
   // 欢迎页「AI 建议卡片」：按最近对话 + 项目清单生成带文件空间的快捷提示词。
@@ -864,7 +867,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         ? getCurrentProjectPath()
         : process.cwd();
       const bodyCwd = String(req.body?.cwd || '').trim();
-      if (bodyCwd && normalizeCwd(bodyCwd) !== normalizeCwd(currentProjectCwd)) {
+      if (!isHub && bodyCwd && normalizeCwd(bodyCwd) !== normalizeCwd(currentProjectCwd)) {
         send({ type: 'error', error: '当前页面项目与服务端项目不一致，请刷新后重试', code: 'PROJECT_MISMATCH' });
         finished = true;
         return res.end();
@@ -895,7 +898,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
               logger.warn(`[agent] 远端会话迁移到项目中立失败(本轮继续): ${err?.message || err}`);
             });
           }
-        } else if (session.cwd && normalizeCwd(session.cwd) !== normalizeCwd(currentProjectCwd)) {
+        } else if (!isHub && session.cwd && normalizeCwd(session.cwd) !== normalizeCwd(currentProjectCwd)) {
           send({ type: 'error', error: '该会话属于其他项目，无法在当前项目中继续', code: 'PROJECT_MISMATCH' });
           finished = true;
           return res.end();
