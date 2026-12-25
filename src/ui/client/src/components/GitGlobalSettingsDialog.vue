@@ -2371,8 +2371,30 @@ async function openSystemConfigFile() {
 
 /* 用户设置-高级配置布局 */
 .settings-section {
-  margin-top: var(--spacing-base);
-  padding-top: 14px;
+  /* 2026-12-25：分区之间 8+14 → 16+20（36px）。原来 22px 的一截空隙里
+     上一段说明的末行和下一个标题几乎贴住，右侧长表单读起来像一整块。 */
+  margin-top: 16px;
+  padding-top: 20px;
+}
+
+/* 2026-12-25 单列设置行（AI 模型配置的「智能体运行时 / 联网搜索」等）：
+   原来 .setting-row 是直接子元素、彼此零外边距 —— 上一行的说明文字下面
+   紧接着就是下一行的输入框，截图里像用排版挤在一起。这里补齐两件事：
+   ① 行间留 16px；② 标签与控件「首行」对齐（原来 align-items:center，
+      带说明的行里标签吊在输入框 + 说明的中间，读不出它管哪一行）。 */
+.settings-section > .setting-row + .setting-row {
+  margin-top: 16px;
+}
+.settings-section > .setting-row {
+  align-items: start;
+}
+.settings-section > .setting-row > .setting-label {
+  /* 与默认 32px 高的输入框 / 下拉同轴：12px 字放 32px 行盒里正好居中 */
+  line-height: 32px;
+}
+/* 开关行只有 24px 高（el-switch small），标签跟着它对齐，不往下坠 4px */
+.settings-section > .setting-row:has(.el-switch) > .setting-label {
+  line-height: 24px;
 }
 
 .section-title {
@@ -2530,7 +2552,8 @@ async function openSystemConfigFile() {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
+  /* 2026-12-25：控件到说明 4 → 6，与行间 16 一起把"控件—说明"和"下一行"分开 */
+  gap: 6px;
   min-width: 0;
 }
 .project-toggle .setting-hint-block {
@@ -2622,8 +2645,10 @@ async function openSystemConfigFile() {
   color: var(--el-text-color-secondary);
   font-weight: 400;
 }
+/* 2026-12-25：说明文字 11 → 12（与全站字号阶梯一致；11px 的整句说明在
+   深色设置面板里发虚）。默认仍是单行省略，长说明按上面的规则显式换行。 */
 .setting-hint-block {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--el-text-color-secondary);
 }
 .model-fallback-hint {
@@ -2985,10 +3010,10 @@ async function openSystemConfigFile() {
 
 /* 预设提示词（智能体视图欢迎页快捷卡片） */
 .preset-hint {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--el-text-color-secondary);
   line-height: 1.6;
-  margin: 0 0 10px;
+  margin: 0 0 14px;
 }
 
 /* 预设提示词来源切换：默认预设 / Agent 生成（与作用域标签同一套平铺语言） */
