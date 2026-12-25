@@ -182,6 +182,40 @@ test('4xx（重试也没用）不重试，网关原话照传', async () => {
   assert.equal(calls, 1, '401 重试十次还是 401，不该白烧十次请求')
 })
 
+// 429 里「限流」与「额度用完」必须分开：前者等一会儿能好，后者再试一万次也一样。
+// 额度用完如果按限流退避 10 次（约 4~5 分钟），上层换模型的兜底链就会迟迟触发不了，
+// 用户体感就是"额度用完了却一直卡着不切模型"。
+test('额度用完的 429 不重试（留给上层换模型），普通限流 429 照旧退避重试', async () => {
+  let calls = 0
+  let quotaErr
+  await assert.rejects(streamChatOnce({
+    model, messages: [], sleepFn: async () => {},
+    fetchFn: async () => {
+      calls++
+      return new Response(JSON.stringify({
+        error: { message: '已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。(2056)' }
+      }), { status: 429 })
+    },
+  }), (err) => { quotaErr = err; return /HTTP 429/.test(err.message) })
+  assert.equal(calls, 1, '额度用完不该白等 10 次退避')
+  assert.equal(quotaErr.retryable, false)
+  assert.equal(quotaErr.quotaExhausted, true)
+
+  // 普通限流（rate limit）仍然可重试
+  let rateCalls = 0
+  const retries = []
+  await assert.rejects(streamChatOnce({
+    model, messages: [], maxRetries: 2, sleepFn: async () => {},
+    onRetry: info => retries.push(info),
+    fetchFn: async () => {
+      rateCalls++
+      return new Response(JSON.stringify({ error: { message: 'Rate limit reached for requests, please try again in 20s' } }), { status: 429 })
+    },
+  }), /HTTP 429/)
+  assert.equal(rateCalls, 3, '普通限流：首次 + 2 次重试')
+  assert.equal(retries.length, 2)
+})
+
 test('用户点了停止就不再重试', async () => {
   const controller = new AbortController()
   let attempts = 0

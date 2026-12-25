@@ -75,6 +75,9 @@ import { recordTurnTiming } from '../../../../cli/ai/sessionStore.js';
 // 没有 models 这个键 —— 直读 rawConfig.models 会在全新安装上判成"未配置 AI 模型"，
 // 而设置页（走 loadConfig）明明显示着 agnes-3.0-flash。见 config.js 的 resolveModels。
 import { resolveModels } from '../../../../config.js';
+// 默认模型不可用（额度用完/被限流/网关报错）时的候选链：与其它 AI 生成功能共用
+// 同一份排序/去重/上限口径（默认模型优先，最多 3 个）。见 utils/aiModelFallback.js。
+import { buildModelFallbackChain } from '../../../../utils/aiModelFallback.js';
 
 const { genSessionId, autoTitle, read: readSession, write: writeSession, delete: deleteSession, listMeta: listSessionsMeta, enforceRetention } = agentSessionStore;
 
@@ -1069,6 +1072,8 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         return res.end();
       }
       let model = null;
+      // 默认模型失败时按配置顺序依次尝试的备用模型（不含默认模型自己）
+      let fallbackModels = [];
       let requestBudget = null;
       // 派发相关的两个全局设置（ui 段）：这一轮要不要主动派、有没有优先级链。
       // 缺省口径写在这里而不是 loadConfig 里：`raw.ui` 存在但缺这两个键时
@@ -1082,7 +1087,11 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           const rawConfig = await configManager.readRawConfigFile();
           // 不能直读 rawConfig.models：内置免费模型不落盘（见 resolveModels 的注释）
           const models = resolveModels(rawConfig);
-          model = models.find(m => m.isDefault) || models[0];
+          // 候选链与其它 AI 功能同口径：默认模型排第一、其余按配置顺序跟上（最多 3 个）。
+          // 这里只决定「试谁、按什么顺序」，真正的轮内切换在 agentChat 的每次 LLM 请求上。
+          const chain = buildModelFallbackChain(models);
+          model = chain[0] || models.find(m => m.isDefault) || models[0];
+          fallbackModels = chain.slice(1);
           // 请求预算：全局配置 aiMaxRequestTokens（缺省/越界由 resolveRequestBudget
           // 兜底夹取），与 CLI `g ai`、设置页保存回执共用同一份解析 —— 别在这里另算。
           requestBudget = resolveRequestBudget(rawConfig.aiMaxRequestTokens);
@@ -1313,6 +1322,9 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         await runAgentTurn({
           session,
           model,
+          // 默认模型不可用时的备用候选（按配置顺序，最多 2 个）：模型调用失败且本轮
+          // 还没吐出任何内容时，agentChat 会依次换用它们继续这一轮
+          fallbackModels,
           userMessage,
           images,
           cwd,

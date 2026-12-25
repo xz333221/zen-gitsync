@@ -1816,3 +1816,54 @@ describe('useAgentChat displayMessages：正文图片改写', () => {
     expect(still?.error).toContain('API token 超出限制')
   })
 })
+
+// 额度用完 / 被限流 / 网关报错时服务端会换下一个候选模型继续本轮（见 agentChat.js）。
+// 前端收到 model_switched 只负责告知切到了哪个 —— 不处理的话用户只会看到回答的模型
+// 悄悄变了，完全不知道默认模型已经不可用。
+describe('useAgentChat 模型自动切换提示', () => {
+  let chatStreams: SseStream[]
+
+  beforeEach(() => {
+    chatStreams = []
+    setActivePinia(createPinia())
+    useConfigStore().setCurrentDirectory('C:/proj')
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.startsWith('/api/agent/sessions?')) return json({ success: true, sessions: [sessionMeta('A', '会话 A')] })
+      if (url === '/api/agent/sessions/A') {
+        return json({ success: true, session: { ...sessionMeta('A', '会话 A'), version: 1, messages: [] } })
+      }
+      if (url === '/api/agent/chat') {
+        const s = makeSseStream()
+        chatStreams.push(s)
+        return new Response(s.stream as unknown as BodyInit, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        })
+      }
+      return json({ success: true })
+    }))
+  })
+
+  test('收到 model_switched 时提示已自动切换到哪个模型', async () => {
+    const warn = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({} as any))
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const sendPromise = chat.sendMessage('继续')
+    await flush()
+    chatStreams[0].send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    chatStreams[0].send({ type: 'model_switched', from: '主模型', to: '备用模型', reason: 'HTTP 429' })
+    chatStreams[0].send({ type: 'content', delta: '好' })
+    chatStreams[0].send({ type: 'done', content: '好' })
+    chatStreams[0].close()
+    await sendPromise
+
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(String(warn.mock.calls[0][0])).toContain('主模型')
+    expect(String(warn.mock.calls[0][0])).toContain('备用模型')
+    // 换模型不影响本轮正文落地
+    expect(chat.messages.value[chat.messages.value.length - 1]?.content).toContain('好')
+    warn.mockRestore()
+  })
+})

@@ -35,6 +35,13 @@ const RETRY_MAX_DELAY_MS = 60_000
 // 直接失败，并把网关的原话交给用户。
 const RETRYABLE_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524])
 
+// 429 里有两类完全不同的东西：
+//   · 限流（rate limit / too many requests）：等一会儿可能就好 → 值得退避重试；
+//   · 额度用完（Token Plan 用量上限 / 余额不足 / quota exceeded）：等多久都没用 →
+//     立刻失败，让上层换下一个模型（见 agentChat 的模型兜底链）。
+// 不分开的话，额度用完会被当成限流白等 10 次退避（约 4~5 分钟），用户体感就是"卡住"。
+const QUOTA_EXHAUSTED_RE = /insufficient[_\s-]?(?:quota|balance|credit)|exceeded your current quota|billing hard limit|quota[_\s-]?exceeded|余额不足|额度不足|额度已用完|额度用尽|用量上限|配额已用完|配额不足|积分不足|购买积分|plan[_\s-]?(?:usage|quota)[_\s-]?limit/i
+
 // 把"网关返回了什么"翻成"用户该做什么"。400 且正文提到 tool/function 时,十有八九是
 // 模型本身不支持 function calling —— 直接说清楚,比把网关 JSON 原样甩出来有用。
 // 这条口径原先只在 Web 智能体面板里写了一份,现在收敛到此处,CLI 与 Web 共用。
@@ -47,7 +54,11 @@ function httpFailure(status, detail, statusText, { retryAfterMs = null } = {}) {
     ? new Error(`HTTP 400: 当前模型可能不支持 function calling(${suffix})。请在设置中换用支持工具调用的模型。`)
     : new Error(`HTTP ${status}: ${suffix}`)
   error.status = status
-  error.retryable = RETRYABLE_STATUS.has(status)
+  // 额度用完的 429 不是"再试一次就好"：标成不可重试 + quotaExhausted，
+  // 上层（agentChat）据此立刻换下一个候选模型。
+  const quotaExhausted = (status === 429 || status === 402) && QUOTA_EXHAUSTED_RE.test(String(detail || ''))
+  error.retryable = RETRYABLE_STATUS.has(status) && !quotaExhausted
+  if (quotaExhausted) error.quotaExhausted = true
   if (Number.isFinite(retryAfterMs)) error.retryAfterMs = retryAfterMs
   return error
 }

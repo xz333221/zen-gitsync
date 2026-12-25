@@ -1245,3 +1245,62 @@ test('会话列表带 isGenerating：正在跑的会话（含飞书/peer 后台�
     releaseSession(sid, turn.token);
   }
 });
+
+// 2026-12-25 用户报「额度用完了没有自动切换模型」：对话页只拿默认模型死磕，429 直接报错。
+// 路由要把 config.json 里的候选链交给 agentChat，才能做到默认失败换备用模型继续本轮。
+test('agent chat：默认模型额度用完自动换备用模型继续（路由把候选链交给引擎）', async () => {
+  const activeCwd = path.resolve('active-project');
+  let chatHandler;
+  const app = {
+    get() {}, delete() {}, put() {},
+    post(route, handler) { if (route === '/api/agent/chat') chatHandler = handler; }
+  };
+  registerAgentRoutes({
+    app,
+    getCurrentProjectPath: () => activeCwd,
+    configManager: {
+      readRawConfigFile: async () => ({
+        models: [
+          { name: '主模型', model: 'primary-model', baseURL: 'https://primary.invalid/v1', apiKey: 'k1', isDefault: true },
+          { name: '备用模型', model: 'backup-model', baseURL: 'https://backup.invalid/v1', apiKey: 'k2', isDefault: false }
+        ]
+      })
+    },
+    snapshotter: STUB_SNAPSHOTTER
+  });
+
+  const originalFetch = globalThis.fetch;
+  const calledModels = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calledModels.push(body.model);
+    if (body.model === 'primary-model') {
+      return new Response(JSON.stringify({
+        error: { message: '已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。(2056)' }
+      }), { status: 429, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(new ReadableStream({
+      start(stream) {
+        const bytes = new TextEncoder();
+        stream.enqueue(bytes.encode(event({ choices: [{ delta: { content: '备用模型的回答' } }] })));
+        stream.enqueue(bytes.encode(event({ choices: [{ delta: {}, finish_reason: 'stop' }] })));
+        stream.enqueue(bytes.encode('data: [DONE]\n\n'));
+        stream.close();
+      }
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+
+  let output = '';
+  try {
+    const req = { body: { userMessage: '你好', cwd: activeCwd }, headers: {}, socket: { once() {} } };
+    const res = { set() {}, flushHeaders() {}, write(c) { output += c; }, end() {} };
+    await chatHandler(req, res);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepEqual(calledModels, ['primary-model', 'backup-model']);
+  assert.match(output, /备用模型的回答/);
+  assert.match(output, /"type":"model_switched"/);
+  assert.doesNotMatch(output, /"type":"error"/);
+});

@@ -391,6 +391,100 @@ test('每次 LLM 请求前发一条 attempt（前端靠它记重试断点），�
   assert.ok(order.indexOf('content') < order.indexOf('retry'), 'retry 落在被丢弃的那段正文之后')
 })
 
+// ── 默认模型失败时的模型兜底（额度用完 / 被限流 / 网关报错）──
+// 2026-12-25 用户报「额度用完了没有自动切换模型」：设置里配着备用模型、也写着
+// 「默认模型调用失败时会自动依次尝试其余已配置模型（最多 3 个）」，但 Web 对话
+// 之前只拿默认模型死磕，429 直接报错结束。这里钉住：单次请求失败且还没吐字时换下一个候选。
+const backupModel = { model: 'backup', name: '备用模型', baseURL: 'https://backup.invalid/v1', apiKey: 'k2' }
+
+const quota429 = () => new Response(JSON.stringify({
+  error: { message: '已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。(2056)' }
+}), { status: 429 })
+
+test('默认模型额度用完：自动换下一个模型继续本轮，并通知前端', async () => {
+  const bodies = []
+  let calls = 0
+  const session = newSession('ag-fallback-quota', withSystem())
+
+  const { events, result, sent } = await runWeb({
+    session,
+    userMessage: 'hello',
+    respond: init => {
+      calls++
+      bodies.push(JSON.parse(init.body).model)
+      return calls === 1 ? quota429() : okStream()
+    },
+    ctx: { fallbackModels: [backupModel] },
+  })
+
+  assert.deepEqual(bodies, ['test', 'backup'], '默认失败后必须换下一个候选模型')
+  assert.equal(sent.model, 'backup')
+  assert.ok(!result.failed, '换模型成功后本轮应正常完成')
+  assert.ok(events.some(e => e.type === 'content' && e.delta === 'ok'))
+  const switched = events.find(e => e.type === 'model_switched')
+  assert.ok(switched, '必须通知前端切换了模型')
+  assert.equal(switched.from, 'test')
+  assert.equal(switched.to, '备用模型')
+  assert.match(switched.reason, /用量上限/)
+  assert.equal(session.model, 'backup (备用模型)', '会话里记录实际使用的模型')
+})
+
+test('切换后同一轮的后续请求直接用新模型，不再回头撞已失败的默认模型', async () => {
+  const seen = []
+  const session = newSession('ag-fallback-sticky', withSystem())
+  const streamFn = async ({ model: m }) => {
+    seen.push(m.model)
+    if (m.model === 'test') throw Object.assign(new Error('HTTP 429: 已达到 Token Plan 用量上限'), { status: 429 })
+    if (seen.length === 2) {
+      return {
+        content: '',
+        reasoning: '',
+        toolCalls: [{ id: 'call-fb', type: 'function', function: { name: 'read_file', arguments: '{"path":"nope-not-exist.txt"}' } }],
+        usage: null,
+        aborted: false,
+        finishReason: 'tool_calls',
+      }
+    }
+    return { content: '完成', reasoning: '', toolCalls: [], usage: null, aborted: false, finishReason: 'stop' }
+  }
+
+  const { events } = await runWeb({
+    session,
+    userMessage: 'hello',
+    respond: okStream,
+    streamFn,
+    ctx: { fallbackModels: [backupModel] },
+  })
+
+  assert.deepEqual(seen, ['test', 'backup', 'backup'])
+  assert.equal(events.filter(e => e.type === 'model_switched').length, 1)
+})
+
+test('已经吐出内容后失败不换模型（避免把半截答案再吐一遍）', async () => {
+  const seen = []
+  const session = newSession('ag-fallback-partial', withSystem())
+  const streamFn = async ({ model: m, onToken }) => {
+    seen.push(m.model)
+    if (m.model === 'test') {
+      onToken({ content: '半截' })
+      throw new Error('stream failed')
+    }
+    return { content: '不该走到这里', reasoning: '', toolCalls: [], usage: null, aborted: false, finishReason: 'stop' }
+  }
+
+  const { events } = await runWeb({
+    session,
+    userMessage: 'hello',
+    respond: okStream,
+    streamFn,
+    ctx: { fallbackModels: [backupModel] },
+  })
+
+  assert.deepEqual(seen, ['test'], '已输出内容后不能换模型')
+  assert.ok(!events.some(e => e.type === 'model_switched'))
+  assert.ok(events.some(e => e.type === 'error' && /LLM 请求失败/.test(e.error)))
+})
+
 test('对跑完的一轮点「重新生成」：把尾巴那条 assistant 摘掉再问一次', async () => {
   // 会话尾巴是一条没有工具调用的 assistant = 上一轮已经答完了。
   // 留着它的话模型会顺着自己的答案往下说，重开会话还会看到两条连着的 assistant。

@@ -2700,6 +2700,8 @@ export default {
   '@AGENT:对话失败': '对话失败',
   // 传输层自动重试（cli/ai/transport.js）：每次重试前弹一条，让用户知道它在自愈
   '@AGENT:连接中断，正在自动重试（{attempt}/{max}）：{reason}': '连接中断，正在自动重试（{attempt}/{max}）：{reason}',
+  // 默认模型调用失败（额度用完 / 被限流 / 网关报错）时服务端自动换下一个候选模型继续本轮
+  '@AGENT:模型 {from} 调用失败，已自动切换到 {to}': '模型 {from} 调用失败，已自动切换到 {to}',
   // 浏览器把 SSE 流掐断时（Firefox 报 "Error in input stream"）给用户看的白话语，
   // 原文降级成 {reason}
   '@AGENT:连接中断，本轮进度已保留；点「重试」接着跑。原因：{reason}': '连接中断，本轮进度已保留；点「重试」接着跑。原因：{reason}',

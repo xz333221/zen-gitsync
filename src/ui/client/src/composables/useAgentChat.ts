@@ -1730,6 +1730,15 @@ export function useAgentChat() {
               break
             }
 
+            // 默认模型调用失败（额度用完 / 被限流 / 网关报错），服务端已切换备用模型继续本轮。
+            // 只提示切到了哪个；断点不用回退 —— 换模型只发生在还没吐出任何内容时。
+            case 'model_switched':
+              ElMessage.warning($t('@AGENT:模型 {from} 调用失败，已自动切换到 {to}', {
+                from: String(evt.from || ''),
+                to: String(evt.to || '')
+              }))
+              break
+
             case 'thinking':
               if (!assistantMsg.reasoning) {
                 assistantMsg.reasoning = ''

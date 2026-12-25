@@ -66,6 +66,13 @@ import { resolveChatPromptSection } from './chatPrompts.js';
 // 扩展层（Skill 清单 + MCP 工具）按 cwd 的加载缓存。CLI 在 agent.js 启动时加载；
 // Web 会话长命，没有"进程重启"这个自然边界，改成按 cwd 缓存 + 广场安装时失效。
 import { getWebExtensions } from './agentExtensions.js';
+// 模型候选链上限 / 模型展示名 / 用户取消判定 —— 与其它 AI 生成功能的兜底口径同一份
+import { MAX_FALLBACK_MODELS, modelLabel, isAbortLikeError } from '../../../../utils/aiModelFallback.js';
+
+// 备用候选模型（非首个候选）的单次请求重试次数：默认候选保留传输层的 10 次退避
+// （跨网络闪断/长流中断自愈）；退到备用模型说明主模型已经失败，此时更该尽快试下一个，
+// 而不是在另一个可能同样不通的端点上再耗几分钟。
+const FALLBACK_MODEL_MAX_RETRIES = 2;
 
 // 单轮工具调用循环数的兜底值(防失控);实际值取全局配置 aiMaxToolIterations,
 // 与 CLI 侧 src/cli/ai/agent.js 共用同一个配置项。
@@ -393,7 +400,10 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
 //   { session, model, userMessage, cwd, locale, signal, send, onChild, askUser, listProjects }
 //   - session: 从 agentSessionStore 读取的会话对象
 //   - model: { baseURL, model, apiKey }
+//     主模型（`model`）失败且本轮还没吐出内容时，按 fallbackModels 的顺序依次尝试
 //   - userMessage: 用户输入文本
+//   - fallbackModels: 主模型失败时依次尝试的备用模型（按配置顺序，通常来自
+//     buildModelFallbackChain；会被去重并截到 MAX_FALLBACK_MODELS）
 //   - images: base64 dataURL 数组(可选,多模态图片,随最新一条 user 消息发给模型)
 //   - openFilePath: 文件空间里当前打开的文档(可选,注入请求副本,不落库)
 //   - dirStatusBlock: 「切换工作目录」弹窗里那批目录的 Git 状态(可选,由 agentRoutes
@@ -442,7 +452,7 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
 // 分流、摘要注进请求副本（agentParity.test.js 有守卫）。
 //
 // 返回: { aborted: boolean }
-export async function runAgentTurn({ session, model, userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', workspaceFocusBlock = '', fileSpaceBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
+export async function runAgentTurn({ session, model, fallbackModels = [], userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', workspaceFocusBlock = '', fileSpaceBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
   const ctx = { cwd, locale, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus };
 
   // 本入口没有注入实现的工具**不下发**（见 tools.js 的 GUI_ONLY_TOOL_NAMES）。
@@ -547,6 +557,33 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
       }
     : executeTool;
 
+  // 模型候选链：主模型排第一，按配置顺序补备用模型（最多 MAX_FALLBACK_MODELS 个，
+  // 同一 baseURL+model 去重）。为什么在这里逐请求尝试、而不是路由层整轮重试：
+  // 工具循环里每一轮都是一次独立的 LLM 请求，额度用完可能发生在第 1 轮也可能发生在
+  // 第 N 轮；整轮重试会把已经执行过的工具再跑一遍，换模型只能落在单次请求粒度上。
+  const modelCandidates = [];
+  {
+    const seen = new Set();
+    const keyOf = m => `${String(m?.baseURL || '').trim().replace(/\/+$/, '').toLowerCase()}\u0000${String(m?.model || '').trim().toLowerCase()}`;
+    for (const m of [model, ...(Array.isArray(fallbackModels) ? fallbackModels : [])]) {
+      if (!m || typeof m !== 'object') continue;
+      const valid = Boolean(String(m.baseURL || '').trim() && String(m.model || '').trim());
+      if (valid) {
+        const key = keyOf(m);
+        if (seen.has(key)) continue;
+        seen.add(key);
+      } else if (m !== model) {
+        continue;   // 缺 endpoint / 模型名的备用条目发出去也只能报错，直接跳过
+      }
+      modelCandidates.push(m);
+      if (modelCandidates.length >= MAX_FALLBACK_MODELS) break;
+    }
+    if (modelCandidates.length === 0) modelCandidates.push(model);
+  }
+  // 当前选中的候选下标：一轮里切到备用模型后，后续工具循环直接接着用它，
+  // 不再每一轮都去撞一次已经失败的默认模型。
+  let activeCandidateIdx = 0;
+
   for (let iter = 0; iter < maxIterations; iter++) {
     // 每轮都从完整会话记录重新构建一次请求副本:条数/token 双预算 → 被丢掉的旧消息
     // 摘录成一条梗概 → 旧图片降级 → provider 兼容消毒。
@@ -565,33 +602,75 @@ export async function runAgentTurn({ session, model, userMessage, images = [], c
     const usage = measureContextUsage(messages, { ...budget, transcript: session.messages });
     send({ type: 'context', usage });
 
-    let result;
+    let result = null;
     // 断点事件：告诉前端"从这里开始是这一次请求要写的内容"。
     // 前端收到自动重试时按它回退 —— 只丢失败那次吐的字，本轮前面几轮说过的话留着。
     send({ type: 'attempt', attempt: iter + 1 });
-    try {
-      result = await streamFn({
-        model,
-        messages,
-        signal,
-        // 内置工具是底座;extraTools 是本轮 cwd 的 MCP 工具叠加(transport 里合并,
-        // 为空时回落纯内置表)。CLI turn.js 同一个参数,两边口径一致。
-        extraTools: extensions?.tools,
-        // 只发本入口真能执行的工具（见上面的 omitTools）
-        omitTools,
-        // 整轮对话（含后续工具调用产生的每一轮请求）复用同一个会话 ID
-        sessionId: session.sessionId,
-        onToken: ({ thinking, content }) => {
-          if (thinking) send({ type: 'thinking', delta: thinking });
-          if (content) send({ type: 'content', delta: content });
-        },
-        // 传输层自动重试（长静默 / 网关 5xx / 流中断，见 cli/ai/transport.js）：
-        // 先告诉前端回退到断点，下一次尝试的增量才不会和上一截拼在一起。
-        onRetry: ({ attempt, maxRetries, delayMs, error }) => {
-          send({ type: 'retry', attempt, maxRetries, delayMs, reason: error?.message || '' });
-        },
-      });
-    } catch (err) {
+    // 额度用完 / 被限流 / 网关报错时依次换候选模型（最多 MAX_FALLBACK_MODELS 个）。
+    // 只在本轮请求还没吐出任何内容（思考也算）时才换：已经流出去半截再换模型，
+    // 界面会把同一段话吐两遍。用户取消（Abort）同样不换。
+    let requestErr = null;
+    for (let ci = activeCandidateIdx; ci < modelCandidates.length; ci++) {
+      const candidate = modelCandidates[ci];
+      let emitted = false;
+      try {
+        result = await streamFn({
+          model: candidate,
+          messages,
+          signal,
+          // 内置工具是底座;extraTools 是本轮 cwd 的 MCP 工具叠加(transport 里合并,
+          // 为空时回落纯内置表)。CLI turn.js 同一个参数,两边口径一致。
+          extraTools: extensions?.tools,
+          // 只发本入口真能执行的工具（见上面的 omitTools）
+          omitTools,
+          // 整轮对话（含后续工具调用产生的每一轮请求）复用同一个会话 ID
+          sessionId: session.sessionId,
+          // 备用候选少退避几次：主模型已失败，此时更要紧的是快点试下一个
+          ...(ci > 0 ? { maxRetries: FALLBACK_MODEL_MAX_RETRIES } : {}),
+          onToken: ({ thinking, content, toolCalls }) => {
+            if (thinking || content || toolCalls) emitted = true;
+            if (thinking) send({ type: 'thinking', delta: thinking });
+            if (content) send({ type: 'content', delta: content });
+          },
+          // 传输层自动重试（长静默 / 网关 5xx / 流中断，见 cli/ai/transport.js）：
+          // 先告诉前端回退到断点，下一次尝试的增量才不会和上一截拼在一起。
+          onRetry: ({ attempt, maxRetries, delayMs, error }) => {
+            // 前端收到 retry 会把气泡回退到断点，所以"吐过字"要跟着清零，
+            // 否则耗尽重试后会误判成"已经输出过"而不敢换模型。
+            emitted = false;
+            send({ type: 'retry', attempt, maxRetries, delayMs, reason: error?.message || '' });
+          },
+        });
+        requestErr = null;
+        break;
+      } catch (err) {
+        requestErr = err;
+        const next = modelCandidates[ci + 1];
+        // 用户点了停止 / 本轮请求已经往外吐过字 / 没有下一个候选：不再换模型，
+        // 按原有失败口径收场（报错、保留尾巴等用户重试）。
+        const canSwitch = Boolean(next) && !signal?.aborted && !isAbortLikeError(err) && !emitted;
+        if (!canSwitch) break;
+        activeCandidateIdx = ci + 1;
+        const fromLabel = modelLabel(candidate);
+        const toLabel = modelLabel(next);
+        const reason = String(err?.message || err).slice(0, 240);
+        logger.warn(`[agentChat] 第 ${iter + 1} 轮模型 ${fromLabel} 调用失败，改用 ${toLabel}: ${String(err?.message || err).slice(0, 200)}`);
+        // 前端据此提示"模型 X 不可用，已自动切换到 Y"
+        send({
+          type: 'model_switched',
+          from: fromLabel,
+          to: toLabel,
+          fromModel: candidate.model || '',
+          toModel: next.model || '',
+          reason,
+        });
+        // 会话里记下实际在用的模型（左栏 / 会话信息里看到的就是它）
+        session.model = `${next.model || ''} (${next.name || ''})`;
+      }
+    }
+
+    if (requestErr) {
+      const err = requestErr;
       // 请求失败**不回滚**刚压入的 user 消息（2026-10-09 改）。
       // 原先是"末尾仍是 user 就弹掉"，为的是让用户重发同一条时历史里不留两份。
       // 现在有正经的「重试」了（前端那颗按钮 → resume 续跑本轮），而续跑的全部意义
