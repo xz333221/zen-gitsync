@@ -165,8 +165,10 @@ defineExpose({ reload })
    不套卡片，只用一层极淡的底色把它与下面的列表分开 —— 底+字同向翻转，深色下同样成立。 */
 .pm-rec {
   flex-shrink: 0;
-  margin-bottom: 6px;
-  padding: 8px 10px 6px;
+  /* 2026-12-25 间距：这条带子的上下左右内边距与到项目列表的距离都抬一档
+     （原 8/10/6 + margin-bottom 6 + 行距 0，三行仓库贴成一段）。 */
+  margin-bottom: 12px;
+  padding: 10px 12px 10px;
   background: var(--bg-subtle);
 }
 .pm-rec__head {
@@ -189,7 +191,7 @@ defineExpose({ reload })
 }
 /* 搜索框已上移到页头（ProjectManagerView 的 .pm__search），这条带子不再放输入框 */
 .pm-rec__hint {
-  margin: 2px 0 4px;
+  margin: 4px 0 8px;
   font-size: var(--font-size-xs);
   line-height: 1.5;
   color: var(--text-meta);
@@ -213,8 +215,8 @@ defineExpose({ reload })
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 0 10px;              /* 横向平铺：宽屏一屏看全，不竖着排一长条 */
-  max-height: 132px;        /* 最多三行左右，别把下面的项目列表挤下去 */
+  gap: 4px 12px;            /* 行距 0 → 4：三行 chip 不再粘成一段；列距 10 → 12 与全站 gap 一档 */
+  max-height: 140px;        /* 最多三行左右（28+4=32/行），别把下面的项目列表挤下去 */
   overflow-y: auto;
 }
 .pm-rec__item {
@@ -224,7 +226,7 @@ defineExpose({ reload })
   gap: 8px;
   min-width: 0;
   max-width: 100%;
-  padding: 3px 6px 3px 8px;
+  padding: 4px 8px;
   border-radius: var(--radius-md);   /* 只在 hover 底色上看得见 */
   transition: background var(--transition-fast) var(--ease-custom);
 }

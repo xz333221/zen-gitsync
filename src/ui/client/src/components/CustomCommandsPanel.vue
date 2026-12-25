@@ -893,7 +893,8 @@ async function runCommand(cmd: any) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 5px var(--spacing-md);
+  /* 2026-12-25 间距：上下 5 → 7（260px 左栏里两行文字紧贴分隔线） */
+  padding: 7px var(--spacing-md);
   cursor: pointer;
   transition: background var(--transition-fast) ease;
   border-bottom: 1px solid var(--border-color-light);
@@ -952,7 +953,7 @@ async function runCommand(cmd: any) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-top: 1px;
+  margin-top: 2px;
 }
 
 .command-text {
@@ -1007,8 +1008,10 @@ async function runCommand(cmd: any) {
 .schedule-body {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 2px var(--spacing-md) var(--spacing-md);
+  /* 2026-12-25 间距：6 → 8。原来五行表单行间只有 6px、控件 24px 高，
+     每行贴成一块；同时底部 12 → 14 给等效命令行一点落脚。 */
+  gap: 8px;
+  padding: 4px var(--spacing-md) 14px;
 }
 
 /* 每行 = 固定左列标签 + 控件组。
@@ -1017,7 +1020,9 @@ async function runCommand(cmd: any) {
    注意这里**不给 .schedule-row 开 flex-wrap**：一旦整行换行，第二行会从 x=0 起
    （贴着侧栏边），与上一行控件差 60px —— 这就是之前「分钟/复选框掉到第二行、
    对齐全断」的成因。现在改成让控件组自己换行（.schedule-controls 带 flex-wrap），
-   换行后仍然对齐在 60px 那条线上。 */
+   换行后仍然对齐在 60px 那条线上。
+   ⚠️ 标签字号保持 11px：抬到 12 后「等效命令行」要 60px 宽，标签列随之变宽、
+     控件列从 175 掉到 163 —— 「提交信息」那行两枚单选（92+8+73=173）会再掉一行。 */
 .schedule-row {
   display: flex;
   align-items: flex-start;
@@ -1029,7 +1034,7 @@ async function runCommand(cmd: any) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  row-gap: 6px;
+  row-gap: 8px;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -1116,6 +1121,8 @@ async function runCommand(cmd: any) {
   width: 100%;
   display: flex;
   align-items: flex-start;
+  /* 2026-12-25：这一块的横纵内边距**不能加**：侧栏 260px 里正文刚好 4 行，
+     横向只多 2px（或 gap 2→4）就会多折一行（实测 74 → 92.5），左栏撑到贴底。 */
   gap: 2px;
   padding: 3px 2px 3px 6px;
   background: var(--bg-container);
@@ -1144,7 +1151,7 @@ async function runCommand(cmd: any) {
 .schedule-cli-hints {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 3px;
   padding-left: 60px;
 }
 
@@ -1162,7 +1169,7 @@ async function runCommand(cmd: any) {
 .schedule-logs {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   max-height: 66px;
   overflow-y: auto;
   background: var(--bg-container);

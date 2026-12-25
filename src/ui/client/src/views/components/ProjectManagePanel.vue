@@ -134,8 +134,10 @@ const ordered = computed(() => {
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
-  column-gap: 20px;
-  row-gap: 6px;
+  /* 2026-12-25 间距：行距 6 → 10、列距 20 → 16。原 20/6 横竖差三倍多，
+     67px 高的卡片上下只隔 5px，一屏读下来纵向贴成一片、横向反倒松散。 */
+  column-gap: 16px;
+  row-gap: 10px;
   align-items: start;
 }
 </style>

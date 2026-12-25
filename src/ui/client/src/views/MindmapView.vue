@@ -979,7 +979,8 @@ function formatSize(bytes: number): string {
 
 /* 分组之间用一条通栏细线断开，代替"每组一张卡" */
 .mm-group + .mm-group {
-  margin-top: 2px;
+  /* 2026-12-25 间距：2 → 8。原 2px 的顶线贴着上下两组，分组边界读不出来 */
+  margin-top: 8px;
   border-top: 1px solid var(--border-color);
 }
 
@@ -987,7 +988,7 @@ function formatSize(bytes: number): string {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  padding: 8px 12px;
   cursor: pointer;
   transition: background var(--transition-fast) ease;
 }
@@ -1023,7 +1024,7 @@ function formatSize(bytes: number): string {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 3px;
 }
 
 .mm-group-name {
@@ -1089,8 +1090,9 @@ function formatSize(bytes: number): string {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* 左边 30px = 分组头的「三角 + 间距」，让文件名正好落在目录名下面 */
-  padding: 6px 12px 6px 30px;
+  /* 左边 30px = 分组头的「三角 + 间距」，让文件名正好落在目录名下面
+     2026-12-25 间距：上下 6 → 8，文件行不再紧贴（项间无 margin，靠这 8px 留白） */
+  padding: 8px 12px 8px 30px;
   cursor: pointer;
   transition: background var(--transition-fast) ease;
   position: relative;
@@ -1115,7 +1117,7 @@ function formatSize(bytes: number): string {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 3px;
 }
 
 .mm-file-title {

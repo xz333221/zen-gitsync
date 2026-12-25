@@ -301,7 +301,8 @@ async function confirmRemove() {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 7px 8px 5px 12px;
+  /* 2026-12-25 间距：上下 7/5 → 8/8、右 8 → 10，卡片内三行不再贴边 */
+  padding: 8px 10px 8px 12px;
   border-radius: var(--radius-md);
   transition: background var(--transition-fast) var(--ease-custom);
 }
@@ -389,7 +390,7 @@ async function confirmRemove() {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 3px;
+  margin-top: 4px;
   min-width: 0;
   font-size: var(--font-size-xs);
   color: var(--text-meta);
@@ -421,7 +422,7 @@ async function confirmRemove() {
 /* 完整路径：等宽 + 省略。direction:rtl 让省略发生在**前面**、保住目录名与最后两级
    （长路径里最有用的那一段）；行有 title 兜底全路径。 */
 .pm-item__path {
-  margin-top: 3px;
+  margin-top: 4px;
   font-size: var(--font-size-xs);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   color: var(--text-meta);

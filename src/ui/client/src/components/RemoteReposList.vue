@@ -1925,7 +1925,8 @@ onBeforeUnmount(() => {
 .repo-card__name {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  /* 2026-12-25 间距：2 → 4（名称 / 描述 / 元信息三行原来贴在一起） */
+  gap: 4px;
   flex: 1;
   min-width: 0;
 }

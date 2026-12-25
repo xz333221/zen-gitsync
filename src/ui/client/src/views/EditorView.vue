@@ -3151,7 +3151,8 @@ function stopPreviewResize() {
 .sidebar-search-input {
   flex: 1;
   min-width: 0;
-  height: 26px;
+  /* 2026-12-25：26 → 28，与全站小号控件（24/28）同一档，不再是独一份的 26 */
+  height: 28px;
   padding: 0 24px 0 26px;
   font-size: var(--font-size-sm);
   color: var(--text-primary);

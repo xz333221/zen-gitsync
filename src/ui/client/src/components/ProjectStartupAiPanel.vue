@@ -359,8 +359,9 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   /* 面板在左栏底部,不给自己加拖拽调高 —— 列表内部滚动,免得把文件列表挤没。
-     330px 按"六条两行行高"实测调:旧的 300px 会把第 5 条拦腰截断 */
-  max-height: 330px;
+     360px:2026-12-25 条目上下内边距 5 → 6 后六条约 340px,旧的 330 会把第 6 条截掉。
+     更早的 300px 会把第 5 条拦腰截断。 */
+  max-height: 360px;
   overflow-y: auto;
   padding-bottom: 2px;
   /* 左栏可拖拽,窄到 212px 时说明只剩个位数宽度(半截省略号);按"列表自身的宽度"
@@ -383,7 +384,9 @@ onMounted(() => {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  padding: 5px 10px;
+  /* 2026-12-25 间距：上下 5 → 6、左右 10 → 12（条目之间只有 1px 分隔线，原 54px 太挤；
+     上限 60px 是 verify:startup-ai-panel P9 的行高棘轮，改完约 56px 仍在档内）。 */
+  padding: 6px 12px;
   border-bottom: 1px solid var(--border-card);
   transition: background var(--transition-base) ease;
 }

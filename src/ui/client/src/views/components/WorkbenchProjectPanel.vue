@@ -931,8 +931,10 @@ async function confirmRemove(p: ProjectSummary) {
 .proj-item:not(.proj-item--all) .proj-item__row1 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(44px, auto);
-  gap: 2px 6px;
-  min-height: 36px;
+  /* 2026-12-25 间距：行距 2 → 4（名称与相对时间原来只隔 2px）。min-height 同步 +2，
+     收起态整行 52 → 54px。 */
+  gap: 4px 6px;
+  min-height: 38px;
 }
 
 .proj-item:not(.proj-item--all) .proj-item__name {

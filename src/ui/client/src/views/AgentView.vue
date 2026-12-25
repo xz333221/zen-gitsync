@@ -1020,6 +1020,13 @@ defineExpose({
   padding: 16px 12px 10px;
 }
 
+/* 2026-12-25 间距：库的 `.acu-conv-item + .acu-conv-item` 是 3px，会话条目之间贴得
+   只剩一道缝；这里抬到 6px。`:not(.is-compact)` 是让库自己的紧凑态（is-compact 时
+   显式 0）不被这条覆盖 —— 紧凑态仍归库管。 */
+.agent-sidebar :deep(.acu-conv:not(.is-compact) .acu-conv-item + .acu-conv-item) {
+  margin-top: 6px;
+}
+
 /* 收起态：40px 的收纳条 —— 常态那份「左 12 右 6」的内边距得让开，
    否则收纳条只剩 22px，竖排文案会被裁掉（数值见 CONV_RAIL_WIDTH 的注释） */
 .agent-sidebar.is-convs-collapsed .agent-conversations {
