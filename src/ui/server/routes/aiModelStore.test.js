@@ -89,6 +89,8 @@ test('列表脱敏 + 编辑留空保 Key + 测试取回存储 Key', async () => 
     // 测试已保存模型：用配置里存的 Key 打通本地假上游
     const testRes = await (await fetch(`${base}/api/ai-model/models/${m.id}/test`, { method: 'POST' })).json()
     assert.equal(testRes.ok, true)
+    assert.equal(typeof testRes.latencyMs, 'number')
+    assert.ok(testRes.latencyMs >= 0)
     assert.equal(upstream.seenAuth.at(-1), 'Bearer sk-1234567890abcdef')
   } finally {
     server.close(); upstream.server.close()

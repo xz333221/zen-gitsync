@@ -133,8 +133,18 @@ function validateEndpoint(endpoint) {
 /**
  * 连通性探测。口径与包里的 testModelConnection 保持一致（429 限流/额度、400 按错误码
  * 区分「探活参数被拒」和「模型不可用」、401/403/404 给可读提示）。
+ *
+ * 外层统一补 latencyMs：ai-model-form 的「已连接」标签会把它显示成 `xxxms` / `x.xs`
+ * （成功与失败分支都读），本适配层先于包中间件接管 /ai-model/models/:id/test，
+ * 不返回这个字段的话界面上就只剩「已连接」、延迟位一直空着（2026-12-25 实测）。
  */
-async function probeModel({ endpoint, modelName, apiKey, timeoutMs = TEST_TIMEOUT_MS }) {
+async function probeModel(options) {
+  const started = Date.now();
+  const result = await probeModelOnce(options);
+  return { ...result, latencyMs: Date.now() - started };
+}
+
+async function probeModelOnce({ endpoint, modelName, apiKey, timeoutMs = TEST_TIMEOUT_MS }) {
   let req;
   try {
     req = buildAiChatRequest({ baseURL: endpoint, model: modelName, apiKey });
