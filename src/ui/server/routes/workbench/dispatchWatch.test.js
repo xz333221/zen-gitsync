@@ -559,3 +559,65 @@ test('真实 sessionGate：唤醒轮结束后必须放闸，第二条任务才�
     && typeof m.content === 'string' && m.content.includes('taskId=task-2'));
   assert.equal(notified.length, 1, '第二条任务的通知只落一次');
 });
+
+test('外部 CLI 会话：唤醒走它自己的 CLI（runExternalTurn），不跑内置 runTurn、不要求 g ai 模型', async () => {
+  const extCalls = [];
+  const { deps, sessions, turnCalls } = makeDeps({
+    isExternalEngine: (e) => e === 'claude' || e === 'codex',
+    resolveTurnModel: async () => { throw new Error('外部会话不该来取 g ai 模型') },
+    runExternalTurn: async (args) => {
+      extCalls.push(args);
+      args.session.messages.push({ role: 'user', content: args.userMessage });
+      args.session.messages.push({ role: 'assistant', content: '已收到，任务做完了。' });
+      args.session.engineSessionId = 'claude-sess-9';
+      return { aborted: false };
+    },
+  });
+  sessions.set('sess-ext', { ...makeSession('sess-ext'), engine: 'claude', engineSessionId: '' });
+  const watch = createDispatchWatch(deps);
+  assert.equal(watch.register({ taskId: 'task-1', sessionId: 'sess-ext', taskTitle: '拉代码' }), true);
+  const result = await watch.handleJobUpdate(DONE_JOB);
+
+  assert.equal(result.handled, true);
+  assert.equal(result.woken, true);
+  assert.equal(turnCalls.length, 0, '外部会话不该跑 g ai 的 runTurn');
+  assert.equal(extCalls.length, 1);
+  assert.equal(extCalls[0].engine, 'claude');
+  assert.ok(extCalls[0].userMessage.includes('taskId=task-1'), '唤醒通知里要有 taskId');
+  assert.ok(extCalls[0].userMessage.includes('「拉代码」'));
+
+  const saved = sessions.get('sess-ext');
+  assert.equal(saved.engineSessionId, 'claude-sess-9', '外部引擎的续聊 id 要落盘');
+  assert.equal(saved.model, '', '不要用 g ai 模型覆盖外部会话的 model');
+  assert.equal(saved.messages[saved.messages.length - 1].role, 'assistant');
+});
+
+test('外部 CLI 会话报错：当作可补跑失败，补跑时发短继续指令而不是重复贴通知', async () => {
+  let calls = 0;
+  const prompts = [];
+  const { deps, sessions } = makeDeps({
+    isExternalEngine: () => true,
+    resolveTurnModel: async () => { throw new Error('不该取模型') },
+    runExternalTurn: async (args) => {
+      calls += 1;
+      prompts.push(args.userMessage);
+      args.session.messages.push({ role: 'user', content: args.userMessage });
+      if (calls === 1) {
+        args.send({ type: 'error', error: 'CLI 启动失败' });
+        return { aborted: false };
+      }
+      args.session.messages.push({ role: 'assistant', content: '补跑汇报' });
+      return { aborted: false };
+    },
+  });
+  sessions.set('sess-ext2', { ...makeSession('sess-ext2'), engine: 'codex' });
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-1', sessionId: 'sess-ext2', taskTitle: '拉代码' });
+  const result = await watch.handleJobUpdate(DONE_JOB);
+
+  assert.equal(result.woken, true);
+  assert.equal(calls, 2, '报错后补跑一次');
+  assert.ok(prompts[0].includes('taskId=task-1'));
+  assert.ok(prompts[1].includes('续上一条任务完成通知'), '补跑不该把整条通知重复贴一遍');
+  assert.ok(!prompts[1].includes('taskId=task-1'));
+});

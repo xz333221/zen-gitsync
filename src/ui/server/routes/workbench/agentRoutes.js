@@ -33,7 +33,7 @@ import { runPeerTurn } from './runPeerTurn.js';
 // 外部 CLI 引擎的 Skill/MCP/工具接入块：它们看不到 g ai 的扩展层，只能靠提示词告诉它
 // 有哪些 Skill（路径）、MCP 清单，以及怎么用 `g mcp call` 当轮调用 zen 自己的工具。
 import { getWebExtensions } from './agentExtensions.js';
-import { buildExternalExtensionSection, summarizeMcpServers, EXTERNAL_DISPATCH_CMD } from './externalExtensions.js';
+import { buildExternalExtensionSection, summarizeMcpServers, buildExternalDispatchCmd } from './externalExtensions.js';
 import { saveAgentAttachments, MAX_ATTACHMENTS } from '../../utils/agentAttachments.js';
 import { registerAgentMarketplaceRoutes } from './agentMarketplace.js';
 import { createProjectListProvider } from './projectTool.js';
@@ -312,6 +312,10 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
     acquireTurn: (sessionId, options) => acquireSessionTurn(sessionId, options),
     releaseTurn: (sessionId, token) => releaseSession(sessionId, token),
     runTurn: runAgentTurn,
+    // 外部 CLI 引擎的会话（engine=claude/codex/...）唤醒时走它自己的 CLI 续聊；
+    // 不能用内置 runAgentTurn —— 那会把 g ai 的循环跑进外部会话，还会误要求配 g ai 模型。
+    runExternalTurn,
+    isExternalEngine,
     resolveTurnModel: async () => {
       if (!configManager) throw new Error('configManager 不可用');
       const rawConfig = await configManager.readRawConfigFile();
@@ -365,6 +369,21 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
 
   const TERMINAL_JOB_STATUSES = new Set(['done', 'error', 'cancelled']);
   jobBus.on('event', ({ event, payload }) => {
+    // 外部引擎经 MCP `workbench_dispatch` 派发时带了来源会话 id：dispatchInstruction
+    // 发这条事件 → 登记到 dispatchWatch，跑完同样唤醒该会话汇报（与 g ai 的 dispatch_task 同闭环）。
+    if (event === 'dispatch:wake') {
+      if (!payload?.taskId || !payload?.sessionId) return;
+      const registered = dispatchWatch.register({
+        taskId: payload.taskId,
+        sessionId: payload.sessionId,
+        taskTitle: payload.taskTitle || '',
+        projectPath: payload.projectPath || '',
+      });
+      if (registered) {
+        logger.info(`[dispatch-wake] 盯住外部引擎派发的任务 ${payload.taskId}，完成后唤醒会话 ${payload.sessionId}`);
+      }
+      return;
+    }
     if (event !== 'job:update' || !payload) return;
     if (!TERMINAL_JOB_STATUSES.has(payload.status)) return;
     if (!dispatchWatch.isWatched(payload.taskId)) return;
@@ -1322,11 +1341,12 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         }
         // 派活策略：外部引擎没有 dispatch_task 工具，通过 `g mcp call workbench_dispatch`
         // 调同一个派发实现（dispatchInstruction.js）。不注入的话模型不知道能派/怎么派。
+        // 命令里带上本会话 id：派发后任务跑完会通知并唤醒本会话（与 g ai 同闭环）。
         if (dispatchTask) {
           const externalDispatchPolicy = buildDispatchPolicySection({
             proactive: dispatchProactive,
             locale,
-            toolCmd: EXTERNAL_DISPATCH_CMD,
+            toolCmd: buildExternalDispatchCmd(session.sessionId),
           });
           if (externalDispatchPolicy) {
             promptPrefix = promptPrefix ? `${promptPrefix}\n\n${externalDispatchPolicy}` : externalDispatchPolicy;

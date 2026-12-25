@@ -251,3 +251,27 @@ test('resolveExecutor：显式 > 配置默认 > claude', async () => {
   assert.equal(await resolveExecutor('', { loadConfig: async () => ({ taskExecutor: 'nope' }) }), 'claude');
   assert.equal(await resolveExecutor('', { loadConfig: async () => { throw new Error('读盘炸了'); } }), 'claude');
 });
+
+test('wakeSessionId：真开跑才发 dispatch:wake 事件（外部引擎派发完成后唤醒来源会话）', async () => {
+  const { bus } = await load('src/ui/server/routes/workbench/jobStore.js');
+  const events = [];
+  const onEvent = (e) => { if (e?.event === 'dispatch:wake') events.push(e.payload); };
+  bus.on('event', onEvent);
+  try {
+    const dispatch = makeDispatcher();
+    const res = await dispatch.dispatchInstruction({ text: '外部引擎派活', autoRun: true, wakeSessionId: 'ag-test-1' });
+    assert.equal(res.ran, true);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].taskId, res.task.id);
+    assert.equal(events[0].sessionId, 'ag-test-1');
+    assert.equal(events[0].taskTitle, res.task.title);
+
+    // 只建不跑：不登记唤醒（用户自己点执行时人就在旁边看着）
+    events.length = 0;
+    const res2 = await dispatch.dispatchInstruction({ text: '只建不跑', autoRun: false, wakeSessionId: 'ag-test-1' });
+    assert.equal(res2.ran, false);
+    assert.equal(events.length, 0);
+  } finally {
+    bus.off('event', onEvent);
+  }
+});

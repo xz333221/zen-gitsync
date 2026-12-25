@@ -441,6 +441,31 @@ test('g ai 默认提示词超长截断到 20000(手改配置写爆时兜底)', a
   assert.equal((await readRawConfig()).agentDefaultPrompt.length, 20000)
 })
 
+test('默认主 Agent（agentEngine）: 落盘到顶层、非法值不覆盖、缺省回落 gai', async () => {
+  // 默认值
+  await writeRawConfig({ projects: {} })
+  assert.equal((await loadConfig()).agentEngine, 'gai', '没配过 → 内置 g ai')
+
+  // 合法值写顶层（不进项目配置）
+  await saveConfig({ defaultCommitMessage: 'test', agentEngine: 'claude' })
+  assert.equal((await readRawConfig()).agentEngine, 'claude')
+  assert.equal((await loadConfig()).agentEngine, 'claude')
+
+  // 大小写 / 空白归一
+  await saveConfig({ defaultCommitMessage: 'test', agentEngine: '  Codex ' })
+  assert.equal((await readRawConfig()).agentEngine, 'codex')
+
+  // 非法值（含 peer 动态引擎）不覆盖磁盘上的合法值
+  for (const bad of ['peer:other-machine', 'nope', 42, {}, true]) {
+    await saveConfig({ defaultCommitMessage: 'test', agentEngine: bad })
+    assert.equal((await readRawConfig()).agentEngine, 'codex', `非法值不该落盘: ${JSON.stringify(bad)}`)
+  }
+
+  // 手改配置写成非法值 → 读取时回落 gai
+  await writeRawConfig({ projects: {}, agentEngine: 'garbage' })
+  assert.equal((await loadConfig()).agentEngine, 'gai')
+})
+
 // src/ui/server 是 `import config from '../../config.js'`，拿的是**默认导出的对象字面量**；
 test('默认导出对象必须包含路由要用的规范化函数（漏加 = undefined 调用 → 路由 500）', () => {
   // 只在命名导出里加函数是不够的。2026-09-29 加提示音开关时正是漏了这一步：
@@ -450,6 +475,7 @@ test('默认导出对象必须包含路由要用的规范化函数（漏加 = un
   for (const name of [
     'normalizeAiMaxToolIterations',
     'normalizeTaskExecutor',
+    'normalizeAgentEngineSetting',
     'normalizeNotifySwitch',
     'normalizeAgentPresetPrompts',
     'normalizeAgentPresetPromptsByView',

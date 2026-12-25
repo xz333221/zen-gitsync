@@ -20,7 +20,7 @@ import { useConfigStore } from '@/stores/configStore'
 import { useAgentActivityStore } from '@/stores/agentActivity'
 import { announceAgentQuestion, announceAgentTurn, type AgentTurnKind } from '@/utils/agentTurnNotify'
 import {
-  getSelectedAgentEngine,
+  getStoredAgentEngine,
   setSelectedAgentEngine,
   isAgentEngineId,
   isPeerEngineId,
@@ -576,14 +576,25 @@ export function useAgentChat() {
   const SESSION_SEARCH_DEBOUNCE_MS = 220
 
   // ── 引擎选择 ──────────────────────────────────────────────
-  // `pendingEngine` 是"下一次新建会话用哪个引擎"，记在 localStorage（同工作台的临时切换口径）。
+  // `pendingEngine` 是"下一次新建会话用哪个引擎"：本机面板里选过就优先用它（localStorage），
+  // 没选过则用「设置 → 默认主 Agent」（configStore.agentEngine，服务端 config.json 的 agentEngine）。
   // 已有会话**不用它** —— 引擎在会话建立时锁死，服务端也会拦中途切换（ENGINE_LOCKED）。
-  const pendingEngine = ref<AgentEngineId>(getSelectedAgentEngine())
+  const initialEngine = getStoredAgentEngine()
+    ?? (isAgentEngineId(configStore.agentEngine) ? configStore.agentEngine : 'gai')
+  const pendingEngine = ref<AgentEngineId>(initialEngine)
   function pickEngine(id: AgentEngineId) {
     if (!isAgentEngineId(id)) return
     pendingEngine.value = id
     setSelectedAgentEngine(id)
   }
+  // 在「设置 → 默认主 Agent」里改了全局默认 → 面板里"新建会话使用的引擎"立刻跟着走，
+  // 同时更新本机覆盖，免得刷新后被旧 localStorage 值顶回去。
+  watch(() => configStore.agentEngine, (engine) => {
+    if (!isAgentEngineId(engine)) return
+    if (pendingEngine.value === engine) return
+    pendingEngine.value = engine
+    setSelectedAgentEngine(engine)
+  })
 
   // 打开过的会话的运行时状态，按 key（真实 sessionId / 未落盘时的本地临时 key）索引
   const runs = reactive(new Map<string, SessionRun>())

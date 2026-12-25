@@ -99,6 +99,18 @@ export function normalizeTaskExecutor(value) {
 }
 
 /**
+ * 规范化「默认主 Agent 引擎」（新建智能体会话使用）：'gai'（内置）或 9 家外部 CLI。
+ * 非静态引擎（如 `peer:<id>`）不接收——对端清单是运行期动态的，不能固化进配置。
+ * 非法 / 缺省返回 null（交给调用方取默认），语义与 normalizeTaskExecutor 一致。
+ */
+export function normalizeAgentEngineSetting(value) {
+  if (typeof value !== 'string') return null;
+  const v = value.trim().toLowerCase();
+  if (v === 'gai') return 'gai';
+  return normalizeTaskExecutor(v);
+}
+
+/**
  * 解析请求上下文预算的 token 值（2026-10-07 字符口径 → token 口径）。
  *
  * 新字段 `aiMaxRequestTokens` 优先；读不到才从**旧字段** `aiMaxRequestChars`
@@ -528,6 +540,9 @@ const defaultConfig = {
   // 决定「执行任务 / 执行子任务 / 从此处开始 / 简单任务续聊」这条链路
   // 默认 spawn 哪个本地 CLI；执行入口可以按次覆盖（见 workbench 执行路由）。
   taskExecutor: 'claude',
+  // 默认主 Agent 引擎（新建智能体会话使用）：'gai' 内置 | TASK_EXECUTORS 里的外部 CLI。
+  // 只在「智能体视图 → 设置」里改；已建立的会话仍按自己的 engine 锁定，可随时新建会话套用默认值。
+  agentEngine: 'gai',
   // Worktree 隔离的**全局总开关**（2026-11-27，默认开）：工作台任务执行时是否
   // 允许进独立工作树。关掉后所有任务直接在项目目录执行，任务上的三态开关
   // （task.worktree）随之失效 —— 唯一的例外是已有 worktree 的**续聊轮**仍按
@@ -925,6 +940,7 @@ async function loadConfig() {
         ?? defaultConfig.aiMaxToolIterations,
       aiMaxRequestTokens: resolveRequestTokens(raw),
       taskExecutor: normalizeTaskExecutor(raw.taskExecutor) ?? defaultConfig.taskExecutor,
+      agentEngine: normalizeAgentEngineSetting(raw.agentEngine) ?? defaultConfig.agentEngine,
       agentPresetPrompts: normalizeAgentPresetPrompts(raw.agentPresetPrompts)
         ?? defaultConfig.agentPresetPrompts,
       agentPresetPromptsByView: normalizeAgentPresetPromptsByView(raw.agentPresetPromptsByView)
@@ -960,6 +976,8 @@ async function loadConfig() {
       ?? defaultConfig.aiMaxToolIterations,
     aiMaxRequestTokens: resolveRequestTokens(raw),
     taskExecutor: normalizeTaskExecutor(raw?.taskExecutor) ?? defaultConfig.taskExecutor,
+    // 默认主 Agent：同 taskExecutor，全局配置始终取顶层（防旧项目级值覆盖）；非法值回落内置 g ai
+    agentEngine: normalizeAgentEngineSetting(raw?.agentEngine) ?? defaultConfig.agentEngine,
     // 同 taskExecutor：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     agentPresetPrompts: normalizeAgentPresetPrompts(raw?.agentPresetPrompts)
       ?? defaultConfig.agentPresetPrompts,
@@ -1034,7 +1052,7 @@ async function saveConfig(config) {
   // 解构出来，否则它会跟着 ...projectConfig 被写进**项目配置**里 —— 全局设置漏进
   // 项目级是这一族键最容易踩的坑。解构出来本身不写回顶层（它已不再被任何地方读取）。
   const {
-    theme, locale, models, modelsSeeded, ui, aiMaxToolIterations, aiMaxRequestTokens, taskExecutor,
+    theme, locale, models, modelsSeeded, ui, aiMaxToolIterations, aiMaxRequestTokens, taskExecutor, agentEngine,
     agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, agentPresetMode, aiMergeTurnTimeline, webSearch, worktreeIsolation,
     startupPortMode, startupPortMin, startupPortMax,
     notifyOnTaskDone: legacyNotifyOnTaskDone,
@@ -1076,6 +1094,11 @@ async function saveConfig(config) {
   const normalizedExecutor = normalizeTaskExecutor(taskExecutor);
   if (normalizedExecutor !== null) {
     raw.taskExecutor = normalizedExecutor;
+  }
+  // 默认主 Agent 引擎同属全局设置：白名单外的值不落盘（保留磁盘旧值）
+  const normalizedAgentEngine = normalizeAgentEngineSetting(agentEngine);
+  if (normalizedAgentEngine !== null) {
+    raw.agentEngine = normalizedAgentEngine;
   }
   // 三个提示通道开关同属全局设置：非布尔值不落盘(保留磁盘旧值)。
   // 各自独立 —— 写其中一个绝不顺带改动另外两个。
@@ -1344,6 +1367,8 @@ export default {
   AI_MAX_TOOL_ITERATIONS_MAX,
   // 工作台任务执行器规范化(GUI 保存前也要用,见 /api/config/save-general-settings)
   normalizeTaskExecutor,
+  // 默认主 Agent 引擎规范化(见 /api/config/save-ai-settings)
+  normalizeAgentEngineSetting,
   TASK_EXECUTORS,
   // 任务/对话结束提示三个通道的开关规范化(同上)。
   // ⚠️ 新增规范化函数务必同步加进这个对象字面量 —— server 侧

@@ -35,6 +35,7 @@ import { ArrowUp, ArrowDown, X as Close, Plus } from 'kubai-icons-vue/line'
 import { useConfigStore } from '@/stores/configStore'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import { TASK_EXECUTOR_OPTIONS, taskExecutorName, type TaskExecutorId } from '@/utils/taskExecutor'
+import { AGENT_ENGINE_OPTIONS, isAgentEngineId, type AgentEngineId } from '@/utils/agentEngine'
 import TaskExecutorIcon from '@components/TaskExecutorIcon.vue'
 
 const configStore = useConfigStore()
@@ -71,6 +72,20 @@ function toggleProactive(value: boolean) {
   void configStore.saveDispatchSettings({ agentProactiveDispatch: value })
 }
 
+/** 静态可选引擎（不含跨机器 peer —— 对端清单是运行期动态的，不能当全局默认） */
+const defaultEngineOptions = computed(() => AGENT_ENGINE_OPTIONS
+  .filter(o => o.id === 'gai' || !String(o.id).startsWith('peer:')) as Array<{ id: 'gai' | TaskExecutorId; name: string }>)
+
+function isEngineMissing(id: 'gai' | TaskExecutorId): boolean {
+  return id !== 'gai' && availability.value[id] === false
+}
+
+/** 默认主 Agent（新建会话使用）：写入 config.json 的 agentEngine；面板的新建会话默认值会同步跟着变 */
+async function pickDefaultEngine(value: unknown) {
+  if (typeof value !== 'string' || !isAgentEngineId(value)) return
+  await configStore.saveAiSettings({ agentEngine: value as AgentEngineId })
+}
+
 /** 只读展示用：链尾那句"当前会用 xxx" */
 const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 </script>
@@ -83,6 +98,39 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
         {{ $t('@AGENT:g ai 可以把活派给本地 CLI 执行器去做 —— 它们的 token 通常比主 agent 便宜。') }}
       </p>
     </header>
+
+    <!-- ⓪ 默认主 Agent：新建智能体会话使用哪个引擎（写 config.json 的 agentEngine） -->
+    <div class="dps__block">
+      <div class="dps__block-head">
+        <span class="dps__row-name">{{ $t('@AGENT:默认主 Agent') }}</span>
+        <span class="dps__target">{{ $t('@AGENT:新建会话使用') }}</span>
+      </div>
+      <div class="dps__engine">
+        <el-select
+          :model-value="configStore.agentEngine"
+          class="dps__engine-select"
+          :aria-label="$t('@AGENT:默认主 Agent')"
+          @update:model-value="pickDefaultEngine"
+        >
+          <el-option
+            v-for="opt in defaultEngineOptions"
+            :key="opt.id"
+            :label="opt.name"
+            :value="opt.id"
+          >
+            <span class="dps__engine-opt">
+              <span>{{ opt.name }}</span>
+              <span v-if="isEngineMissing(opt.id)" class="dps__missing">
+                {{ $t('@42BB9:未安装') }}
+              </span>
+            </span>
+          </el-option>
+        </el-select>
+        <span class="dps__row-hint">
+          {{ $t('@AGENT:主 Agent 用哪个引擎跑对话；改完新建会话生效，已建立的会话保持不变。') }}
+        </span>
+      </div>
+    </div>
 
     <!-- ① 主动派活 -->
     <div class="dps__row dps__row--switch">
@@ -276,6 +324,24 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 .dps__block {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+.dps__engine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.dps__engine-select {
+  width: 200px;
+  flex-shrink: 0;
+}
+
+.dps__engine-opt {
+  display: flex;
+  align-items: center;
   gap: 8px;
 }
 

@@ -266,6 +266,18 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
       }).catch(err => {
         publish('task:error', { taskId: task.id, error: err.message });
       });
+      // 唤醒登记：调用方（外部引擎经 MCP workbench_dispatch）带了来源会话 id 时，
+      // 发一条事件让 agentRoutes 的 dispatchWatch 盯住这条任务；跑完会通知并唤醒该会话。
+      // 只建不跑（autoRun=false）的任务不登记 —— 用户自己点执行时人就在旁边看着。
+      const wakeSessionId = typeof payload.wakeSessionId === 'string' ? payload.wakeSessionId.trim() : '';
+      if (wakeSessionId) {
+        publish('dispatch:wake', {
+          taskId: task.id,
+          sessionId: wakeSessionId,
+          taskTitle: task.title,
+          projectPath: targetPath,
+        });
+      }
     }
 
     // executor 一并回给调用方：HTTP 响应与 dispatch_task 的结果文案都要说清"这条任务

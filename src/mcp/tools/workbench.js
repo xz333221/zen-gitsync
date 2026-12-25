@@ -291,6 +291,7 @@ export const workbenchTools = [
         executor: { type: 'string', description: '可选,指定执行器(claude / codex / opencode / codebuddy / gai)' },
         auto_run: { type: 'boolean', description: '是否建完就立刻执行,默认跟随控制台设置' },
         use_default_prompt: { type: 'boolean', description: '是否拼上项目预设提示词,默认跟随控制台设置' },
+        session_id: { type: 'string', description: '可选:来源会话 id(在 zen-gitsync 智能体会话里调用时传入;提示词里会给)。任务跑完会把结果通知回这条会话并唤醒它汇报' },
       },
       required: ['text'],
     },
@@ -309,6 +310,9 @@ export const workbenchTools = [
       // 与 tools.js 的 toolDispatchTask 同一口径:只有显式 false 才改变默认
       if (args?.auto_run === false) body.autoRun = false;
       if (args?.use_default_prompt === false) body.useDefaultPrompt = false;
+      // 来源会话 id 只接受简单字符集(会话 id 形如 ag-xxxx),脏值不给转发
+      const sessionId = asString(args?.session_id).trim();
+      if (/^[\w.-]+$/.test(sessionId)) body.wakeSessionId = sessionId;
 
       const res = await liveFetch(instance.url, '/api/workbench/orchestrator/dispatch', { method: 'POST', body, timeoutMs: 30_000 });
       if (!res.ok || !res.payload) {

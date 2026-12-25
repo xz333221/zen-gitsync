@@ -89,13 +89,18 @@ export function isExternalAgentEngine(id?: string | null): id is TaskExecutorId 
   return isTaskExecutorId(id)
 }
 
-/** 读上次选的引擎（只影响**新建会话**的默认值）；没有/损坏时回落 g ai */
-export function getSelectedAgentEngine(): AgentEngineId {
+/** 读上次在面板里选的引擎（只影响**新建会话**的默认值）；没存过/损坏返回 null */
+export function getStoredAgentEngine(): AgentEngineId | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (isAgentEngineId(raw)) return raw
   } catch { /* localStorage 不可用（隐私模式等） */ }
-  return 'gai'
+  return null
+}
+
+/** 读上次选的引擎；没有/损坏时回落内置 g ai */
+export function getSelectedAgentEngine(): AgentEngineId {
+  return getStoredAgentEngine() ?? 'gai'
 }
 
 export function setSelectedAgentEngine(value: AgentEngineId): void {

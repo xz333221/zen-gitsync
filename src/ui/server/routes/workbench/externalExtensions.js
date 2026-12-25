@@ -41,6 +41,20 @@ export const INSTALL_TARGETS = TARGETS.filter(t => t.id !== 'zen').map(t => t.id
 export const EXTERNAL_DISPATCH_CMD = 'g mcp call workbench_dispatch \'{"text":"..."}\'';
 
 /**
+ * 带来源会话 id 的派发命令：多带一个 `session_id`，任务跑完后 dispatchWatch 会
+ * 唤醒这条会话汇报（外部引擎与 g ai 的 dispatch_task 同闭环）。
+ * sessionId 只接受简单字符集（会话 id 形如 ag-xxxx），不合法就退回不带 id 的基础命令。
+ *
+ * @param {string} [sessionId]
+ * @returns {string}
+ */
+export function buildExternalDispatchCmd(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!/^[\w.-]+$/.test(sid)) return EXTERNAL_DISPATCH_CMD;
+  return `g mcp call workbench_dispatch '{"text":"...","session_id":"${sid}"}'`;
+}
+
+/**
  * 把 extensions.mcp 的连接对象归一成提示词要显示的列表项（纯函数，便于单测）。
  *
  * @param {object} extensions - AgentExtensions 实例（或同形状的测试桩）
@@ -125,4 +139,4 @@ export function buildExternalExtensionSection({
     + `用 \`g mcp install --list\` 看状态。可用 target：${targets}。`;
 }
 
-export default { buildExternalExtensionSection, summarizeMcpServers, INSTALL_TARGETS };
+export default { buildExternalExtensionSection, summarizeMcpServers, INSTALL_TARGETS, EXTERNAL_DISPATCH_CMD, buildExternalDispatchCmd };

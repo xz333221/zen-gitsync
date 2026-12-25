@@ -315,3 +315,57 @@ describe('configStore 派发设置', () => {
     expect(store.ui.agentProactiveDispatch).toBe(false)
   })
 })
+
+describe('configStore 默认主 Agent（agentEngine）', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  function stubFetch(configData: Record<string, unknown>, saveReply: Record<string, unknown> = { success: true }) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/config/getConfig') {
+        return new Response(JSON.stringify({ currentDirectory: 'C:/repo-a', ...configData }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify(saveReply), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+  }
+
+  test('加载：取 configData.agentEngine；缺省或非法保持默认 gai', async () => {
+    stubFetch({ agentEngine: 'claude' })
+    const store = useConfigStore()
+    await store.loadConfig()
+    expect(store.agentEngine).toBe('claude')
+
+    setActivePinia(createPinia())
+    stubFetch({})
+    const store2 = useConfigStore()
+    await store2.loadConfig()
+    expect(store2.agentEngine).toBe('gai')
+
+    setActivePinia(createPinia())
+    stubFetch({ agentEngine: 'not-an-engine' })
+    const store3 = useConfigStore()
+    await store3.loadConfig()
+    expect(store3.agentEngine).toBe('gai')
+  })
+
+  test('保存：saveAiSettings({ agentEngine }) 走 save-ai-settings，值以回执为准', async () => {
+    stubFetch({}, { success: true, agentEngine: 'codex' })
+    const store = useConfigStore()
+    await store.loadConfig()
+    vi.mocked(fetch).mockClear()
+    vi.mocked(fetch).mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url === '/api/config/save-ai-settings') {
+        return new Response(JSON.stringify({ success: true, agentEngine: 'codex' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ currentDirectory: 'C:/repo-a' }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const ok = await store.saveAiSettings({ agentEngine: 'codex' })
+    expect(ok).toBe(true)
+    const call = vi.mocked(fetch).mock.calls.find(c => c[0] === '/api/config/save-ai-settings')
+    expect(call).toBeTruthy()
+    expect(JSON.parse(String(call![1]?.body))).toEqual({ agentEngine: 'codex' })
+    expect(store.agentEngine).toBe('codex')
+  })
+})

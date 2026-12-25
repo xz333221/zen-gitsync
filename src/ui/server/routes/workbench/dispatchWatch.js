@@ -157,6 +157,8 @@ export function buildWakeMessage(entry, job, { outputTailChars = 1500 } = {}) {
  *        消息抢占掐断这一轮的通道，onAbandon 是宽限兜底强制放闸的标志，stage 见 WAKE_TURN_STAGE。
  * @param {(id: string, token?: object) => boolean} deps.releaseTurn  sessionGate.releaseSession
  * @param {Function} deps.runTurn                                     runAgentTurn（测试注入替身）
+ * @param {Function} [deps.runExternalTurn]  外部 CLI 引擎的回合执行器（runExternalTurn）。会话 engine 是外部 CLI 时用它代替 runTurn
+ * @param {(engine: string) => boolean} [deps.isExternalEngine]  判会话引擎是否外部 CLI（claude/codex/opencode/...）
  * @param {() => Promise<{model:string,name:string,...}>} deps.resolveTurnModel
  * @param {(entry: object) => object|Promise<object>} [deps.buildTurnExtras]
  *        唤醒轮的附加注入（listProjects / dispatchTask / taskStatus / 上下文快照…），
@@ -176,6 +178,8 @@ export function createDispatchWatch({
   acquireTurn,
   releaseTurn,
   runTurn,
+  runExternalTurn,
+  isExternalEngine,
   resolveTurnModel,
   buildTurnExtras,
   logger = defaultLogger,
@@ -385,8 +389,16 @@ export function createDispatchWatch({
     const alreadyNotified = session.messages.some(m => m?.role === 'user'
       && typeof m.content === 'string' && m.content.includes(`taskId=${entry.taskId}`));
 
-    const model = await resolveTurnModel();
-    session.model = `${model.model || ''} (${model.name || ''})`;
+    // 外部 CLI 引擎的会话：唤醒走它自己的 CLI（--resume 等续聊），不能跑内置 g ai 循环
+    // （那会把 g ai 的循环跑进外部会话、还误要求配 g ai 模型）。模型信息也不覆盖。
+    const external = typeof isExternalEngine === 'function'
+      && isExternalEngine(session.engine)
+      && typeof runExternalTurn === 'function';
+    let model = null;
+    if (!external) {
+      model = await resolveTurnModel();
+      session.model = `${model.model || ''} (${model.name || ''})`;
+    }
 
     const timeoutId = setTimeout(() => {
       try { abortController.abort(); } catch { /* 已 aborted */ }
@@ -405,33 +417,59 @@ export function createDispatchWatch({
     }, checkpointMs) : null;
     let result = null;
     try {
-      const extras = typeof buildTurnExtras === 'function'
-        ? (await buildTurnExtras(entry) || {})
-        : {};
-      result = await runTurn({
-        session,
-        model,
-        userMessage: alreadyNotified ? '' : buildWakeMessage(entry, job),
-        resume: alreadyNotified,
-        cwd: session.cwd || entry.projectPath || '',
-        locale: 'zh',
-        signal: abortController.signal,
-        // 没有人看这条 SSE：send 原先是个空函数，runAgentTurn 的 error / done 全被
-        // 丢进黑洞（失败时连一行日志都不剩）。至少把错误接到日志上，便于定因。
-        send: (ev) => {
-          if (ev && ev.type === 'error') {
-            logger.warn(`[dispatch-watch] 唤醒轮报错(${entry.sessionId}, taskId=${entry.taskId}): ${ev.error}`);
-          }
-        },
-        onChild: () => {},
-        // 无人值守：唤醒轮没有 SSE 观众在等回答，ask_user 挂起只会白等满 15 分钟
-        askUser: async () => '（这是任务完成通知触发的自动汇报，当前没有人在实时回答。）'
-          + '请基于已有信息自行判断并继续；如果这一步必须由人决定，跳过它，'
-          + '并在最终答复里说明需要用户确认什么。',
-        // 让它把这轮的异常收尾写进历史（见 agentChat.js 各出口的 unattended 分支）
-        unattended: true,
-        ...extras,
-      });
+      if (external) {
+        // 外部 CLI 引擎：没有 SSE 观众，错误靠 send('error') 事件收集；启动失败 / 协议报错
+        // runExternalTurn 不会抛而是 send error 后返回，这里翻成可补跑的 failed 状态。
+        let turnError = '';
+        const extResult = await runExternalTurn({
+          session,
+          engine: session.engine,
+          // 外部引擎靠自己的续聊 id 续上下文；补跑时只发一句短的继续指令，不重复贴通知
+          userMessage: alreadyNotified
+            ? '（续上一条任务完成通知）请继续汇报刚才那个任务的执行结果。'
+            : buildWakeMessage(entry, job),
+          cwd: session.cwd || entry.projectPath || '',
+          signal: abortController.signal,
+          send: (ev) => {
+            if (ev && ev.type === 'error') {
+              turnError = String(ev.error || 'error');
+              logger.warn(`[dispatch-watch] 唤醒轮报错(${entry.sessionId}, taskId=${entry.taskId}): ${ev.error}`);
+            }
+          },
+          onChild: () => {},
+        });
+        result = extResult?.aborted
+          ? { failed: 'aborted' }
+          : (turnError ? { failed: 'request', error: turnError } : null);
+      } else {
+        const extras = typeof buildTurnExtras === 'function'
+          ? (await buildTurnExtras(entry) || {})
+          : {};
+        result = await runTurn({
+          session,
+          model,
+          userMessage: alreadyNotified ? '' : buildWakeMessage(entry, job),
+          resume: alreadyNotified,
+          cwd: session.cwd || entry.projectPath || '',
+          locale: 'zh',
+          signal: abortController.signal,
+          // 没有人看这条 SSE：send 原先是个空函数，runAgentTurn 的 error / done 全被
+          // 丢进黑洞（失败时连一行日志都不剩）。至少把错误接到日志上，便于定因。
+          send: (ev) => {
+            if (ev && ev.type === 'error') {
+              logger.warn(`[dispatch-watch] 唤醒轮报错(${entry.sessionId}, taskId=${entry.taskId}): ${ev.error}`);
+            }
+          },
+          onChild: () => {},
+          // 无人值守：唤醒轮没有 SSE 观众在等回答，ask_user 挂起只会白等满 15 分钟
+          askUser: async () => '（这是任务完成通知触发的自动汇报，当前没有人在实时回答。）'
+            + '请基于已有信息自行判断并继续；如果这一步必须由人决定，跳过它，'
+            + '并在最终答复里说明需要用户确认什么。',
+          // 让它把这轮的异常收尾写进历史（见 agentChat.js 各出口的 unattended 分支）
+          unattended: true,
+          ...extras,
+        });
+      }
     } catch (err) {
       // 抛错（工具执行异常、依赖装配失败…）也要留痕并落盘：否则外层只会记一行日志，
       // 会话历史仍旧停在半截工具卡上 —— 补跑时也才有"上一轮走到哪"可续。

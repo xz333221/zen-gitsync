@@ -2138,6 +2138,8 @@ export function registerWorkbenchRoutes({
       executor: req.body?.executor,
       imageText: req.body?.imageText,
       attachments: req.body?.attachments,
+      // 外部引擎经 MCP 派发时带上来源会话 id → 任务跑完 dispatchWatch 唤醒该会话汇报
+      wakeSessionId: req.body?.wakeSessionId,
     });
     res.json({ success: true, ...result });
   }));

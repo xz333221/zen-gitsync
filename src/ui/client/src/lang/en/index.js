@@ -2864,6 +2864,9 @@ export default {
   // @AGENT: file end (追加: 复制会话)
   // @AGENT: 设置 Tab · 派发设置（DispatchSettings.vue）
   '@AGENT:派发设置': 'Dispatch settings',
+  '@AGENT:默认主 Agent': 'Default main agent',
+  '@AGENT:新建会话使用': 'Used for new sessions',
+  '@AGENT:主 Agent 用哪个引擎跑对话；改完新建会话生效，已建立的会话保持不变。': 'Which engine runs the main agent conversation. Applies to new sessions; existing sessions stay as they are.',
   '@AGENT:g ai 可以把活派给本地 CLI 执行器去做 —— 它们的 token 通常比主 agent 便宜。': "g ai can hand work to local CLI executors — their tokens are usually cheaper than the main agent's.",
   '@AGENT:让 g ai 主动派活': 'Let g ai dispatch work proactively',
   '@AGENT:遇到要改多个文件、跑构建测试这类活，它直接派出去，不再自己从头做；问答与单文件小改仍自己做。': 'For multi-file edits or build/test runs it dispatches instead of doing the work from scratch; Q&A and small single-file edits it still does itself.',

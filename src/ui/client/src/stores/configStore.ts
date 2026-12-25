@@ -20,6 +20,7 @@ import { ElMessage } from 'element-plus'
 import type { SupportLocale } from '@/locales'
 import { setLocale } from '@/locales'
 import { isTaskExecutorId, normalizeExecutorPriority, type TaskExecutorId } from '@/utils/taskExecutor'
+import { isAgentEngineId, type AgentEngineId } from '@/utils/agentEngine'
 import type { AgentPresetPrompt, AgentPresetsByView } from '@/utils/agentPresets'
 import { AGENT_PRESET_VIEW_IDS } from '@/utils/agentPresets'
 import { useLocaleStore } from './localeStore'
@@ -261,6 +262,10 @@ export const useConfigStore = defineStore('config', () => {
   // 只在「设置 → 通用设置 → 任务执行器」里改。执行入口旁的临时切换记在 ui.lastTaskExecutor，
   // 两者分开存 —— 前者是"配好的默认"，后者是"上次用的"，互相覆盖就没有各自的意义了。
   const taskExecutor = ref<TaskExecutorId>('claude')
+  // 默认主 Agent 引擎（全局配置，跨项目共享）：新建智能体会话使用的引擎。
+  // 'gai' 内置 | 外部 CLI id（claude/codex/opencode/...）；默认与 src/config.js 一致：gai。
+  // 与「面板里上次选的引擎」(localStorage) 分开：那是本机覆盖，这里是全局默认。
+  const agentEngine = ref<AgentEngineId>('gai')
   // GUI 启动端口策略（全局配置，下次启动 g ui 生效；默认值与 src/config.js 一致：
   // sequential + 4000-6000 含两端。默认顺序起端口 → 端口稳定，浏览器通知授权不会每次重弹）
   const startupPortMode = ref<'sequential' | 'random'>('sequential')
@@ -694,6 +699,10 @@ export const useConfigStore = defineStore('config', () => {
       // 加载工作台任务执行器默认值（后端已规范化为 claude | opencode | codex）
       if (isTaskExecutorId(configData.taskExecutor)) {
         taskExecutor.value = configData.taskExecutor
+      }
+      // 加载默认主 Agent 引擎（后端已规范化为 gai | 外部 CLI；老配置缺字段 → 保持默认 gai）
+      if (isAgentEngineId(configData.agentEngine)) {
+        agentEngine.value = configData.agentEngine as AgentEngineId
       }
       // 加载启动端口策略（后端已规范化；老配置缺字段 → 保留默认 sequential 4000-6000）
       if (configData.startupPortMode === 'sequential' || configData.startupPortMode === 'random') {
@@ -1785,7 +1794,7 @@ export const useConfigStore = defineStore('config', () => {
 
   // 保存 AI 智能体运行时设置（单轮最大工具调用次数 / 单轮请求上下文预算 / 预设提示词 /
   // g ai 默认提示词 / 时间线合并）。各键可选：只传要改的那个，其它不动（后端同样"没传的不动"）。
-  async function saveAiSettings(settings: { aiMaxToolIterations?: number; aiMaxRequestTokens?: number; aiMergeTurnTimeline?: boolean; agentPresetPrompts?: AgentPresetPrompt[]; agentPresetPromptsByView?: AgentPresetsByView; agentDefaultPrompt?: string; agentPresetMode?: 'default' | 'ai' }): Promise<boolean> {
+  async function saveAiSettings(settings: { aiMaxToolIterations?: number; aiMaxRequestTokens?: number; aiMergeTurnTimeline?: boolean; agentPresetPrompts?: AgentPresetPrompt[]; agentPresetPromptsByView?: AgentPresetsByView; agentDefaultPrompt?: string; agentPresetMode?: 'default' | 'ai'; agentEngine?: AgentEngineId }): Promise<boolean> {
     try {
       const response = await fetch('/api/config/save-ai-settings', {
         method: 'POST',
@@ -1803,6 +1812,8 @@ export const useConfigStore = defineStore('config', () => {
           ...(settings.agentDefaultPrompt !== undefined ? { agentDefaultPrompt: settings.agentDefaultPrompt } : {}),
           // 预设提示词来源：两个值都发（default 也是有效值）
           ...(settings.agentPresetMode !== undefined ? { agentPresetMode: settings.agentPresetMode } : {}),
+          // 默认主 Agent 引擎
+          ...(settings.agentEngine !== undefined ? { agentEngine: settings.agentEngine } : {}),
         })
       })
       const result = await response.json()
@@ -1843,6 +1854,10 @@ export const useConfigStore = defineStore('config', () => {
         }
         if (result.agentPresetMode === 'ai' || result.agentPresetMode === 'default') {
           agentPresetMode.value = result.agentPresetMode
+        }
+        // 默认主 Agent 以回执为准（后端归一化后的值）
+        if (isAgentEngineId(result.agentEngine)) {
+          agentEngine.value = result.agentEngine as AgentEngineId
         }
         return true
       } else {
@@ -1987,6 +2002,7 @@ export const useConfigStore = defineStore('config', () => {
     agentPresetPromptsByView,
     agentDefaultPrompt,
     agentPresetMode,
+    agentEngine,
     webSearch,
     aiRequestBudget,
     taskExecutor,

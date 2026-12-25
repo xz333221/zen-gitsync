@@ -17,7 +17,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { buildExternalExtensionSection, summarizeMcpServers, INSTALL_TARGETS, EXTERNAL_DISPATCH_CMD } from './externalExtensions.js';
+import { ALL_TOOLS } from '../../../../mcp/tools/index.js';
+import { buildExternalExtensionSection, summarizeMcpServers, INSTALL_TARGETS, EXTERNAL_DISPATCH_CMD, buildExternalDispatchCmd } from './externalExtensions.js';
 
 const skills = [
   { id: 'pdf', name: 'pdf', description: '处理 PDF', file: 'C:/skills/pdf/SKILL.md', scope: 'global' },
@@ -91,7 +92,25 @@ test('源码守卫：agentRoutes 的外部引擎分支确实拼进了扩展块�
   assert.match(src, /mcpServers:\s*summarizeMcpServers\(extensions\)/);
   // 两段都必须真的落到 promptPrefix 上（只 import 不拼 = 模型永远看不到）
   assert.match(src, /promptPrefix = promptPrefix \? `\$\{promptPrefix\}\\n\\n\$\{extensionBlock\}` : extensionBlock/);
-  assert.match(src, /toolCmd:\s*EXTERNAL_DISPATCH_CMD/);
+  assert.match(src, /toolCmd:\s*buildExternalDispatchCmd\(session\.sessionId\)/);
   // 命令本身指向真实存在的 MCP 工具（拼写漂了模型会调一个不存在的名字）
   assert.match(EXTERNAL_DISPATCH_CMD, /^g mcp call workbench_dispatch '.*text.*'$/);
+});
+
+test('buildExternalDispatchCmd: 带合法会话 id 时写进 session_id（醒来要认会话）；非法值退回基础命令', () => {
+  const cmd = buildExternalDispatchCmd('ag-mvzh17c0-kb8ihnqm');
+  assert.ok(cmd.includes('"session_id":"ag-mvzh17c0-kb8ihnqm"'), cmd);
+  assert.ok(cmd.includes('"text"'), '不能丢掉 text 字段');
+  assert.match(cmd, /^g mcp call workbench_dispatch '\{.*\}'$/);
+
+  // 空 / 非法字符 / 注入尝试 → 退回不带 id 的命令，不把脏值拼进 shell 片段
+  assert.equal(buildExternalDispatchCmd(''), EXTERNAL_DISPATCH_CMD);
+  assert.equal(buildExternalDispatchCmd('ag-1"; rm -rf /'), EXTERNAL_DISPATCH_CMD);
+});
+
+test('workbench_dispatch 工具 schema 暴露 session_id（用注册后的 MCP 工具派发时也能带回来）', () => {
+  const tool = ALL_TOOLS.find(t => t.name === 'workbench_dispatch');
+  assert.ok(tool, '缺少 workbench_dispatch');
+  assert.ok(tool.inputSchema?.properties?.session_id, 'schema 里必须有 session_id');
+  assert.ok(String(tool.description).includes('派发'));
 });

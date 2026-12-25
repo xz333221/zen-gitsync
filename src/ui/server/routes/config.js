@@ -1230,6 +1230,18 @@ export function registerConfigRoutes({
         }
         updates.webSearch = normalized
       }
+      // 默认主 Agent 引擎（新建智能体会话使用）：'gai' 或外部 CLI id。
+      // 非法值整体拒绝（400），回执带回归一化后的落盘值。
+      if (body.agentEngine !== undefined) {
+        const normalized = configManager.normalizeAgentEngineSetting(body.agentEngine)
+        if (normalized === null) {
+          return res.status(400).json({
+            success: false,
+            error: `agentEngine 非法: ${body.agentEngine}`
+          })
+        }
+        updates.agentEngine = normalized
+      }
       if (Object.keys(updates).length === 0) {
         return res.status(400).json({ success: false, error: '缺少可保存的参数' })
       }
