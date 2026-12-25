@@ -622,7 +622,8 @@ async function confirmRemove(p: ProjectSummary) {
 }
 .proj__title {
   margin: 0;
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：面板标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 500;
   color: var(--text-secondary);
   flex: 1;
@@ -933,8 +934,10 @@ async function confirmRemove(p: ProjectSummary) {
   grid-template-columns: minmax(0, 1fr) minmax(44px, auto);
   /* 2026-12-25 间距：行距 2 → 4（名称与相对时间原来只隔 2px）。min-height 同步 +2，
      收起态整行 52 → 54px。 */
+  /* 2026-12-25 字号：名称 13 → 14、相对时间 11 → 12 后一行 19.6 + 4 + 16.8；
+     min-height 38 → 42 保持收起态一行两行文字不挤。 */
   gap: 4px 6px;
-  min-height: 38px;
+  min-height: 42px;
 }
 
 .proj-item:not(.proj-item--all) .proj-item__name {
@@ -973,7 +976,8 @@ async function confirmRemove(p: ProjectSummary) {
 }
 .proj-item.is-active .proj-item__icon { color: var(--color-primary); }
 .proj-item__name {
-  font-size: var(--font-size-mid);
+  /* 2026-12-25 字号阶梯：列表主项 13 → 14 */
+  font-size: var(--font-size-base);
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
@@ -1102,7 +1106,8 @@ async function confirmRemove(p: ProjectSummary) {
   gap: 4px;
   margin-top: 2px;
   min-width: 0;
-  font-size: var(--font-size-xs);
+  /* 2026-12-25 字号阶梯：分支等辅助信息 11 → 12 */
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
 }
 .proj-item__branch {
@@ -1139,7 +1144,7 @@ async function confirmRemove(p: ProjectSummary) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   font-variant-numeric: tabular-nums;
   transition: opacity var(--transition-fast) var(--ease-custom);
@@ -1168,7 +1173,7 @@ async function confirmRemove(p: ProjectSummary) {
    的 .rp__bar-fill / .rpt__bar-fill）不受影响，--role-*-bar 令牌仍有消费方。 */
 .proj-item__progress-text {
   flex-shrink: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   font-variant-numeric: tabular-nums;
 }
@@ -1218,12 +1223,12 @@ async function confirmRemove(p: ProjectSummary) {
 }
 .proj-empty__title {
   margin: 0 0 4px;
-  font-size: var(--font-size-mid);
+  font-size: var(--font-size-base);
   color: var(--text-secondary);
 }
 .proj-empty__hint {
   margin: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.6;
   color: var(--text-meta);
 }
@@ -1235,7 +1240,7 @@ async function confirmRemove(p: ProjectSummary) {
   background: transparent;
   color: var(--color-primary);
   font-family: inherit;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   cursor: pointer;
 }
 .proj-empty__clear:hover { text-decoration: underline; }

@@ -54,7 +54,10 @@ import CommandConsole from '@components/CommandConsole.vue'
    CustomCommandsPanel 自身是手风琴,折叠后 header 竖条宽度天然窄,
    不折叠时列表项也只占这一列。 */
 .console-view__sidebar {
-  flex: 0 0 260px;
+  /* 2026-12-25 字号阶梯：260 → 280。左栏表单标签/控件字号抬到 12 后，
+     控件列需要 173px 才不折行（原来 175 刚好卡边）；多给 20px 让「提交信息」
+     那两枚单选留在同一行，等效命令留白也更稳。 */
+  flex: 0 0 280px;
   min-width: 180px;
   max-width: 420px;
   height: 100%;

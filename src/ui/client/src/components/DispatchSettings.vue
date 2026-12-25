@@ -214,7 +214,8 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 
 .dps__title {
   margin: 0;
-  font-size: 15px;
+  /* 2026-12-25：15px off-scale → 16（区块标题） */
+  font-size: var(--font-size-md);
   font-weight: 600;
   line-height: 1.4;
   color: var(--text-primary);
@@ -224,7 +225,7 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 .dps__foot,
 .dps__empty {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--text-meta);
 }
@@ -255,14 +256,14 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 }
 
 .dps__row-name {
-  font-size: 13px;
+  font-size: var(--font-size-mid);
   font-weight: 500;
   line-height: 1.45;
   color: var(--text-primary);
 }
 
 .dps__row-hint {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--text-meta);
 }
@@ -288,7 +289,8 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 }
 
 .dps__target {
-  font-size: 11.5px;
+  /* 2026-12-25：11.5px off-scale → 12 */
+  font-size: var(--font-size-sm);
   line-height: 1.6;
   color: var(--text-meta);
   padding: 1px 8px;
@@ -345,7 +347,7 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
   justify-content: center;
   border-radius: 50%;
   background: var(--bg-panel);
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   line-height: 1;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
@@ -358,13 +360,13 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 }
 
 .dps__name {
-  font-size: 13px;
+  font-size: var(--font-size-mid);
   color: var(--text-primary);
   white-space: nowrap;
 }
 
 .dps__model {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -372,7 +374,7 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
 }
 
 .dps__missing {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--role-error-ink, var(--color-danger));
   opacity: 0.85;
   flex-shrink: 0;
@@ -441,7 +443,7 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
   border-radius: var(--radius-lg);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   font-family: inherit;
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom),

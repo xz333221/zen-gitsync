@@ -1281,7 +1281,8 @@ function coverTitle(img: BoardImage): string {
 }
 .kb-col__title {
   margin: 0;
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：看板列标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   letter-spacing: var(--letter-spacing-wide);
   /* 标题吃角色色的 ink（各档都过 AA 4.5:1），不再用中性 secondary ——
@@ -1501,7 +1502,7 @@ function coverTitle(img: BoardImage): string {
    加进去等于把它的尾巴（多半是"0 秒"）洗掉。 */
 .kb-card__spent {
   margin: -2px 0 8px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
   overflow: hidden;
@@ -1707,7 +1708,7 @@ function coverTitle(img: BoardImage): string {
   flex-wrap: wrap;
   gap: 8px;
   margin: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   font-variant-numeric: tabular-nums;
 }
@@ -1732,7 +1733,7 @@ function coverTitle(img: BoardImage): string {
   display: inline-flex;
   align-items: center;
   flex: none;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
 }
 
@@ -1801,7 +1802,7 @@ function coverTitle(img: BoardImage): string {
 
 .kb-card__live-line {
   margin: 4px 0 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.5;
   color: var(--text-meta);
   overflow: hidden;
@@ -2061,7 +2062,7 @@ function coverTitle(img: BoardImage): string {
   padding: 18px 8px;
   margin: 0 2px;
   text-align: center;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   list-style: none;
 }
@@ -2081,7 +2082,7 @@ function coverTitle(img: BoardImage): string {
   gap: 5px;
   width: 100%;
   padding: 5px 10px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 20px;
   color: var(--text-meta);
   background: transparent;
@@ -2127,7 +2128,8 @@ function coverTitle(img: BoardImage): string {
   z-index: 1;
   text-align: left;
   padding: 7px 10px;
-  font-size: var(--font-size-xs);
+  /* 2026-12-25 字号阶梯：表头 11 → 12，与其它页表格表头对齐 */
+  font-size: var(--font-size-sm);
   font-weight: 500;
   color: var(--text-meta);
   background: var(--glass-bg);

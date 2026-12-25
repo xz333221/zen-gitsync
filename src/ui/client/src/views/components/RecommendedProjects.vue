@@ -178,7 +178,8 @@ defineExpose({ reload })
 }
 .pm-rec__title {
   margin: 0;
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：面板/区块标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   color: var(--text-secondary);
   flex: 1;
@@ -192,7 +193,8 @@ defineExpose({ reload })
 /* 搜索框已上移到页头（ProjectManagerView 的 .pm__search），这条带子不再放输入框 */
 .pm-rec__hint {
   margin: 4px 0 8px;
-  font-size: var(--font-size-xs);
+  /* 说明句 11 → 12（11px 只留计数 / 角标） */
+  font-size: var(--font-size-sm);
   line-height: 1.5;
   color: var(--text-meta);
 }
@@ -203,7 +205,7 @@ defineExpose({ reload })
 .pm-rec__state--error .pm-rec__state-text { color: var(--color-danger-dark); }
 .pm-rec__state-text {
   margin: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.6;
   color: var(--text-meta);
   word-break: break-word;
@@ -240,14 +242,15 @@ defineExpose({ reload })
 }
 .pm-rec__name {
   flex-shrink: 0;
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：列表主项 12 → 13 */
+  font-size: var(--font-size-mid);
   color: var(--text-primary);
   white-space: nowrap;
 }
 .pm-rec__path {
   min-width: 0;
   max-width: 320px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   color: var(--text-meta);
   white-space: nowrap;
@@ -258,17 +261,17 @@ defineExpose({ reload })
    现在静息只有主色文字，hover 才浮出一层淡底。 */
 .pm-rec__add {
   flex-shrink: 0;
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  /* 11px 小字压 --bg-subtle，用 --color-primary 只有 3.14:1（浅色）/4.25（深色），
+  /* 小字压 --bg-subtle，用 --color-primary 只有 3.14:1（浅色）/4.25（深色），
      都低于 AA；深一档在浅色下 5.1:1。深色主题另给 --color-primary-light
      （--color-primary-dark 在暗色下没翻转，仍是白底用的 #2563eb）。 */
   color: var(--color-primary-dark);
   font-family: inherit;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   cursor: pointer;
   transition:
     background var(--transition-fast) var(--ease-custom),
@@ -280,7 +283,7 @@ defineExpose({ reload })
 .pm-rec__add:disabled { cursor: default; opacity: var(--disabled-opacity); }
 .pm-rec__added {
   flex-shrink: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   /* 「已添加」是文字：走压暗一档的 success（浅色下 --color-success 只有 2.2:1） */
   color: var(--color-success-dark);
 }

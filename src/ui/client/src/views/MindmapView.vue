@@ -944,7 +944,8 @@ function formatSize(bytes: number): string {
 }
 
 .mm-sidebar-title {
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：侧栏标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   color: var(--text-secondary);
   letter-spacing: 0.5px;
@@ -1035,7 +1036,8 @@ function formatSize(bytes: number): string {
 }
 
 .mm-group-title {
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：分组标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -1064,7 +1066,7 @@ function formatSize(bytes: number): string {
 
 /* 上级目录小字：同名目录也能分辨（完整路径在分组头的 title 里） */
 .mm-group-path {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;
@@ -1121,7 +1123,8 @@ function formatSize(bytes: number): string {
 }
 
 .mm-file-title {
-  font-size: var(--font-size-mid);
+  /* 2026-12-25 字号阶梯：文件主项 13 → 14 */
+  font-size: var(--font-size-base);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -1129,7 +1132,7 @@ function formatSize(bytes: number): string {
 }
 
 .mm-file-meta {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;

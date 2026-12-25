@@ -212,14 +212,15 @@ async function onRemove(p: ProjectSummary) {
 }
 .pm__title {
   margin: 0;
-  font-size: var(--font-size-lg);
+  /* 2026-12-25 字号阶梯：页面标题统一到 xl(20)，不再和卡片标题挤在 16 */
+  font-size: var(--font-size-xl);
   font-weight: 600;
   color: var(--text-primary);
 }
 .pm__count {
   flex: 1;
   min-width: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   font-variant-numeric: tabular-nums;
 }

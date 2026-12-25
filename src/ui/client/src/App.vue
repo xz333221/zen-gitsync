@@ -1378,7 +1378,8 @@ body {
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: var(--font-size-md);
+  /* 2026-12-25 字号阶梯：Tab 16 → 14（Tab 不是标题；同页已有 20px 页面标题） */
+  font-size: var(--font-size-base);
   white-space: nowrap;
   cursor: pointer;
   transition: color var(--transition-fast), background var(--transition-fast);

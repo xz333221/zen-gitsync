@@ -1584,7 +1584,8 @@ function toggleFullscreen() {
 }
 
 .card .log-header h2 {
-  font-size: var(--font-size-base);
+  /* 2026-12-25 字号阶梯：区块 H2 14 → 16 */
+  font-size: var(--font-size-md);
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -1684,7 +1685,8 @@ function toggleFullscreen() {
 :deep(.el-table__header) th {
   font-weight: 600;
   height: 36px;
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：表头 12 → 13，与提交消息 13 对齐、与监控端口表 13 一致 */
+  font-size: var(--font-size-mid);
 }
 
 :deep(.el-table__row) {

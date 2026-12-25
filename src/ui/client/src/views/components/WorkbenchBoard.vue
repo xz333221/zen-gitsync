@@ -1294,14 +1294,15 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
 }
 .board__project-name {
   margin: 0;
-  font-size: var(--font-size-md);
+  /* 2026-12-25 字号阶梯：页面级标题 16 → 20，与项目管理 / 远程仓库 / 监控统一 */
+  font-size: var(--font-size-xl);
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
   flex-shrink: 0;
 }
 .board__project-path {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;

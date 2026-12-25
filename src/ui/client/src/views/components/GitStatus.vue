@@ -1750,7 +1750,8 @@ defineExpose({
   background: var(--tint-primary-08);
   border: 1px solid var(--tint-primary-22);
   border-radius: var(--radius-md);
-  font-size: var(--font-size-xs);
+  /* 2026-12-25 字号阶梯：同步提示句 11 → 12 */
+  font-size: var(--font-size-sm);
   color: var(--color-primary);
   font-weight: 500;
   user-select: none;

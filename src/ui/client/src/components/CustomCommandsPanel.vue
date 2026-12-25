@@ -853,7 +853,8 @@ async function runCommand(cmd: any) {
 }
 
 .panel-title {
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：面板标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -940,7 +941,8 @@ async function runCommand(cmd: any) {
 }
 
 .command-name {
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：命令主项 12 → 13 */
+  font-size: var(--font-size-mid);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -948,7 +950,7 @@ async function runCommand(cmd: any) {
 }
 
 .command-desc {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;
@@ -958,7 +960,7 @@ async function runCommand(cmd: any) {
 
 .command-text {
   font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
 }
 
 /* ── 定时提交区块 ── */
@@ -988,7 +990,8 @@ async function runCommand(cmd: any) {
 }
 
 .schedule-title {
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：区块标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -1015,14 +1018,15 @@ async function runCommand(cmd: any) {
 }
 
 /* 每行 = 固定左列标签 + 控件组。
-   标签列宽 52 + gap 8 = 60px，与 .schedule-cli-hints 的 padding-left 同一口径，
+   标签列宽 64 + gap 8 = 72px（2026-12-25 标签字号 11 → 12 后从 52/60 抬上来，
+   放得下 5 个字的「等效命令行」），与 .schedule-cli-hints 的 padding-left 同口径，
    所有控件都从这一条左边界开始。
    注意这里**不给 .schedule-row 开 flex-wrap**：一旦整行换行，第二行会从 x=0 起
-   （贴着侧栏边），与上一行控件差 60px —— 这就是之前「分钟/复选框掉到第二行、
+   （贴着侧栏边），与上一行控件差 72px —— 这就是之前「分钟/复选框掉到第二行、
    对齐全断」的成因。现在改成让控件组自己换行（.schedule-controls 带 flex-wrap），
-   换行后仍然对齐在 60px 那条线上。
-   ⚠️ 标签字号保持 11px：抬到 12 后「等效命令行」要 60px 宽，标签列随之变宽、
-     控件列从 175 掉到 163 —— 「提交信息」那行两枚单选（92+8+73=173）会再掉一行。 */
+   换行后仍然对齐在 72px 那条线上。
+   侧栏同步 260 → 280（见 ConsoleView）：标签变宽后控件列仍有 184px，
+   「提交信息」两枚单选（92+8+73=173）才留在同一行。 */
 .schedule-row {
   display: flex;
   align-items: flex-start;
@@ -1040,10 +1044,13 @@ async function runCommand(cmd: any) {
 }
 
 .schedule-label {
-  font-size: var(--font-size-xs);
+  /* 2026-12-25 字号阶梯：表单标签 11 → 12；标签列同步 52 → 64（5 字「等效命令行」），
+     控件列起点 60 → 72。为保住控件列宽度（≥173 才不折行），ConsoleView 侧栏
+     260 → 280。 */
+  font-size: var(--font-size-sm);
   color: var(--text-secondary);
   flex-shrink: 0;
-  min-width: 52px;
+  min-width: 64px;
   /* 行盒高度写死成控件高度（--control-height-sm = 24px），
      这样 align-items:flex-start 下标签文字仍然与同行控件垂直居中 ——
      等价命令那行控件更高时，标签留在第一行而不是被拉到中间。 */
@@ -1068,7 +1075,8 @@ async function runCommand(cmd: any) {
 
 /* 控件组的出现压缩了单选项的可用宽度：EP 默认给 .el-radio 30px 右外边距。
    实测两枚（默认提交信息 92px + AI 生成 73px）+ 30px = 195，而控件列只有 175px
-   → 各自掉一行。收到 8px 后 173 ≤ 175，回到同一行。 */
+   → 各自掉一行。收到 8px 后 173 ≤ 175，回到同一行。
+   2026-12-25 侧栏 260 → 280 后控件列 184px，仍满足 173 ≤ 184。 */
 .schedule-section :deep(.el-radio) {
   margin-right: 8px;
 }
@@ -1078,7 +1086,7 @@ async function runCommand(cmd: any) {
 }
 
 .schedule-commit-now :deep(.el-checkbox__label) {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-secondary);
 }
 
@@ -1095,7 +1103,7 @@ async function runCommand(cmd: any) {
 
 .schedule-message-input :deep(.el-input__inner) {
   font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
 }
 
 .schedule-help-icon {
@@ -1121,8 +1129,8 @@ async function runCommand(cmd: any) {
   width: 100%;
   display: flex;
   align-items: flex-start;
-  /* 2026-12-25：这一块的横纵内边距**不能加**：侧栏 260px 里正文刚好 4 行，
-     横向只多 2px（或 gap 2→4）就会多折一行（实测 74 → 92.5），左栏撑到贴底。 */
+  /* 2026-12-25：内边距保持 3/2/3/6 不加 —— 12px 字号后这一块本就折成 5 行；
+     侧栏已 260 → 280，宽度回血但别再吃回去。 */
   gap: 2px;
   padding: 3px 2px 3px 6px;
   background: var(--bg-container);
@@ -1134,7 +1142,7 @@ async function runCommand(cmd: any) {
   flex: 1;
   min-width: 0;
   font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.5;
   color: var(--text-secondary);
   /* 窄侧栏里命令普遍超宽:换行显示完整内容,而不是横向截断 */
@@ -1152,11 +1160,12 @@ async function runCommand(cmd: any) {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding-left: 60px;
+  /* 与 .schedule-row 的标签列同口径：64 + 8 = 72 */
+  padding-left: 72px;
 }
 
 .schedule-cli-hint {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.5;
   color: var(--text-meta);
 }
@@ -1181,7 +1190,7 @@ async function runCommand(cmd: any) {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.6;
   min-width: 0;
 }

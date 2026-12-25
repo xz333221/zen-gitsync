@@ -3109,7 +3109,8 @@ function stopPreviewResize() {
 }
 
 .sidebar-title {
-  font-size: var(--font-size-xs);
+  /* 2026-12-25 字号阶梯：侧栏标题 11 → 12 */
+  font-size: var(--font-size-sm);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3213,8 +3214,9 @@ function stopPreviewResize() {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 2026-12-25 字号阶梯：搜索分区标题 11 → 12 */
   padding: 7px 12px 3px;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--text-meta);
@@ -3224,7 +3226,8 @@ function stopPreviewResize() {
 .search-section-count {
   min-width: 14px;
   padding: 0 4px;
-  font-size: 10px;
+  /* 2026-12-25：10px off-scale → 11（计数角标） */
+  font-size: var(--font-size-xs);
   line-height: 14px;
   text-align: center;
   color: var(--text-meta);
@@ -3234,7 +3237,7 @@ function stopPreviewResize() {
 
 .search-section-note {
   margin-left: auto;
-  font-size: 10px;
+  font-size: var(--font-size-sm);
   font-weight: 400;
   color: var(--text-meta);
 }
@@ -3291,7 +3294,7 @@ function stopPreviewResize() {
 .name-hit-dir {
   flex: 1;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;
@@ -3308,7 +3311,7 @@ function stopPreviewResize() {
   align-items: center;
   gap: 6px;
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
 }
 
@@ -3346,7 +3349,7 @@ function stopPreviewResize() {
 .content-hit-dir {
   flex: 1;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;
@@ -3356,7 +3359,8 @@ function stopPreviewResize() {
 .content-hit-total {
   flex-shrink: 0;
   min-width: 16px;
-  font-size: 10px;
+  /* 2026-12-25：10px off-scale → 11（命中计数角标） */
+  font-size: var(--font-size-xs);
   line-height: 14px;
   text-align: center;
   color: var(--text-meta);
@@ -3377,7 +3381,8 @@ function stopPreviewResize() {
   width: 30px;
   text-align: right;
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 10.5px;
+  /* 2026-12-25：10.5px off-scale → 11（行号） */
+  font-size: var(--font-size-xs);
   color: var(--text-meta);
 }
 
@@ -3385,7 +3390,7 @@ function stopPreviewResize() {
   flex: 1;
   min-width: 0;
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--text-secondary);
   white-space: pre;
   overflow: hidden;
@@ -3572,7 +3577,8 @@ function stopPreviewResize() {
 }
 
 .recent-files-title {
-  font-size: var(--font-size-xs);
+  /* 2026-12-25 字号阶梯：区块标题 11 → 12 */
+  font-size: var(--font-size-sm);
   font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--text-secondary);
@@ -3582,7 +3588,7 @@ function stopPreviewResize() {
 }
 
 .recent-files-count {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--text-meta);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -3670,14 +3676,14 @@ function stopPreviewResize() {
 .recent-file-time {
   flex-shrink: 0;
   color: var(--text-meta);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .recent-file-dir {
   color: var(--text-meta);
-  font-size: 10.5px;
+  font-size: var(--font-size-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4062,7 +4068,7 @@ function stopPreviewResize() {
   flex-shrink: 0;
   padding-top: 1px;
   font-family: monospace;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   font-weight: 700;
   text-align: center;
   color: var(--text-meta);

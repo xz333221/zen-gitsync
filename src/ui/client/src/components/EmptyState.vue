@@ -71,9 +71,9 @@ withDefaults(defineProps<Props>(), {
 
 .empty-state__title {
   margin: 0;
-  /* 14px 是全应用正文字号的天花板（见 docs/ui-audit 的 P2-17）：
-     空态标题停在这里，不再各写各的 13 / 16px */
-  font-size: var(--font-size-base);
+  /* 2026-12-25 字号阶梯：空态标题 14 → 16，与 Git 左栏自绘空态（.empty-text 16）
+     和其它页的 H2 同一档（原来一个 14 一个 16，同一个空态在四处长得不一样）。 */
+  font-size: var(--font-size-md);
   font-weight: 600;
   color: var(--text-secondary);
 }

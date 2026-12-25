@@ -282,7 +282,8 @@ onMounted(() => {
 }
 
 .panel-title {
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：面板标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   color: var(--color-text);
 }
@@ -430,7 +431,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--text-meta);
@@ -467,7 +468,8 @@ onMounted(() => {
 .suggestion-name {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：条目主项 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   line-height: 1.35;
   color: var(--color-text);
@@ -531,7 +533,7 @@ onMounted(() => {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 45%;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   white-space: nowrap;
@@ -544,7 +546,7 @@ onMounted(() => {
   min-width: 0;
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.4;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   color: var(--color-text);
@@ -569,7 +571,7 @@ onMounted(() => {
 .suggestion-reason {
   flex: 1 1 0;
   min-width: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.4;
   color: var(--text-secondary);
   white-space: nowrap;

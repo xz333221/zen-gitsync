@@ -460,7 +460,8 @@ onMounted(() => {
 }
 
 .panel-title {
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：面板标题 12 → 13（与 AI 启动建议同一档） */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   color: var(--color-text);
 }
@@ -663,7 +664,8 @@ onMounted(() => {
 }
 
 .script-name {
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：脚本主项 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 500;
   color: var(--color-text);
   font-family: monospace;

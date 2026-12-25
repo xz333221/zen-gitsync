@@ -383,7 +383,8 @@ async function saveDispatch() {
 }
 .aps__title {
   margin: 0;
-  font-size: 18px;
+  /* 2026-12-25 字号阶梯：页面标题 18 → 20（off-scale 值收进 token） */
+  font-size: var(--font-size-xl);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--text-primary);
@@ -391,7 +392,8 @@ async function saveDispatch() {
 .aps__intro {
   margin: 0;
   max-width: 82ch;
-  font-size: 12.5px;
+  /* 2026-12-25：12.5px off-scale → 13（说明段） */
+  font-size: var(--font-size-mid);
   line-height: 1.65;
   color: var(--text-meta);
 }
@@ -531,7 +533,8 @@ async function saveDispatch() {
 }
 .aps__card-title {
   margin: 0;
-  font-size: 15px;
+  /* 2026-12-25：15px off-scale → 16（卡片标题） */
+  font-size: var(--font-size-md);
   font-weight: 600;
   line-height: 1.4;
   color: var(--text-primary);
@@ -555,7 +558,7 @@ async function saveDispatch() {
 .aps__field { display: flex; flex-direction: column; gap: 6px; }
 .aps__hint {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--text-meta);
 }
@@ -567,7 +570,7 @@ async function saveDispatch() {
   min-height: 108px;
   max-height: 320px;
   padding: 10px 12px;
-  font-size: 13px;
+  font-size: var(--font-size-mid);
   font-family: inherit;
   line-height: 1.6;
   color: var(--text-primary);
@@ -600,7 +603,7 @@ async function saveDispatch() {
 }
 .aps__spacer { flex: 1; }
 .aps__saved {
-  font-size: 12px;
+  font-size: var(--font-size-sm);
   color: var(--role-done-ink, var(--text-meta));
 }
 .aps__btn {

@@ -370,7 +370,8 @@ async function confirmRemove() {
   min-width: 0;
 }
 .pm-item__name {
-  font-size: var(--font-size-mid);
+  /* 2026-12-25 字号阶梯：卡片主项 13 → 14 */
+  font-size: var(--font-size-base);
   font-weight: 500;
   color: var(--text-primary);
   white-space: nowrap;
@@ -392,7 +393,7 @@ async function confirmRemove() {
   gap: 6px;
   margin-top: 4px;
   min-width: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
 }
 .pm-item__branch {
@@ -423,7 +424,7 @@ async function confirmRemove() {
    （长路径里最有用的那一段）；行有 title 兜底全路径。 */
 .pm-item__path {
   margin-top: 4px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   color: var(--text-meta);
   white-space: nowrap;
@@ -483,7 +484,7 @@ async function confirmRemove() {
   flex-shrink: 0;
   margin-left: 4px;
   text-align: right;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   font-variant-numeric: tabular-nums;
 }

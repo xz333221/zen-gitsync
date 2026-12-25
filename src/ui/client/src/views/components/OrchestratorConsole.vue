@@ -1245,10 +1245,11 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 /* 2026-10-05：面板标题原来和它下面的每一条注脚一样是 12px/500/次要色 ——
    整栏扫下来没有一处比别处更重，读起来是一堆平级的灰字。标题是这一栏唯一
    的"我是谁"，给它 13px/600/正文色，把层级从最上面立起来（正文刻度天花板
-   仍是 14px，见 docs/ui-audit 的 P2-17，这里不越界）。 */
+   仍是 14px，见 docs/ui-audit 的 P2-17，这里不越界）。
+   2026-12-25 字号阶梯：右栏标题 13 → 14，高于看板卡片标题（14）与面板标题（13）。 */
 .oc__title {
   margin: 0;
-  font-size: var(--font-size-mid);
+  font-size: var(--font-size-base);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--text-primary);
@@ -1316,7 +1317,8 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   align-items: center;
   gap: 6px;
   margin: 0 12px 6px;
-  font-size: var(--font-size-sm);
+  /* 2026-12-25 字号阶梯：面板标题 12 → 13 */
+  font-size: var(--font-size-mid);
   font-weight: 600;
   color: var(--text-secondary);
   flex-shrink: 0;
@@ -1338,7 +1340,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   height: 24px;
   max-width: 116px;
   padding: 0 6px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-family: inherit;
   color: var(--text-secondary);
   background: var(--input-bg);
@@ -1364,7 +1366,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   border-radius: var(--radius-md);
   background: var(--input-bg);
   color: var(--text-secondary);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-family: inherit;
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom),
@@ -1622,7 +1624,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   border-radius: var(--radius-base);
   background: transparent;
   color: var(--text-meta);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -1677,7 +1679,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   border-radius: var(--radius-base);
   background: transparent;
   color: var(--text-meta);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -1711,7 +1713,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   margin: 0 auto;
   padding: 22px 10px;
   text-align: center;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.6;
   color: var(--text-meta);
   list-style: none;
@@ -1725,7 +1727,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   border: none;
   background: transparent;
   color: var(--color-primary);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom);
 }
@@ -1746,7 +1748,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   grid-template-columns: auto 1fr;
   gap: 4px 10px;
   margin: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
 }
 .oc__git-label { color: var(--text-meta); }
 .oc__git-value {
@@ -1786,7 +1788,8 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   /* 与全局表单共用同一套圆角、底色和描边；这是右栏唯一的手写输入区，
      不应该再沿用终端命令行的方角语言。 */
   padding: 10px 11px;
-  font-size: var(--font-size-mid);
+  /* 2026-12-25 字号阶梯：与全局输入框同档（14），原 13 是输入区里的孤例 */
+  font-size: var(--font-size-base);
   line-height: 1.5;
   font-family: inherit;
   color: var(--text-primary);
@@ -1835,7 +1838,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   background: color-mix(in srgb, var(--color-warning, var(--color-warning-light)) 8%, transparent);
   color: color-mix(in srgb, var(--color-warning, var(--color-warning-light)) 75%, var(--text-primary));
   border-radius: var(--radius-md);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.4;
 }
 .oc__no-executor-icon { font-size: var(--font-size-sm); flex: none; }
@@ -1875,7 +1878,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
    执行器 picker 本体只显示品牌名，旁边不标明身份会被当成模型选择 */
 .oc__foot-label {
   flex-shrink: 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   white-space: nowrap;
 }
@@ -1909,7 +1912,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   min-height: 24px;
   padding: 2px 6px;
   border-radius: var(--radius-md);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-secondary);
   cursor: pointer;
   user-select: none;
@@ -2005,7 +2008,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 .oc__send-icon { font-size: var(--font-size-sm); }
 .oc__hint {
   margin: 6px 0 0;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   line-height: 1.5;
   color: var(--text-meta);
 }

@@ -523,7 +523,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: var(--font-size-base);
+  /* 2026-12-25 字号阶梯：页面标题 14 → 20（图标是固定 18px，不随字号涨） */
+  font-size: var(--font-size-xl);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -626,7 +627,7 @@ onBeforeUnmount(() => {
 }
 
 .metric-card__footer {
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   white-space: nowrap;
   overflow: hidden;
@@ -685,7 +686,7 @@ onBeforeUnmount(() => {
 /* 用量行挂到进度条左边界下面（34 + 8 = 42），形成悬挂缩进 */
 .disk-usage {
   padding-left: 42px;
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -757,7 +758,8 @@ onBeforeUnmount(() => {
 }
 
 .ports-title {
-  font-size: var(--font-size-mid);
+  /* 2026-12-25 字号阶梯：区块标题 13 → 14（高于表头 13） */
+  font-size: var(--font-size-base);
   font-weight: 600;
   color: var(--text-primary);
 }

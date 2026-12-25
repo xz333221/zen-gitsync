@@ -1350,7 +1350,8 @@ onBeforeUnmount(() => {
   margin-bottom: 4px;
 }
 .repo-list__title {
-  font-size: var(--font-size-lg);
+  /* 2026-12-25 字号阶梯：页面标题 16 → 20，高于卡片标题（16） */
+  font-size: var(--font-size-xl);
   font-weight: var(--font-weight-bold);
   letter-spacing: -0.2px;
   color: var(--text-primary);
@@ -1949,7 +1950,8 @@ onBeforeUnmount(() => {
 }
 /* 第三行是元信息(最近推送 / Fork / 分支 / 许可证):比描述更低一档,同样单行省略 */
 .repo-card__meta {
-  font-size: var(--font-size-xs);
+  /* 2026-12-25 字号阶梯：元信息 11 → 12 */
+  font-size: var(--font-size-sm);
   color: var(--text-meta);
   overflow: hidden;
   text-overflow: ellipsis;
