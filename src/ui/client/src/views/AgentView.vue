@@ -1197,8 +1197,7 @@ defineExpose({
 .agent-page-title {
   flex: 1;
   min-width: 0;
-  /* 2026-12-25 字号阶梯：会话标题栏 13 → 14 */
-  font-size: var(--font-size-base);
+  font-size: var(--font-size-mid);
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -1215,9 +1214,6 @@ defineExpose({
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  /* 2026-12-25 字号阶梯：库的 --acu-font-size-md 是 15px（欢迎页描述 / 预设卡
-     标题 / 气泡 markdown / 输入框），本仓没有 15 档 —— 映射到正文 14px。 */
-  --acu-font-size-md: var(--font-size-base);
 }
 
 /* g ai 头像是仓库自有的彩色标识（自带底色），不要再套组件库那层浅色圆底 ——
@@ -1237,8 +1233,7 @@ defineExpose({
   padding: 6px 16px 10px;
   background: var(--bg-container);
   justify-content: center;
-  /* 2026-12-25 字号阶梯：执行器脚注 11 → 12 */
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   line-height: 1.5;
   color: var(--text-meta);
 }
