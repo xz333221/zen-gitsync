@@ -569,6 +569,20 @@
             <p class="setting-hint-block model-fallback-hint">
               {{ $t('@42BB9:默认模型调用失败时，会自动依次尝试其余已配置模型（最多 3 个）') }}
             </p>
+
+            <!-- 自建本地网关说明：想用本机 Agent（WorkBuddy / Trae 等）的模型时的接法。
+                 只说明通用机制（OpenAI 兼容端点），不内置任何第三方账号登录/代理实现。 -->
+            <details class="model-gateway-help">
+              <summary>{{ $t('@42BB9:想用本机 Agent（WorkBuddy / Trae 等）的模型？可用本地网关接入') }}</summary>
+              <div class="model-gateway-body">
+                <p>{{ $t('@42BB9:本工具只支持 OpenAI 兼容的 /chat/completions 接口。可以先在本机运行一个网关（如 CLIProxyAPI、wtq-pool 等），把已登录 Agent 的额度包装成本地 OpenAI 兼容端点，再点上方「添加模型」接入：') }}</p>
+                <ol>
+                  <li>{{ $t('@42BB9:接口地址填网关地址，例如 http://127.0.0.1:端口/v1；模型名填网关列出的模型名；API Key 按网关要求填写（有的本地网关随便填即可）。') }}</li>
+                  <li>{{ $t('@42BB9:保存后点「全部检测」，通过后就能像普通模型一样设为默认或被各功能使用。') }}</li>
+                </ol>
+                <p class="model-gateway-note">{{ $t('@42BB9:注意：网关必须暴露 /chat/completions；这里配置的模型只供内置 g ai 使用，外部 CLI 引擎（Claude Code / Codex 等）走各自的模型配置；第三方 Agent 账号经网关调用需遵守对应平台条款。') }}</p>
+              </div>
+            </details>
           </div>
 
           <!-- 智能体运行时（全局设置，CLI `g ai` 与 Web 智能体共用） -->
@@ -2873,6 +2887,54 @@ async function openSystemConfigFile() {
 .commit-settings-grid .setting-label {
   text-align: left;
   padding-right: 0;
+}
+
+/* 自建本地网关接入说明（折叠块，默认收起，不抢「添加模型」的注意力） */
+.model-gateway-help {
+  margin-top: 10px;
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--radius-lg);
+  background: var(--el-fill-color-light);
+  font-size: var(--font-size-sm);
+  line-height: 1.65;
+  color: var(--el-text-color-secondary);
+}
+
+.model-gateway-help > summary {
+  padding: 8px 12px;
+  cursor: pointer;
+  color: var(--el-text-color-primary);
+  user-select: none;
+}
+
+.model-gateway-help > summary:focus-visible {
+  outline: var(--focus-outline, 2px solid var(--color-primary));
+  outline-offset: -2px;
+  border-radius: var(--radius-lg);
+}
+
+.model-gateway-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 10px;
+}
+
+.model-gateway-body p {
+  margin: 0;
+}
+
+.model-gateway-body ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.model-gateway-note {
+  color: var(--el-text-color-secondary);
+  opacity: 0.9;
 }
 
 /* AI 模型配置 */
