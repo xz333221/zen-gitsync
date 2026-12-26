@@ -105,8 +105,8 @@ export function buildDispatchPolicySection({ proactive = true, scheduled = false
     : '';
   const executorRule = external
     ? (en
-      ? '- do not pass `executor` — the executor follows the default configured in Settings; if the user wants a different one for one job, tell them to change it in Settings'
-      : '- 不要传 `executor` —— 执行器跟随设置里的默认值；用户想临时换一个，让他去设置里改')
+      ? '- do not pass `executor` — the executor follows the default configured in Settings (and the dispatch priority chain when set; an omitted `executor` picks the first installed one)'
+      : '- 不要传 `executor` —— 执行器跟随设置里的默认值（配了「派发优先级」时按优先级链挑第一个已安装的）')
     : (en
       ? '- do not pass `executor` — the dispatch priority set in Settings decides it; if the user wants a different executor for one job, tell them to reorder that list (a passed `executor` is ignored)'
       : '- 不要传 `executor` —— 执行器由设置里的「派发优先级」决定；用户想临时换一个，让他去设置里调顺序（传了也会被忽略）');

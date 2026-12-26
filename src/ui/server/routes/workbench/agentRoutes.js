@@ -39,6 +39,7 @@ import { registerAgentMarketplaceRoutes } from './agentMarketplace.js';
 import { createProjectListProvider } from './projectTool.js';
 import { askPeerByRef, listPeerStatus } from '../../../../peer/client.js';
 import { createDispatcher } from './dispatchInstruction.js';
+import { normalizeExecutorPriority, resolveUnattendedDispatchDefaults } from './executorPriority.js';
 import { createWorkspaceSnapshotter } from '../aiContext/wiring.js';
 import { createDispatchWatch, WAKE_TURN_STAGE } from './dispatchWatch.js';
 import { createTaskStatusProvider } from './taskStatusProvider.js';
@@ -244,7 +245,22 @@ export async function runDispatchTask({ dispatch, payload, defaults, onDispatche
   }
 }
 
-export function registerAgentRoutes({ app, getCurrentProjectPath, configManager, snapshotter, scheduler, role = 'project' }) {
+/**
+ * 无人值守派发（任务完成唤醒轮 / 定时任务）共用入口：
+ * 派发前按当前配置的 ui.dispatchExecutorPriority 解析执行器（已安装的优先，
+ * 全不可用回落 taskExecutor → claude），优先级生效时 forceExecutor 让模型自选的
+ * executor 让位；优先级为空保持改造前行为（payload.executor / taskExecutor）。
+ */
+export function createUnattendedDispatchTask({ dispatch, configManager, probe, onDispatched }) {
+  return async (payload) => runDispatchTask({
+    dispatch,
+    payload,
+    defaults: await resolveUnattendedDispatchDefaults({ configManager, probe }),
+    onDispatched,
+  });
+}
+
+export function registerAgentRoutes({ app, getCurrentProjectPath, configManager, snapshotter, scheduler, role = 'project', executorProbe }) {
   // hub 是跨项目的常驻节点：没有「当前项目」，会话列表展示全量（前端不带 cwd），
   // 因此点开别的项目的会话也必须能续聊 —— 工作目录仍以会话自己的 cwd 为准（见 baseCwd）。
   const isHub = role === 'hub';
@@ -283,7 +299,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
   // 派发实现（见 dispatchInstruction.js 的文件头）：落点怎么判、预设提示词附加哪一级、
   // 指令流水记什么、执行器怎么回落，只有一套。这里只是把同一套依赖再绑一次
   // （派发器无状态，两个实例等价）。
-  const { dispatchInstruction } = createDispatcher({ configManager, getCurrentProjectPath });
+  const { dispatchInstruction } = createDispatcher({ configManager, getCurrentProjectPath, executorProbe });
 
   // 工作区状态快照（七个板块的摘要 + 落盘文件路径）。同样在这里建一次、复用 ——
   // 它要读配置、tasks.json、执行记录、git 状态、监控与思维导图,这些依赖本层一并拿得最全。
@@ -324,15 +340,16 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       if (!model) throw new Error('未配置 AI 模型，无法自动汇报任务结果');
       return model;
     },
-    // 唤醒轮的工具注入与普通对话同一份；dispatchTask 走无人值守默认（与定时任务
-    // 同一口径），链式派发回挂到**本会话** —— 唤醒轮自己派出去的活完成后同样会汇报。
+    // 唤醒轮的工具注入与普通对话同一份；dispatchTask 走无人值守解析（与定时任务
+    // 同一口径：优先级链挑已安装执行器并锁死，见 executorPriority.js），链式派发回挂到
+    // **本会话** —— 唤醒轮自己派出去的活完成后同样会汇报。
     buildTurnExtras: (entry) => ({
       listProjects,
       registerProject,
-      dispatchTask: (payload) => runDispatchTask({
+      dispatchTask: createUnattendedDispatchTask({
         dispatch: dispatchInstruction,
-        payload,
-        defaults: { executor: '', useDefaultPrompt: true },
+        configManager,
+        probe: executorProbe,
         onDispatched: (result) => {
           if (!result?.ran || !result?.task?.id) return;
           dispatchWatch.register({
@@ -399,10 +416,10 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
   // dispatch_task。其中 dispatch 对定时任务**无条件开放** —— 用户在任务里写
   // "帮我派发 xx"就是要它去派；这与 /api/agent/chat 的 allowDispatch 闸门不冲突：
   // 那道闸防的是"普通对话里模型擅自往外派活"，而定时任务本身就是用户显式授权的动作。
-  const scheduleDispatchTask = (payload) => runDispatchTask({
+  const scheduleDispatchTask = createUnattendedDispatchTask({
     dispatch: dispatchInstruction,
-    payload,
-    defaults: { executor: '', useDefaultPrompt: true },
+    configManager,
+    probe: executorProbe,
   });
   const scheduleScheduler = scheduler || createScheduler({
     configManager,
@@ -1128,10 +1145,9 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           dispatchProactive = typeof rawConfig?.ui?.agentProactiveDispatch === 'boolean'
             ? rawConfig.ui.agentProactiveDispatch
             : true;
-          // 优先级链只用来判断"要不要锁死执行器"，解析在前端做（可用性只有前端知道）
-          dispatchPriority = Array.isArray(rawConfig?.ui?.dispatchExecutorPriority)
-            ? rawConfig.ui.dispatchExecutorPriority
-            : [];
+          // 优先级链只用来判断"要不要锁死执行器"；正常交互轮的具体执行器由前端按
+          // 可用性算好后随请求体 dispatchExecutor 传上来，无人值守处由服务端解析
+          dispatchPriority = normalizeExecutorPriority(rawConfig?.ui?.dispatchExecutorPriority);
         } catch (err) {
           send({ type: 'error', error: '读取 AI 配置失败: ' + err.message });
           finished = true;

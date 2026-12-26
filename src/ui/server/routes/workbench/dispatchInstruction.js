@@ -48,9 +48,14 @@ import { worktreeIsolationEnabled } from './worktreeOps.js';
 // 会判成"未配置模型"），见 config.js 的同名函数
 import { normalizeTaskExecutor as normalizeExecutorId, resolveModels } from '../../../../config.js';
 import { publish } from './jobStore.js';
+import { resolvePriorityExecutor } from './executorPriority.js';
 
 /**
- * 解析本次执行用哪个执行器：显式指定 > 配置里的全局默认 > 'claude'。
+ * 解析本次执行用哪个执行器：
+ *   1. 显式指定（requested）优先 —— 人工控制台已按优先级算好 dispatchExecutor 放进请求；
+ *   2. 未显式指定 → 按 config 的 ui.dispatchExecutorPriority 挑第一个已安装的
+ *      （可用性复用 /api/check-tools 的探测，30s 缓存）；优先级为空或全不可用 →
+ *      回落 config.taskExecutor → 最后 'claude'。
  * 配置读失败一律回落 'claude' —— 执行器选不出来不该挡住任务本身能跑。
  *
  * ⚠️ 两个 normalizeTaskExecutor **同名但语义相反**，这里必须用 config.js 那个：
@@ -66,19 +71,11 @@ import { publish } from './jobStore.js';
  * 由调用方注入 —— 直接引用会抛 ReferenceError，被下面这个 try 吞掉，表现为同一种
  * "默认执行器不生效"。以后往这个函数里加依赖，一律走形参。
  */
-export async function resolveExecutor(requested, configManager) {
+export async function resolveExecutor(requested, configManager, { probe } = {}) {
   const explicit = normalizeExecutorId(requested);
   if (explicit) return explicit;
-  try {
-    if (configManager) {
-      const cfg = await configManager.loadConfig();
-      const fallback = normalizeExecutorId(cfg?.taskExecutor);
-      if (fallback) return fallback;
-    }
-  } catch (err) {
-    logger.warn('[workbench] 读取 taskExecutor 配置失败,回落 claude:', err && err.message || err);
-  }
-  return 'claude';
+  const { executor } = await resolvePriorityExecutor({ configManager, probe });
+  return executor;
 }
 
 /**
@@ -93,7 +90,7 @@ export async function resolveExecutor(requested, configManager) {
  *        *Impl 同一套做法）：单测里真跑一次就会 spawn 用户本机真实的 claude CLI，
  *        既有额度消耗又不可复现。生产不传，走 taskRunner.runSingleSubtask。
  */
-export function createDispatcher({ configManager, getCurrentProjectPath, runTask } = {}) {
+export function createDispatcher({ configManager, getCurrentProjectPath, runTask, executorProbe } = {}) {
   const launch = typeof runTask === 'function' ? runTask : runSingleSubtask;
   /**
    * 派发一条指令：落到某个项目下建一个任务，视闸门决定是否立刻执行。
@@ -254,8 +251,8 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
         promptOverride: task.simpleOverride || '',
         attachments: [],
       };
-      // 派发入口可以显式指定执行器；不传则用配置里的全局默认（resolveExecutor 走回落链）
-      executor = await resolveExecutor(payload.executor, configManager);
+      // 派发入口可以显式指定执行器；不传则按优先级链 / 全局默认解析（resolveExecutor）
+      executor = await resolveExecutor(payload.executor, configManager, { probe: executorProbe });
       launch(task, virtualSub, targetPath, '', {
         executor,
         // worktree 三态与 POST /tasks/:id/run 同口径:auto = git 仓库自动进隔离;

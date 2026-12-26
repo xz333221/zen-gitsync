@@ -239,7 +239,8 @@ export function createScheduler({
           requestBudget,
           // 派活策略：**无人值守版**，不继承"主动派活"那个开关 —— 定时任务是
           // 用户写什么就做什么，没有人在旁边看着，不该替它开"自己找活派"的口子。
-          // 也不参与派发优先级（服务端没有执行器可用性数据，见 agentRoutes 的注释）。
+          // 派发执行器由 agentRoutes 注入的 dispatchTask 按优先级链在服务端解析
+          // （见 executorPriority.js）。
           dispatchPolicySection: buildDispatchPolicySection({ scheduled: true, locale: task.locale || 'zh' }),
         });
 

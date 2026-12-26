@@ -282,13 +282,14 @@ export const workbenchTools = [
     description:
       '往工作台**派发一条新任务** —— 相当于用户在「主 Agent 控制台」里说一句话。'
       + '会在目标项目下建一个任务,并按控制台的默认行为决定要不要立刻跑起来。'
+      + '不传 executor 时执行器按设置里的「派发优先级」链挑第一个已安装的,再回落默认执行器。'
       + '⚠️ 这是**写操作**,需要 g ui 正在运行。派发前先用 workbench_projects 确认项目路径。',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: '要派给那个项目的 agent 的完整指令' },
         project_path: { type: 'string', description: '派到哪个项目目录(必须是已登记项目),不传则用控制台的默认目标' },
-        executor: { type: 'string', description: '可选,指定执行器(claude / codex / opencode / codebuddy / gai)' },
+        executor: { type: 'string', description: '可选,显式指定执行器(claude / opencode / codex / codebuddy / pi / codearts / qoder / mcode / dsh);不传则按设置里的派发优先级链挑已安装的,再回落默认执行器' },
         auto_run: { type: 'boolean', description: '是否建完就立刻执行,默认跟随控制台设置' },
         use_default_prompt: { type: 'boolean', description: '是否拼上项目预设提示词,默认跟随控制台设置' },
         session_id: { type: 'string', description: '可选:来源会话 id(在 zen-gitsync 智能体会话里调用时传入;提示词里会给)。任务跑完会把结果通知回这条会话并唤醒它汇报' },
