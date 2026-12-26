@@ -744,7 +744,7 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
-/* 本轮元信息：用时钉气泡头部右端（与「g ai」那一行同排），token 用量 + 发送时间
+/* 本轮元信息：用时钉气泡头部右端（与「g ai」那一行同排），token 用量 + 对话结束时间
    留在气泡下方操作栏那一行（紧挨复制/重新生成按钮右侧）。只把 .is-duration 项
    绝对定位；库的 MessageMetaConfig 没有单项定位、也没有插槽，只能盖样式。
    定位基准必须钉住宽度（库只给 max-width，这一列是 shrink-to-fit 的：内容一短右缘就

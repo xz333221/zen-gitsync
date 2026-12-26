@@ -45,13 +45,14 @@ describe('MESSAGE_RAIL_CONFIG', () => {
 
 // 本轮元信息（MessageMeta 的 duration / tokens / time 三项）。与侧边条同一形态的
 // 「库支持、宿主没接」，但它还多一层：**位置**得由宿主 CSS 拆开 —— 用时钉到气泡头部，
-// token 用量 + 发送时间留在气泡下方操作栏那一行（见下面第三条守卫）。
+// token 用量 + 对话结束时间留在气泡下方操作栏那一行（见下面第三条守卫）。
 describe('MESSAGE_META_CONFIG', () => {
-  test('形状：常显 + 用时 / token 用量 / 时间三项', () => {
+  test('形状：常显 + 用时 / token 用量 / 时间三项，时间项悬停才显示', () => {
     expect(MESSAGE_META_CONFIG).toEqual({
       enable: true,
       items: ['duration', 'tokens', 'time'],
       visibility: 'always',
+      hoverItems: ['time'],
     })
   })
 })
@@ -86,8 +87,9 @@ describe('本轮用时真的画出来了（真挂库的 ChatContainer）', () =>
     expect(item.text()).toBe('3.2s')
   })
 
-  test('回答带 meta.usage → 显示 token 用量；带 createdAt → 显示发送时间', async () => {
+  test('回答带 meta.usage → 显示 token 用量；time 取对话结束时刻(finishedAt)且带 hover-only 类', async () => {
     const createdAt = new Date(2026, 9, 9, 13, 5, 0).getTime()
+    const finishedAt = new Date(2026, 9, 9, 13, 36, 0).getTime()
     const wrapper = mount(ChatContainer, {
       props: {
         messages: [
@@ -98,6 +100,7 @@ describe('本轮用时真的画出来了（真挂库的 ChatContainer）', () =>
             content: '跑完了',
             status: 'done',
             createdAt,
+            finishedAt,
             meta: { durationMs: 3200, usage: { prompt: 123, completion: 678, total: 801, cached: 50, reasoning: 20 } }
           }
         ],
@@ -110,10 +113,12 @@ describe('本轮用时真的画出来了（真挂库的 ChatContainer）', () =>
     const row = wrapper.find('.acu-bubble-row.is-assistant')
     expect(row.find('.acu-meta-item.is-duration').text()).toBe('3.2s')
     expect(row.find('.acu-meta-item.is-tokens').text()).toBe('↑123 ↓678')
-    expect(row.find('.acu-meta-item.is-time').text()).toBe('13:05')
+    const time = row.find('.acu-meta-item.is-time')
+    expect(time.text()).toBe('13:36')
+    expect(time.classes()).toContain('is-hover-only')
   })
 
-  test('没有用时 / usage 的消息（老会话）→ 只显示发送时间，duration / tokens 不留占位', async () => {
+  test('没有用时 / usage 的消息（老会话）→ 只显示时间（无 finishedAt 退回 createdAt），duration / tokens 不留占位', async () => {
     const wrapper = mount(ChatContainer, {
       props: { messages: withAnswer(), messageMetaConfig: MESSAGE_META_CONFIG },
       global: { mocks: { $t: (k: string) => k } }
