@@ -30,6 +30,8 @@ import { mount } from '@vue/test-utils'
 import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
 import type { ChatMessage } from 'zen-ai-chat-ui'
 import { $t } from '@/lang/static'
+import { BUILTIN_ENGINE_NAME } from './agentEngine'
+import { EXECUTOR_ICON_SRC } from './executorIcons'
 import {
   buildConversationItems,
   isConversationSearchInput,
@@ -427,7 +429,8 @@ describe('buildConversationItems · 文件空间徽标', () => {
 })
 
 // 会话列表条目左侧图标：飞书消息用飞书图标；跨机器提问用那台对端自己的头像，
-// 拿不到就回落通用跨机器图标；普通会话不传（用库内默认的对话气泡）。
+// 拿不到就回落通用跨机器图标；其余会话按绑定的引擎出品牌标（g ai / 外部执行器），
+// 认不出的 engine 才回落库内默认气泡。
 describe('buildConversationItems · 条目图标', () => {
   const FEISHU_TITLE = '〔飞书消息 · 用户正在飞书上给你发指令（可能来自手机）〕 你好'
   const PEER_TITLE = '〔跨机器提问 · 来自另一台机器「xz_GT16」(Windows 11),不是你本机〕 看下状态'
@@ -470,12 +473,46 @@ describe('buildConversationItems · 条目图标', () => {
     expect(fallback[0].icon?.title).toBe($t('@AGENT:来自 {name}', { name: 'xz_GT16' }))
   })
 
-  test('普通会话不产 icon 字段（回落库内默认气泡）', () => {
+  test('缺省 engine 的普通会话 → g ai 图标 + 产品名 title', () => {
     const items = buildConversationItems(
       [{ sessionId: 'w1', title: '普通对话', source: 'web', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
       () => false
     )
+    expect(items[0].icon?.src).toBeTruthy()
+    expect(items[0].icon?.title).toBe(BUILTIN_ENGINE_NAME)
+    expect('icon' in items[0]).toBe(true)
+  })
+
+  test('外部引擎会话 → 各自的品牌标，title 是产品名（不走 i18n）', () => {
+    const claude = buildConversationItems(
+      [{ sessionId: 'c1', title: 'Claude 会话', engine: 'claude', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false
+    )
+    expect(claude[0].icon).toEqual({ src: EXECUTOR_ICON_SRC.claude, title: 'Claude Code' })
+
+    const codex = buildConversationItems(
+      [{ sessionId: 'x1', title: 'Codex 会话', engine: 'codex', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false
+    )
+    expect(codex[0].icon).toEqual({ src: EXECUTOR_ICON_SRC.codex, title: 'Codex' })
+    expect(codex[0].icon?.src).not.toBe(claude[0].icon?.src)
+  })
+
+  test('认不出的 engine → 不产 icon（回落库内默认气泡）', () => {
+    const items = buildConversationItems(
+      [{ sessionId: 'u1', title: '未知引擎', engine: 'gemini', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false
+    )
     expect('icon' in items[0]).toBe(false)
+  })
+
+  test('跨机器会话被重命名（标题前缀没了）但 engine=peer:xxx → 仍走跨机器分支，不退回 g ai 图标', () => {
+    const items = buildConversationItems(
+      [{ sessionId: 'p9', title: '重命名后的提问', engine: 'peer:xz_GT16', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false
+    )
+    expect(items[0].icon?.text).toBe('🌐')
+    expect(items[0].icon?.title).toBe($t('@AGENT:跨机器提问'))
   })
 
   test('ConversationList 真的按 icon 画：图片 / 文字 / 不传时默认气泡', () => {

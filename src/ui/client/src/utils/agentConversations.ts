@@ -3,9 +3,13 @@
 // 两处的标题兜底、时间格式、生成中徽标、来源角标与文案保持一致，不会各自漂移。
 import { $t } from '@/lang/static'
 import feishuIcon from '@/assets/icons/feishu.png'
+import gAiIcon from '@/assets/icons/svg/g-ai.svg'
 import type { ConversationItem, ConversationListLabels, FileSpaceOption, MessageMetaConfig, MessageRailConfig } from 'zen-ai-chat-ui'
 import { fileSpaceDisplayFor } from '@/utils/agentFileSpaces'
+import { BUILTIN_ENGINE_NAME, isPeerEngineId } from '@/utils/agentEngine'
+import { EXECUTOR_ICON_SRC } from '@/utils/executorIcons'
 import { resolveAvatar } from '@/utils/peerAvatar'
+import { isTaskExecutorId, taskExecutorName } from '@/utils/taskExecutor'
 
 /** 会话条目左侧图标（库的 ConversationItem.icon；不传就是库内默认的对话气泡） */
 type ConversationItemIcon = NonNullable<ConversationItem['icon']>
@@ -22,6 +26,8 @@ export interface AgentSessionLike {
   model?: string
   /** 会话级文件空间（空 / 缺省 = 未设定） */
   fileSpace?: string
+  /** 会话绑定的引擎：'gai'（缺省/老会话）| 外部执行器 id | 'peer:<id>' */
+  engine?: string
 }
 
 /** 会话时间：同一天只显示时间，7 天内显示"N 天前"，更早显示日期 */
@@ -91,7 +97,8 @@ const PEER_TITLE_PREFIX = '〔跨机器提问'
  *   · 飞书消息 → 飞书图标
  *   · 跨机器提问 → 那台对端自己的头像（「跨机器」里设的动物图 / 上传图 / emoji），
  *     拿不到（对端离线、老会话）就回落成通用跨机器图标
- *   · 其余会话 → undefined（组件库默认的对话气泡）
+ *   · 其余会话 → 按绑定的引擎出品牌标（g ai 用内置标，外部执行器用各自产品标，
+ *     title 是产品名；认不出的 engine 回落 undefined = 组件库默认气泡）
  */
 export function conversationIconOf(
   session: AgentSessionLike,
@@ -101,16 +108,28 @@ export function conversationIconOf(
   if (title.startsWith(FEISHU_TITLE_PREFIX)) {
     return { src: feishuIcon, title: $t('@AGENT:飞书消息') }
   }
-  if (!title.startsWith(PEER_TITLE_PREFIX) && session.source !== 'peer') return undefined
-  const peerName = /「([^」]+)」/.exec(title)?.[1] || ''
-  const tip = peerName ? $t('@AGENT:来自 {name}', { name: peerName }) : $t('@AGENT:跨机器提问')
-  const avatar = peerName ? peerAvatars[peerName] : ''
-  if (avatar) {
-    const resolved = resolveAvatar(avatar)
-    if (resolved.kind === 'image') return { src: resolved.src, title: tip }
-    if (resolved.kind === 'text') return { text: resolved.text, title: tip }
+  // 会话被重命名后标题前缀会消失，engine=peer:<id> 仍要按跨机器处理，不能退回 g ai 图标
+  if (
+    title.startsWith(PEER_TITLE_PREFIX) ||
+    session.source === 'peer' ||
+    isPeerEngineId(session.engine)
+  ) {
+    const peerName = /「([^」]+)」/.exec(title)?.[1] || ''
+    const tip = peerName ? $t('@AGENT:来自 {name}', { name: peerName }) : $t('@AGENT:跨机器提问')
+    const avatar = peerName ? peerAvatars[peerName] : ''
+    if (avatar) {
+      const resolved = resolveAvatar(avatar)
+      if (resolved.kind === 'image') return { src: resolved.src, title: tip }
+      if (resolved.kind === 'text') return { text: resolved.text, title: tip }
+    }
+    return { text: '🌐', title: tip }
   }
-  return { text: '🌐', title: tip }
+  const engine = session.engine || 'gai'
+  if (engine === 'gai') return { src: gAiIcon, title: BUILTIN_ENGINE_NAME }
+  if (isTaskExecutorId(engine)) {
+    return { src: EXECUTOR_ICON_SRC[engine], title: taskExecutorName(engine) }
+  }
+  return undefined
 }
 
 /** 会话列表数据：搜索/新建/重命名/删除的交互都在组件里，这里只映射字段 */

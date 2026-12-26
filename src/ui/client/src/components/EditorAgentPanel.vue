@@ -745,6 +745,15 @@ onBeforeUnmount(() => {
   --acu-queue-wash: var(--role-pending-wash);
 }
 
+/* 会话列图标：与智能体页同一口径（按 icon.title 的产品名匹配；深色下 codex 反相、
+   opencode 暗色方砖补浅色描边），见 AgentView.vue / utils/agentConversations.ts。 */
+html[data-theme="dark"] .editor-agent-panel :deep(.acu-conv-icon--custom[title="Codex"] img) {
+  filter: invert(1);
+}
+html[data-theme="dark"] .editor-agent-panel :deep(.acu-conv-icon--custom[title="OpenCode"] img) {
+  filter: drop-shadow(0 0 0.7px rgba(255, 255, 255, 0.65));
+}
+
 /* ChatContainer 根节点（.acu-chat）吃满剩余空间 */
 .agent-panel-chat > :deep(.acu-chat) {
   flex: 1;

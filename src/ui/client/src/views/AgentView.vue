@@ -1185,6 +1185,17 @@ defineExpose({
   margin-top: 6px;
 }
 
+/* 会话列表图标随会话引擎切换（见 utils/agentConversations 的 conversationIconOf）：
+   组件库把 icon.title 输出成 .acu-conv-icon--custom 的 title 属性，用产品名（不随语言变）
+   匹配 —— 深色下 codex 纯黑标要反相成白，opencode 暗色方砖补一圈极窄浅色描边
+   （口径同 styles/dark-theme.scss 的 .icon-invert-dark / .icon-outline-dark）。 */
+html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="Codex"] img) {
+  filter: invert(1);
+}
+html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode"] img) {
+  filter: drop-shadow(0 0 0.7px rgba(255, 255, 255, 0.65));
+}
+
 /* 收起态：40px 的收纳条 —— 常态那份「左 12 右 6」的内边距得让开，
    否则收纳条只剩 22px，竖排文案会被裁掉（数值见 CONV_RAIL_WIDTH 的注释） */
 .agent-sidebar.is-convs-collapsed .agent-conversations {
