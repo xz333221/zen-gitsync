@@ -25,7 +25,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, defineComponent, h } from 'vue'
 import { $t } from '@/lang/static'
-import { ElIcon } from 'element-plus'
+import { ElIcon, ElSelect, ElOption } from 'element-plus'
 import { LoaderCircle as Loading, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
 import type { PresetQuestion, FileSpaceOption } from 'zen-ai-chat-ui'
@@ -41,7 +41,7 @@ import { useAgentFileSpaces, agentFileSpaceLabels } from '@/utils/agentFileSpace
 import { resolveAgentPresets, type AgentPresetPrompt } from '@/utils/agentPresets'
 import { subscribeScheduleEvents } from '@/utils/scheduleApi'
 import { subscribeAgentSessionEvents } from '@/utils/agentSessionEvents'
-import { agentEngineName, type AgentEngineId } from '@/utils/agentEngine'
+import { agentEngineName, isExternalAgentEngine, type AgentEngineId } from '@/utils/agentEngine'
 import { providerLogoUrlForBaseURL } from '@/utils/providerLogo'
 import { useNarrowPane } from '@/composables/useNarrowPane'
 import { useConvListCollapse } from '@/composables/useConvListCollapse'
@@ -200,6 +200,7 @@ const {
   isSessionGenerating,
   currentEngine,
   pendingEngine,
+  currentEngineModel,
   isEngineLocked,
   pickEngine,
   stop,
@@ -229,23 +230,94 @@ function handleEngineSelect(id: AgentEngineId) {
   pickEngine(id)
 }
 
+// ── 外部引擎模型选择（模型中心网关可用时） ────────────────
+// 模型中心网关可用时，外部 CLI（目前是 claude）的请求由服务端注入 ANTHROPIC_* env 打到网关，
+// 因此模型可以按引擎单独选。选项来自 configStore.models（显示 name，值用 model）；
+// 选择持久化在 config.json 的 ui.externalEngineModels，发送时随请求带 model 字段。
+const externalGatewayReady = computed(() =>
+  isExternalAgentEngine(displayEngine.value) && configStore.modelHubAvailable === true
+)
+const externalModelOptions = computed(() => {
+  const seen = new Set<string>()
+  const out: { value: string; label: string }[] = []
+  for (const m of configStore.models || []) {
+    const value = String(m?.model || '').trim()
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    out.push({ value, label: String(m?.name || value) })
+  }
+  return out
+})
+const defaultModelValue = computed(() => {
+  const models = configStore.models || []
+  const m = models.find((x: any) => x.isDefault) || models[0]
+  return String(m?.model || '').trim()
+})
+const externalModelSelection = computed(() => {
+  const opts = externalModelOptions.value
+  const has = (v: unknown) => typeof v === 'string' && opts.some(o => o.value === v)
+  // 已落盘的会话引擎锁死：显示它自己落定的模型（续聊沿用同一个）
+  if (isEngineLocked.value && isExternalAgentEngine(displayEngine.value)
+    && has(currentEngineModel.value)) {
+    return currentEngineModel.value
+  }
+  const saved = configStore.ui?.externalEngineModels?.[String(displayEngine.value || '')]
+  if (has(saved)) return saved as string
+  if (has(defaultModelValue.value)) return defaultModelValue.value
+  return opts[0]?.value || ''
+})
+const showExternalModelPicker = computed(() =>
+  externalGatewayReady.value && externalModelOptions.value.length > 0
+)
+function onExternalModelSelect(value: string) {
+  if (isEngineLocked.value) return
+  const engine = displayEngine.value
+  if (!isExternalAgentEngine(engine) || !value) return
+  const save = (configStore as any).setExternalEngineModel
+  if (typeof save === 'function') {
+    void save.call(configStore, engine, value)
+    return
+  }
+  if (configStore.ui) {
+    configStore.ui.externalEngineModels = {
+      ...(configStore.ui.externalEngineModels || {}),
+      [engine]: value,
+    }
+  }
+}
+/** 发送时带给服务端的 model 字段（网关不可用 / 非外部引擎时不带，保持旧请求体） */
+const sendModelOption = computed(() => (
+  showExternalModelPicker.value && externalModelSelection.value
+    ? { model: externalModelSelection.value }
+    : {}
+))
+
 // ── 主题 ──────────────────────────────────────────────────
 const chatTheme = computed(() => configStore.resolvedTheme)
 
 // ── 输入框工具条上的「分支 + 模型」展示片 ──────────────────
 // 与工作台 g ai 面板（AgentChatSurface）、App.vue 底栏同一口径：
 // 分支读 gitStore.currentBranch（App 首次加载已强制拉取，切目录时 DirectorySelector 会刷新），
-// 模型读设置里标了「默认」的那一条。读不到就传 undefined —— 工具条那一片不渲染，
+// 模型读设置里标了「默认」的那一条。外部引擎 + 网关可用时显示该引擎选中的模型，
+// 让用户一眼知道这轮是谁在跑；读不到就传 undefined —— 工具条那一片不渲染，
 // 不显示"未知"占位（库的 prop 默认空串同样不渲染）。
+const inputModel = computed(() => {
+  if (externalGatewayReady.value) {
+    const value = externalModelSelection.value
+    const chosen = (configStore.models || []).find((x: any) => String(x?.model || '').trim() === value)
+    if (chosen) return chosen
+  }
+  return configStore.models.find((x: any) => x.isDefault)
+})
 const inputModelName = computed(() => {
-  const m = configStore.models.find((x: any) => x.isDefault)
+  const m = inputModel.value
   if (!m) return ''
   return m.name || m.model || ''
 })
-// 模型片左侧的服务商品牌标：按默认模型的接口地址认（与底栏「默认模型」同一份映射）。
+// 模型片左侧的服务商品牌标：按模型的接口地址认（与底栏「默认模型」同一份映射）。
 // 认不出返回空串 → 组件回落成通用星标，不会留个破图。
 const inputModelIcon = computed(() =>
-  providerLogoUrlForBaseURL(configStore.models.find((x: any) => x.isDefault)?.baseURL, chatTheme.value)
+  providerLogoUrlForBaseURL(inputModel.value?.baseURL, chatTheme.value)
 )
 
 // ── 文件空间（会话级可选工作区）────────────────────────────
@@ -522,6 +594,8 @@ async function onSend(payload: { text: string; files: any[] }) {
     // 具体 id 由前端算好（可用性只有前端有）；优先级生效时服务端会忽略模型自选的那个
     dispatchExecutor: dispatchTarget.value,
     dispatchUseDefaultPrompt: true,
+    // 外部引擎 + 模型中心网关可用时带上选中的模型（新建会话时落定 session.engineModel）
+    ...sendModelOption.value,
   }
   await sendMessage(payload.text, payload.files, ctx)
   await nextTick()
@@ -535,7 +609,7 @@ async function onSelectPreset(q: PresetQuestion) {
   if (q.fileSpace?.value && q.fileSpace.value !== currentFileSpace.value) {
     await setCurrentFileSpace(q.fileSpace.value)
   }
-  await sendMessage(q.prompt, [], { fileSpace: targetFileSpace })
+  await sendMessage(q.prompt, [], { fileSpace: targetFileSpace, ...sendModelOption.value })
   await nextTick()
   scrollToBottom()
 }
@@ -796,6 +870,26 @@ defineExpose({
           :locked="isEngineLocked"
           @select="handleEngineSelect"
         />
+
+        <!-- 外部引擎模型选择：仅模型中心网关可用时出现（选项来自 configStore.models）。
+             会话已落盘（引擎锁死）时显示该会话落定的模型并置灰 —— 续聊沿用同一个模型。 -->
+        <el-select
+          v-if="activeTab === 'chat' && showExternalModelPicker"
+          class="agent-model-select"
+          :model-value="externalModelSelection"
+          :disabled="isEngineLocked"
+          size="small"
+          :title="$t('@AGENT:外部引擎使用的模型')"
+          :aria-label="$t('@AGENT:选择模型')"
+          @update:model-value="onExternalModelSelect"
+        >
+          <el-option
+            v-for="opt in externalModelOptions"
+            :key="opt.value"
+            :label="opt.label"
+            :value="opt.value"
+          />
+        </el-select>
 
         <!-- 复制整条会话（默认精简范围，小箭头可选全量）——与工作台的「复制执行内容」同一套口径。
              没有任何消息时（欢迎页 / 刚新建的空会话）不摆：那里没有"这条会话"可复制。 -->
@@ -1082,6 +1176,12 @@ defineExpose({
    （按钮自身样式收口在 AgentEngineSelector，这里只管它在 Tab 行里的位置） */
 .agent-engine {
   margin-left: auto;
+}
+
+.agent-model-select {
+  width: 150px;
+  flex: none;
+  margin-left: 2px;
 }
 
 .agent-copy { margin-left: 2px; }

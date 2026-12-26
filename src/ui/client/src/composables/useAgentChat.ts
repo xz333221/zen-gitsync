@@ -58,6 +58,8 @@ interface SessionMeta {
   model: string
   // 跑这个会话的引擎：'gai'（内置，默认）| 'claude' | 'opencode' | 'codex'
   engine?: string
+  // 外部引擎的会话级模型（hub 模型名，config.models 里的 model 字段）
+  engineModel?: string
   createdAt: string
   updatedAt: string
   messageCount: number
@@ -101,6 +103,8 @@ export interface AgentSendOptions {
   docNote?: string
   /** 引擎覆盖：只在新建会话时生效（已有会话由服务端按落盘引擎接管） */
   engine?: AgentEngineId
+  /** 外部引擎的模型（hub 模型名，config.models 的 model 字段）：新建会话时落定 */
+  model?: string
   /** 常用目录对话：那批目录的 Git 状态 */
   dirStatus?: unknown[]
   /** 常用目录对话：界面上那段自动解读 */
@@ -163,6 +167,8 @@ interface AgentSession {
   model: string
   // 引擎在会话建立时锁死，中途不可换（服务端会拦 ENGINE_LOCKED）
   engine?: string
+  // 外部引擎的会话级模型（hub 模型名）
+  engineModel?: string
   // 外部 CLI 自己的续聊标识；g ai 用不到
   engineSessionId?: string
   createdAt: string
@@ -838,6 +844,17 @@ export function useAgentChat() {
     return isAgentEngineId(meta?.engine) ? meta!.engine as AgentEngineId : pendingEngine.value
   })
 
+  /** 当前会话落盘的外部引擎模型（hub 模型名）；新会话 / g ai 会话为空串 */
+  const currentEngineModel = ref('')
+  watch(
+    () => {
+      const meta = sessions.value.find(s => s.sessionId === currentSessionId.value)
+      return meta?.engineModel || ''
+    },
+    (v) => { if (v) currentEngineModel.value = v },
+    { immediate: true }
+  )
+
   /**
    * 引擎是否已被锁死（不能在当前会话里改）。
    *
@@ -1340,6 +1357,11 @@ export function useAgentChat() {
         const meta = sessions.value.find(s => s.sessionId === sessionId)
         if (meta) meta.fileSpace = res.session.fileSpace
       }
+      if (typeof res.session?.engineModel === 'string') {
+        currentEngineModel.value = res.session.engineModel
+        const meta = sessions.value.find(s => s.sessionId === sessionId)
+        if (meta) meta.engineModel = res.session.engineModel
+      }
       // 对齐版本号：外部变更检测的基准（见 SessionRun.loadedUpdatedAt）
       run.loadedUpdatedAt = res.session?.updatedAt || ''
       // 服务端列表里没有这条（跨项目 / 列表还没刷新）→ 补进左栏，别出现"打开了却不在列表里"
@@ -1412,6 +1434,7 @@ export function useAgentChat() {
   function newSession() {
     currentSessionId.value = null
     draftFileSpace.value = ''
+    currentEngineModel.value = ''
   }
 
   // ── 发送消息（SSE 流式，按会话隔离，可后台并行） ────────
@@ -1552,6 +1575,9 @@ export function useAgentChat() {
       // 引擎：只在**新建会话**时生效（已有会话服务端沿用自己落盘的那个，
       // 想换会回 ENGINE_LOCKED）。传当前值即可，两种情形都对。
       engine: options.engine ?? currentEngine.value,
+      // 外部引擎的模型（hub 模型名）：新建会话时服务端用它落定 session.engineModel；
+      // 已有会话沿用落盘值，服务端会忽略这里的值。
+      ...(options.model ? { model: String(options.model) } : {}),
       ...(images.length > 0 ? { images } : {}),
       // 非图片附件：服务端落到数据目录后，只把绝对路径写进请求副本的 system 提示
       ...(attachments.length > 0 ? { attachments } : {}),
@@ -2225,6 +2251,7 @@ export function useAgentChat() {
     // 引擎选择：currentEngine 是"这次会用的"，isEngineLocked 决定选择器是否置灰
     currentEngine,
     pendingEngine,
+    currentEngineModel,
     isEngineLocked,
     pickEngine,
     loadSessions,

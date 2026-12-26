@@ -27,6 +27,7 @@ const agent = vi.hoisted(() => ({
   // 引擎选择：整块提到 hoisted 里，用例才能单独拨（默认 g ai / 未锁定）
   currentEngine: null as any,
   pendingEngine: null as any,
+  currentEngineModel: null as any,
   isEngineLocked: null as any,
   pickEngine: null as any,
   messages: null as any,
@@ -58,6 +59,7 @@ vi.mock('@/composables/useAgentChat', async () => {
   agent.flushQueued = vi.fn()
   agent.currentEngine = ref('gai')
   agent.pendingEngine = ref('gai')
+  agent.currentEngineModel = ref('')
   agent.isEngineLocked = ref(false)
   agent.pickEngine = vi.fn()
   agent.messages = ref([])
@@ -86,6 +88,7 @@ vi.mock('@/composables/useAgentChat', async () => {
       isSessionGenerating: () => false,
       currentEngine: agent.currentEngine,
       pendingEngine: agent.pendingEngine,
+      currentEngineModel: agent.currentEngineModel,
       isEngineLocked: agent.isEngineLocked,
       pickEngine: agent.pickEngine,
       loadSessions: agent.loadSessions,
@@ -114,7 +117,7 @@ vi.mock('zen-ai-chat-ui', async () => {
     resolveAvatar: (key: string) => `data:image/svg+xml;mock-${key}`,
     ChatContainer: {
       name: 'ChatContainer',
-      props: ['messages', 'generating', 'disabled', 'allowQueue', 'queued', 'queuePaused', 'queueLabels', 'placeholder', 'theme', 'showInput', 'presetQuestions', 'fileSpace', 'fileSpaces', 'fileSpaceLabels', 'presetLoading', 'presetLoadingText'],
+      props: ['messages', 'generating', 'disabled', 'allowQueue', 'queued', 'queuePaused', 'queueLabels', 'placeholder', 'theme', 'showInput', 'presetQuestions', 'fileSpace', 'fileSpaces', 'fileSpaceLabels', 'presetLoading', 'presetLoadingText', 'model', 'modelIcon'],
       // 受控草稿：面板一旦被卸载重建，这份状态就归零 ——
       // 「切 Tab 不丢草稿」的回归用例靠它判"确实没被卸载"（不是靠对象引用巧合）。
       setup() {
@@ -167,7 +170,9 @@ const configState = vi.hoisted(() => ({
   // AgentView 的 inputModelName（输入框工具条「默认模型」）读 configStore.models；
   // 桩里缺这个字段时挂载即炸（TypeError: reading 'find'），整文件 20 例全红。
   // 真实 store 初始值就是空数组（ref<ModelInfo[]>([])），形状保持一致。
-  models: [] as { name?: string; model?: string; isDefault?: boolean }[],
+  models: [] as { name?: string; model?: string; isDefault?: boolean; baseURL?: string }[],
+  // 模型中心网关可用性（模型选择器 / 模型标签是否走外部引擎选中模型）
+  modelHubAvailable: false,
   agentPresetPrompts: [] as { id: string; label: string; prompt: string }[],
   agentPresetPromptsByView: {} as Record<string, { id: string; label: string; prompt: string }[]>,
   agentPresetMode: 'default' as 'default' | 'ai',
@@ -177,7 +182,10 @@ const configState = vi.hoisted(() => ({
     dispatchExecutorPriority: [] as string[],
     agentProactiveDispatch: true,
     lastTaskExecutor: null as string | null,
+    externalEngineModels: {} as Record<string, string>,
   },
+  // 持久化外部引擎模型选择（真实实现走 save-ui-settings；测试里只更新本地状态）
+  setExternalEngineModel: null as any,
 }))
 
 vi.mock('@stores/configStore', () => ({
@@ -207,10 +215,17 @@ beforeEach(() => {
   if (pane.width) pane.width.value = 1000
   agent.currentEngine.value = 'gai'
   agent.pendingEngine.value = 'gai'
+  agent.currentEngineModel.value = ''
   agent.isEngineLocked.value = false
   agent.pickEngine.mockClear()
   agent.sendMessage.mockClear()
   agent.messages.value = []
+  configState.models = []
+  configState.modelHubAvailable = false
+  configState.ui.externalEngineModels = {}
+  configState.setExternalEngineModel = vi.fn(async (engine: string, model: string) => {
+    configState.ui.externalEngineModels = { ...configState.ui.externalEngineModels, [engine]: model }
+  })
   configState.agentPresetPrompts = []
   configState.agentPresetPromptsByView = {}
   configState.agentPresetMode = 'default'
@@ -699,5 +714,85 @@ describe('AgentView 外部引擎派发（走 g mcp，不再禁用派发）', () 
     await chat.vm.$emit('send', { text: '派个任务', files: [] })
     const sent = agent.sendMessage.mock.calls[0][2]
     expect(sent.allowDispatch).toBe(true)
+  })
+})
+
+// ── 外部引擎模型选择（模型中心网关可用时） ────────────────────────────
+describe('AgentView 外部引擎模型选择', () => {
+  const MODELS = [
+    { name: 'DeepSeek Flash', model: 'deepseek-flash', isDefault: true, baseURL: 'https://a.example/v1' },
+    { name: 'Agnes 3.0', model: 'agnes-3.0-flash', isDefault: false, baseURL: 'https://b.example/v1' },
+  ]
+
+  it('网关不可用：不出现模型选择器，模型标签仍是 g ai 默认模型', async () => {
+    configState.models = MODELS
+    configState.modelHubAvailable = false
+    agent.pendingEngine.value = 'claude'
+    const w = mountView()
+    await nextTick()
+    expect(w.find('.agent-model-select').exists()).toBe(false)
+    const chat = w.findComponent({ name: 'ChatContainer' })
+    expect(chat.props('model')).toBe('DeepSeek Flash')
+  })
+
+  it('外部引擎 + 网关可用：出现选择器，默认选中默认模型，标签跟着显示', async () => {
+    configState.models = MODELS
+    configState.modelHubAvailable = true
+    agent.pendingEngine.value = 'claude'
+    const w = mountView()
+    await nextTick()
+    const select = w.findComponent({ name: 'ElSelect' })
+    expect(select.exists()).toBe(true)
+    expect(select.props('modelValue')).toBe('deepseek-flash')
+    const chat = w.findComponent({ name: 'ChatContainer' })
+    expect(chat.props('model')).toBe('DeepSeek Flash')
+  })
+
+  it('持久化的引擎选择优先生效：显示并发送 ui.externalEngineModels.claude', async () => {
+    configState.models = MODELS
+    configState.modelHubAvailable = true
+    configState.ui.externalEngineModels = { claude: 'agnes-3.0-flash' }
+    agent.pendingEngine.value = 'claude'
+    const w = mountView()
+    await nextTick()
+    const select = w.findComponent({ name: 'ElSelect' })
+    expect(select.props('modelValue')).toBe('agnes-3.0-flash')
+    expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
+
+    const chat = w.findComponent({ name: 'ChatContainer' })
+    await chat.vm.$emit('send', { text: '你好', files: [] })
+    const sent = agent.sendMessage.mock.calls[0][2]
+    expect(sent.model).toBe('agnes-3.0-flash')
+  })
+
+  it('切换模型：调用 setExternalEngineModel 持久化，重挂载后标签与选择保持', async () => {
+    configState.models = MODELS
+    configState.modelHubAvailable = true
+    agent.pendingEngine.value = 'claude'
+    const w = mountView()
+    await nextTick()
+    w.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'agnes-3.0-flash')
+    await nextTick()
+    expect(configState.setExternalEngineModel).toHaveBeenCalledWith('claude', 'agnes-3.0-flash')
+
+    const w2 = mountView()
+    await nextTick()
+    expect(w2.findComponent({ name: 'ElSelect' }).props('modelValue')).toBe('agnes-3.0-flash')
+    expect(w2.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
+  })
+
+  it('已落盘的会话引擎锁死：显示会话自己的 engineModel 且选择器禁用', async () => {
+    configState.models = MODELS
+    configState.modelHubAvailable = true
+    agent.isEngineLocked.value = true
+    agent.currentEngine.value = 'claude'
+    agent.currentEngineModel.value = 'agnes-3.0-flash'
+    configState.ui.externalEngineModels = { claude: 'deepseek-flash' }
+    const w = mountView()
+    await nextTick()
+    const select = w.findComponent({ name: 'ElSelect' })
+    expect(select.props('modelValue')).toBe('agnes-3.0-flash')
+    expect(select.props('disabled')).toBe(true)
+    expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
   })
 })

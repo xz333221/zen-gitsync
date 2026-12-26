@@ -93,6 +93,7 @@ import {
   runSingleSubtask,
   setEnvContextProvider,
   setAutoMergeHandler,
+  setExecutorGatewayProvider,
 } from './taskRunner.js';
 import { evaluateAndAutoMerge } from './autoMerge.js';
 import {
@@ -1416,6 +1417,19 @@ export function registerWorkbenchRoutes({
       // 续聊轮走精简刷新版（调用方 taskRunner 按 resumeSessionId 判定）
       compact,
     });
+  });
+
+  // 模型中心网关配置提供者：taskRunner 在 spawn claude 前回调它拿 rawConfig，
+  // 用来算 ANTHROPIC_* env（见 executorGateway.js）。配置缺失 / 读取失败时返回 null，
+  // 调用方会按旧环境启动（claude 自己的登录态）。
+  setExecutorGatewayProvider(async () => {
+    if (!configManager || typeof configManager.readRawConfigFile !== 'function') return null;
+    try {
+      return await configManager.readRawConfigFile();
+    } catch (err) {
+      logger.warn(`[workbench] 读取模型中心网关配置失败，按旧环境启动: ${err?.message || err}`);
+      return null;
+    }
   });
 
   /**

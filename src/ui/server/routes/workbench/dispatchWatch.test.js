@@ -621,3 +621,35 @@ test('外部 CLI 会话报错：当作可补跑失败，补跑时发短继续指
   assert.ok(prompts[1].includes('续上一条任务完成通知'), '补跑不该把整条通知重复贴一遍');
   assert.ok(!prompts[1].includes('taskId=task-1'));
 });
+
+test('外部 CLI 会话唤醒：带上会话级模型与 rawConfig（供网关 env 使用）', async () => {
+  const extCalls = [];
+  const rawConfig = {
+    modelHub: { url: 'https://hub.example', apiKey: 'ak_secret' },
+    models: [{ name: 'Alpha', model: 'alpha-model' }],
+  };
+  const { deps, sessions } = makeDeps({
+    isExternalEngine: () => true,
+    readRawConfig: async () => rawConfig,
+    resolveTurnModel: async () => { throw new Error('外部会话不该来取 g ai 模型') },
+    runExternalTurn: async (args) => {
+      extCalls.push(args);
+      args.session.messages.push({ role: 'user', content: args.userMessage });
+      args.session.messages.push({ role: 'assistant', content: '汇报完成' });
+      return { aborted: false };
+    },
+  });
+  sessions.set('sess-ext-model', {
+    ...makeSession('sess-ext-model'),
+    engine: 'claude',
+    engineModel: 'alpha-model',
+  });
+  const watch = createDispatchWatch(deps);
+  watch.register({ taskId: 'task-model', sessionId: 'sess-ext-model', taskTitle: '带模型唤醒' });
+  const result = await watch.handleJobUpdate({ ...DONE_JOB, taskId: 'task-model' });
+
+  assert.equal(result.woken, true);
+  assert.equal(extCalls.length, 1);
+  assert.equal(extCalls[0].model, 'alpha-model');
+  assert.equal(extCalls[0].rawConfig, rawConfig);
+});

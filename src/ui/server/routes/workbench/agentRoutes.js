@@ -28,6 +28,7 @@ import { asyncRoute, HttpError } from '../../utils/asyncRoute.js';
 import { agentSessionStore, searchAgentSessions } from './agentSessionStore.js';
 import { runAgentTurn, buildWorkspaceFocusBlock } from './agentChat.js';
 import { runExternalTurn } from './runExternalTurn.js';
+import { resolveExternalModel } from './executorGateway.js';
 import { normalizeAgentEngine, isExternalEngine, isPeerEngine, engineLabel } from './agentEngines.js';
 import { runPeerTurn } from './runPeerTurn.js';
 // 外部 CLI 引擎的 Skill/MCP/工具接入块：它们看不到 g ai 的扩展层，只能靠提示词告诉它
@@ -332,6 +333,11 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
     // 不能用内置 runAgentTurn —— 那会把 g ai 的循环跑进外部会话，还会误要求配 g ai 模型。
     runExternalTurn,
     isExternalEngine,
+    // 外部引擎唤醒轮需要同一份 rawConfig 算网关 env / 解析会话级模型
+    readRawConfig: async () => {
+      if (!configManager || typeof configManager.readRawConfigFile !== 'function') return null;
+      try { return await configManager.readRawConfigFile(); } catch { return null; }
+    },
     resolveTurnModel: async () => {
       if (!configManager) throw new Error('configManager 不可用');
       const rawConfig = await configManager.readRawConfigFile();
@@ -991,6 +997,9 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           // codex thread_id / codebuddy session_id / pi 的 session header id）。
           // g ai 用不到，留着空串。
           engineSessionId: '',
+          // 外部引擎的会话级模型（hub 模型名，来自 config.models 的 model 字段）。
+          // 新建会话时按请求 body.model 落定，续聊沿用同一条。
+          engineModel: '',
           createdAt: nowIso(),
           updatedAt: nowIso(),
           messages: []
@@ -1121,6 +1130,8 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       // 默认模型失败时按配置顺序依次尝试的备用模型（不含默认模型自己）
       let fallbackModels = [];
       let requestBudget = null;
+      // 外部引擎这一轮的原始配置（算网关 env 用；读不到就是 null → 保持旧行为）
+      let externalRawConfig = null;
       // 派发相关的两个全局设置（ui 段）：这一轮要不要主动派、有没有优先级链。
       // 缺省口径写在这里而不是 loadConfig 里：`raw.ui` 存在但缺这两个键时
       // loadConfig **不会**补默认值（它只在整段 ui 缺失时回 defaultConfig.ui）。
@@ -1169,11 +1180,23 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         if (useExternal) {
           try {
             const rawConfig = await configManager?.readRawConfigFile?.();
+            externalRawConfig = rawConfig || null;
             if (typeof rawConfig?.ui?.agentProactiveDispatch === 'boolean') {
               dispatchProactive = rawConfig.ui.agentProactiveDispatch;
             }
+            // 会话级模型：新建 / 还没跑过的会话用请求里的 model（找不到回落默认），
+            // 已有消息的会话沿用 session.engineModel（续聊不换模型）。
+            const canPickModel = isNew
+              || !Array.isArray(session.messages)
+              || session.messages.length === 0
+              || !session.engineModel;
+            const requestedModel = canPickModel
+              ? (req.body?.model ?? session.engineModel)
+              : session.engineModel;
+            const resolvedModel = resolveExternalModel(rawConfig, requestedModel);
+            session.engineModel = resolvedModel?.model ? String(resolvedModel.model) : '';
           } catch (err) {
-            logger.warn(`[agent] 读取派发策略配置失败，外部引擎按默认(主动派发): ${err?.message || err}`);
+            logger.warn(`[agent] 读取外部引擎网关/模型配置失败，按默认处理: ${err?.message || err}`);
           }
         }
       }
@@ -1393,6 +1416,8 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           cwd,
           promptPrefix,
           filePaths,
+          model: session.engineModel || undefined,
+          rawConfig: externalRawConfig,
           signal: abortController.signal,
           send,
           onChild: (child) => { activeChild = child; },

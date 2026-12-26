@@ -159,6 +159,7 @@ export function buildWakeMessage(entry, job, { outputTailChars = 1500 } = {}) {
  * @param {Function} deps.runTurn                                     runAgentTurn（测试注入替身）
  * @param {Function} [deps.runExternalTurn]  外部 CLI 引擎的回合执行器（runExternalTurn）。会话 engine 是外部 CLI 时用它代替 runTurn
  * @param {(engine: string) => boolean} [deps.isExternalEngine]  判会话引擎是否外部 CLI（claude/codex/opencode/...）
+ * @param {() => Promise<object|null>} [deps.readRawConfig]  读取原始配置（外部引擎唤醒轮算网关 env / 解析模型用）
  * @param {() => Promise<{model:string,name:string,...}>} deps.resolveTurnModel
  * @param {(entry: object) => object|Promise<object>} [deps.buildTurnExtras]
  *        唤醒轮的附加注入（listProjects / dispatchTask / taskStatus / 上下文快照…），
@@ -180,6 +181,7 @@ export function createDispatchWatch({
   runTurn,
   runExternalTurn,
   isExternalEngine,
+  readRawConfig,
   resolveTurnModel,
   buildTurnExtras,
   logger = defaultLogger,
@@ -421,6 +423,10 @@ export function createDispatchWatch({
         // 外部 CLI 引擎：没有 SSE 观众，错误靠 send('error') 事件收集；启动失败 / 协议报错
         // runExternalTurn 不会抛而是 send error 后返回，这里翻成可补跑的 failed 状态。
         let turnError = '';
+        let rawConfig = null;
+        if (typeof readRawConfig === 'function') {
+          try { rawConfig = await readRawConfig(); } catch { rawConfig = null; }
+        }
         const extResult = await runExternalTurn({
           session,
           engine: session.engine,
@@ -429,6 +435,9 @@ export function createDispatchWatch({
             ? '（续上一条任务完成通知）请继续汇报刚才那个任务的执行结果。'
             : buildWakeMessage(entry, job),
           cwd: session.cwd || entry.projectPath || '',
+          // 与普通对话同一口径：沿用会话级模型，网关可用时注入 ANTHROPIC_* env
+          model: session.engineModel || undefined,
+          rawConfig,
           signal: abortController.signal,
           send: (ev) => {
             if (ev && ev.type === 'error') {

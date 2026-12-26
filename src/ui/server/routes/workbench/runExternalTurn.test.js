@@ -369,3 +369,65 @@ test('中止：用户点停止 → 杀掉子进程树并标 [已停止]', async 
   assert.equal(killed, true, '中止必须杀掉子进程（否则界面停了、机器上还在跑）');
   assert.match(c.of('done')[0].content, /已停止/);
 });
+
+// ── 模型中心网关 env 传递 ────────────────────────────────────────────────
+// 有网关配置 → launcher 收到第 4 个参数 { env }；没有 → 保持老三参数调用。
+test('模型中心网关：传 rawConfig + model 时把 env 传给 claude launcher', async () => {
+  const calls = [];
+  const rawConfig = {
+    modelHub: { enabled: false, url: 'https://hub.example', apiKey: 'ak_secret' },
+    models: [
+      { name: 'Alpha', model: 'alpha-model' },
+      { name: 'Beta', model: 'beta-model', isDefault: true },
+    ],
+  };
+  const lines = [JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: '可以' }] } })];
+  const session = baseSession();
+  const c = collector();
+  await runExternalTurn({
+    session, engine: 'claude', userMessage: 'hi', cwd: 'D:/ws',
+    model: 'alpha-model',
+    rawConfig,
+    send: c.send,
+    launchers: {
+      claude: async (...args) => {
+        calls.push(args);
+        return { pid: 1, child: fakeChild(lines) };
+      },
+    },
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 4, '有网关 env 时传第 4 个参数');
+  assert.equal(calls[0][3].env.ANTHROPIC_BASE_URL, 'https://hub.example');
+  assert.equal(calls[0][3].env.ANTHROPIC_AUTH_TOKEN, 'ak_secret');
+  assert.equal(calls[0][3].env.ANTHROPIC_MODEL, 'alpha-model');
+  assert.equal(c.of('content').map(e => e.delta).join(''), '可以');
+});
+
+test('模型中心网关：未配置网关时不传 env（保持老的三参数 launcher 调用）', async () => {
+  const calls = [];
+  const rawConfig = {
+    modelHub: { enabled: true, url: 'https://hub.example', apiKey: '' },
+    models: [{ name: 'Alpha', model: 'alpha-model', isDefault: true }],
+  };
+  const lines = [JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] } })];
+  const session = baseSession();
+  const c = collector();
+  await runExternalTurn({
+    session, engine: 'claude', userMessage: 'hi', cwd: 'D:/ws',
+    model: 'alpha-model',
+    rawConfig,
+    send: c.send,
+    launchers: {
+      claude: async (...args) => {
+        calls.push(args);
+        return { pid: 1, child: fakeChild(lines) };
+      },
+    },
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 3, '没有网关 env 时不能多传参数');
+  assert.equal(c.of('content').map(e => e.delta).join(''), 'ok');
+});

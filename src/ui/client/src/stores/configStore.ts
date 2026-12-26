@@ -357,6 +357,9 @@ export const useConfigStore = defineStore('config', () => {
      *  2026-09-30 从 localStorage 迁来：GUI 每次启动都换一个随机端口，origin 一变
      *  localStorage 就是另一个桶，"记住上次"从来没生效过（详见 src/config.js 同名字段）。 */
     lastTaskExecutor: TaskExecutorId | null
+    /** 外部 CLI 引擎各自选中的模型（key = 引擎 id，value = config.models 里的 model 字段）。
+     *  模型中心网关可用时，外部引擎对话用它决定 ANTHROPIC_MODEL（见 executorGateway.js）。 */
+    externalEngineModels: Record<string, string>
     /** g ai 派活时的执行器优先级（有序，第一个"已安装"的被选中）。空数组 = 不启用，
      *  派发沿用 lastTaskExecutor / 设置里的默认值。存 ui 段而不是顶层：
      *  顶层未知键会被 config.js 的 saveConfig 随 `...projectConfig` 吞进项目级配置。 */
@@ -400,6 +403,7 @@ export const useConfigStore = defineStore('config', () => {
     headerToolsHidden: [],
     lastTaskExecutor: null,
     dispatchExecutorPriority: [],
+    externalEngineModels: {},
     // 默认开：用户装这个功能就是为了"别什么事都让主 agent 干"。
     // 想收回就一个开关 —— 关掉后服务端注入反向约束（只在明确要求时派）。
     agentProactiveDispatch: true,
@@ -408,6 +412,24 @@ export const useConfigStore = defineStore('config', () => {
     colorTheme: DEFAULT_COLOR_THEME,
     editorWorkspaceByProject: {},
   }
+
+  /** 模型中心网关是否可用：只看 url && apiKey（不看 enabled，与服务端 executorGateway 同口径）。
+   *  前端不保留 apiKey，只留一个布尔值。 */
+  const modelHubAvailable = ref(false)
+
+  /** 外部 CLI 引擎各自选中的模型：只收字符串值，脏数据丢掉 */
+  function normalizeExternalEngineModels(value: unknown): Record<string, string> {
+    const out: Record<string, string> = {}
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return out
+    for (const [engine, model] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof engine !== 'string' || !engine.trim()) continue
+      if (typeof model !== 'string' || !model.trim()) continue
+      out[engine.trim()] = model.trim()
+    }
+    return out
+  }
+
+  /** 外部 CLI 引擎各自选中的模型（key = 引擎 id，value = config.models 里的 model 字段） */
 
   // 浅拷贝默认值（避免外部 mutate 到 defaultUiSettings）
   const ui = ref<UiSettings>(JSON.parse(JSON.stringify(defaultUiSettings)))
@@ -629,6 +651,13 @@ export const useConfigStore = defineStore('config', () => {
       if (Array.isArray(configData.models)) {
         models.value = configData.models
       }
+      // 模型中心网关可用性（只看 url + apiKey，不看 enabled）
+      const hub = configData.modelHub
+      modelHubAvailable.value = Boolean(
+        hub && typeof hub === 'object'
+        && typeof hub.url === 'string' && hub.url.trim()
+        && typeof hub.apiKey === 'string' && hub.apiKey.trim()
+      )
 
       // 加载 AI 智能体运行时设置（后端 loadConfig 已规范化，这里只做防御性校验）
       if (Number.isFinite(Number(configData.aiMaxToolIterations)) && Number(configData.aiMaxToolIterations) > 0) {
@@ -959,6 +988,7 @@ export const useConfigStore = defineStore('config', () => {
             : defaultUiSettings.lastTaskExecutor,
           // 派发优先级：白名单 + 去重 + 保序（顺序就是用户的成本意图，排序会把它弄丢）
           dispatchExecutorPriority: normalizeExecutorPriority(configData.ui.dispatchExecutorPriority),
+          externalEngineModels: normalizeExternalEngineModels(configData.ui.externalEngineModels),
           // 只认布尔：手改配置写个字符串不该把"主动派活"变成真值
           agentProactiveDispatch: typeof configData.ui.agentProactiveDispatch === 'boolean'
             ? configData.ui.agentProactiveDispatch
@@ -1124,6 +1154,20 @@ export const useConfigStore = defineStore('config', () => {
     }
     if (Object.keys(payload).length === 0) return
     await saveUiSettings(payload, { immediate: true })
+  }
+
+  /**
+   * 记下某个外部 CLI 引擎选中的模型（写 config.json 的 ui.externalEngineModels）。
+   * 一次性用户动作，immediate 落盘；只走 save-ui-settings 按 key 浅合并。
+   */
+  async function setExternalEngineModel(engine: string, model: string) {
+    const id = String(engine || '').trim()
+    const value = String(model || '').trim()
+    if (!id || !value) return
+    const next = { ...(ui.value.externalEngineModels || {}), [id]: value }
+    if (ui.value.externalEngineModels?.[id] === value) return
+    ui.value.externalEngineModels = next
+    await saveUiSettings({ externalEngineModels: next }, { immediate: true })
   }
 
   /**
@@ -1995,6 +2039,7 @@ export const useConfigStore = defineStore('config', () => {
   return {
     // 状态
     models,
+    modelHubAvailable,
     aiMaxToolIterations,
     aiMaxRequestTokens,
     aiMergeTurnTimeline,
@@ -2012,6 +2057,7 @@ export const useConfigStore = defineStore('config', () => {
     startupPortMax,
     setLastTaskExecutor,
     saveDispatchSettings,
+    setExternalEngineModel,
     notifyPageOnTaskDone,
     notifyBrowserOnTaskDone,
     notifySoundOnTaskDone,

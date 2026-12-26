@@ -49,6 +49,7 @@
 import { spawn, execFile } from 'child_process';
 import { logger } from './shared.js';
 import { engineLabel } from './agentEngines.js';
+import { buildExternalEngineEnv } from './executorGateway.js';
 import {
   createToolCallTracker,
   EXECUTOR_LAUNCHERS,
@@ -97,6 +98,9 @@ function killChildTree(child) {
  * @param {string}   [args.promptPrefix] 拼在用户消息**前面**的工作区状态块（见 agentRoutes）
  * @param {string[]} [args.filePaths]    本轮附件落盘的绝对路径，附在用户消息后面
  * @param {AbortSignal} [args.signal]    用户点「停止」时中止
+ * @param {string|object} [args.model]     hub 模型名或模型对象（见 executorGateway.resolveExternalModel）
+ * @param {object}   [args.rawConfig]     原始配置（含 modelHub / models），用于算网关 env
+ * @param {object}   [args.env]           已算好的网关 env 叠加（给了就不再从 rawConfig 算）
  * @param {(evt: object) => void} args.send  SSE 发送器
  * @param {(child: object) => void} [args.onChild]  spawn 成功后回传，供路由层做中止兜底
  * @param {object}   [args.launchers]    注入口（单测传假的，避免真 spawn CLI）
@@ -111,6 +115,9 @@ export async function runExternalTurn({
   cwd,
   promptPrefix = '',
   filePaths = [],
+  model,
+  rawConfig,
+  env,
   signal,
   send,
   onChild,
@@ -142,9 +149,18 @@ export async function runExternalTurn({
   // 所以统一走 prompt 前缀 —— 一份实现喂五家，且不碰用户的仓库。
   const prompt = `${promptPrefix ? `${promptPrefix}\n\n---\n\n` : ''}${userMessage || ''}${attachBlock}`;
 
+  // 模型中心网关：claude + 网关可用时注入 ANTHROPIC_* env（见 executorGateway.js）。
+  // 其它引擎 / 网关不可用 / 没传配置 → 空对象 → 保持老的三参数 launcher 调用。
+  const envOverlay = env && typeof env === 'object' && Object.keys(env).length > 0
+    ? env
+    : (rawConfig ? buildExternalEngineEnv({ engine, rawConfig, model }) : {});
+  const hasGatewayEnv = Object.keys(envOverlay).length > 0;
+
   let child;
   try {
-    const launched = await launch(cwd, prompt, session.engineSessionId || '');
+    const launched = hasGatewayEnv
+      ? await launch(cwd, prompt, session.engineSessionId || '', { env: envOverlay })
+      : await launch(cwd, prompt, session.engineSessionId || '');
     child = launched?.child;
     if (!child) throw new Error('launcher 未返回子进程');
   } catch (err) {

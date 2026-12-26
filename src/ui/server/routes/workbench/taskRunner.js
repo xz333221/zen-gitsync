@@ -82,6 +82,7 @@ import { MEMORY_DIR } from '../../../../paths.js';
 import { projectIndexFile } from '../../../../memory/store.js';
 import { ensureWorktree } from './worktreeOps.js';
 import { createCheckpoint } from './checkpointOps.js';
+import { applyExternalEngineEnv, buildExternalEngineEnv, resolveExternalModel } from './executorGateway.js';
 
 // ── 运行环境上下文的提供者 ────────────────────────────────────────────────
 // 为什么用注入而不是在这里直接读：拼这份上下文要「最近目录」（在 configManager 上），
@@ -109,6 +110,16 @@ let autoMergeHandler = null;
 
 export function setAutoMergeHandler(fn) {
   autoMergeHandler = typeof fn === 'function' ? fn : null;
+}
+
+// ── 模型中心网关配置的提供者 ──
+// taskRunner 拿不到 configManager（见上方注释），所以由路由层注入一个读取 rawConfig
+// 的函数。spawn claude 前用它算网关 env（见 executorGateway.js）；未注入 / 读取失败时
+// 返回空 env，claude 仍走自己的登录态 —— 与「网关不可用保持旧行为」同一口径。
+let executorGatewayProvider = null;
+
+export function setExecutorGatewayProvider(fn) {
+  executorGatewayProvider = typeof fn === 'function' ? fn : null;
 }
 
 /**
@@ -153,7 +164,14 @@ function resolveProjectMemoryIndex(repoPath) {
 // 返回 { pid, child }：调用方可以监听 child.stdout/stderr 实时收集输出。
 // 不再走 cmd /k 弹窗——claude -p 是非交互模式，输出通过 stdout pipe 实时回传
 // 到前端面板展示。
-export function launchClaudeInNewWindow(cwd, promptText, resumeSessionId) {  return new Promise((resolve, reject) => {
+//
+// options.env（可选）：模型中心网关的 env 叠加（见 executorGateway.js）。不传 / 为空时
+// 与历史行为逐字节一致（继承 process.env，只加 LANG）。
+export function launchClaudeInNewWindow(cwd, promptText, resumeSessionId, options = {}) {  return new Promise((resolve, reject) => {
+    const overlay = options && typeof options === 'object' && options.env && typeof options.env === 'object'
+      ? options.env
+      : null;
+    const buildEnv = () => applyExternalEngineEnv({ ...process.env, LANG: 'zh_CN.UTF-8' }, overlay || {});
     const args = [];
     // 续接历史会话:--resume 必须放在 -p 之前,确保 claude CLI 先识别 resume 上下文
     if (resumeSessionId) {
@@ -212,7 +230,7 @@ export function launchClaudeInNewWindow(cwd, promptText, resumeSessionId) {  ret
         cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        env: { ...process.env, LANG: 'zh_CN.UTF-8' }
+        env: buildEnv()
       });
     } else {
       // macOS / Linux：直接 spawn claude（Node spawn 不走 shell，
@@ -221,7 +239,7 @@ export function launchClaudeInNewWindow(cwd, promptText, resumeSessionId) {  ret
         cwd,
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, LANG: 'zh_CN.UTF-8' }
+        env: buildEnv()
       });
     }
     attachPromptStdin(child, promptText, resolve, reject);
@@ -2727,7 +2745,22 @@ export async function runSingleSubtask(task, sub, repoPath, branch, options) {
     // 查表而不是 if 链：加执行器只改 EXECUTOR_LAUNCHERS 一张表（五家以后 if 链
     // 已经长得该收了）。查无此人理论上不可能 —— normalizeTaskExecutor 刚夹过一遍。
     const launcher = EXECUTOR_LAUNCHERS[executor] || launchClaudeInNewWindow;
-    const { pid, child } = await launcher(runDir, prompt, resumeSessionId);
+    // 模型中心网关：工作台任务没有指定模型时用默认模型（resolveExternalModel 回落）。
+    // 只有 claude 且有网关配置时才会拿到非空 env；其它情况保持老的三参数调用。
+    let launcherOptions;
+    if (executor === 'claude' && typeof executorGatewayProvider === 'function') {
+      try {
+        const rawConfig = await executorGatewayProvider();
+        const model = resolveExternalModel(rawConfig, opts.model);
+        const env = buildExternalEngineEnv({ engine: executor, rawConfig, model });
+        if (Object.keys(env).length > 0) launcherOptions = { env };
+      } catch (err) {
+        logger.warn(`[workbench] 解析外部引擎网关配置失败，按旧环境启动(${executor}): ${err?.message || err}`);
+      }
+    }
+    const { pid, child } = launcherOptions
+      ? await launcher(runDir, prompt, resumeSessionId, launcherOptions)
+      : await launcher(runDir, prompt, resumeSessionId);
     job.pid = pid;
     // 保存 child 引用，供 cancel 接口调用 kill
     job.child = child;

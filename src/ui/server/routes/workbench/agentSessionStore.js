@@ -151,6 +151,8 @@ async function listAgentSessionsMeta(options = {}) {
         // 引擎：老会话没有这个字段，一律视为内置 g ai（历史行为），
         // 与 agentEngines.normalizeAgentEngine 的回落口径一致。
         engine: data.engine || 'gai',
+        // 外部引擎的会话级模型（hub 模型名）；g ai / 老会话为空串
+        engineModel: data.engineModel || '',
         createdAt: data.createdAt || '',
         updatedAt: data.updatedAt || '',
         messageCount: Array.isArray(data.messages) ? data.messages.length : 0,

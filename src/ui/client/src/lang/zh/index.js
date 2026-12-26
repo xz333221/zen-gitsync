@@ -2863,6 +2863,9 @@ export default {
   '@AGENT:智能体引擎': '智能体引擎',
   '@AGENT:新建会话使用的引擎': '新建会话使用的引擎',
   '@AGENT:本会话的引擎已锁定；要换引擎请新建会话': '本会话的引擎已锁定；要换引擎请新建会话',
+  // 外部引擎模型选择（模型中心网关可用时）
+  '@AGENT:外部引擎使用的模型': '外部引擎使用的模型',
+  '@AGENT:选择模型': '选择模型',
   // @AGENT: file path: utils/agentSessionExport.ts, components/CopySessionButton.vue (追加: 复制会话)
   '@AGENT:复制会话': '复制会话',
   '@AGENT:复制本会话的对话内容（默认精简：仅对话正文）': '复制本会话的对话内容（默认精简：仅对话正文）',
