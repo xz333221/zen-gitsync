@@ -1246,6 +1246,57 @@ async function getLockedFiles() {
   return config.lockedFiles || [];
 }
 
+// ── 模型中心连接（cloudRelay）：本机作为设备主动出站连到 ai-model-hub ──────────
+// 只存在 config.json 顶层（跨项目共享、跟这台机器绑定）。令牌是机器凭据，不写进项目配置，
+// 也不随 saveConfig(loadConfig()) 回写到项目段 —— loadConfig 不返回这个键，只走下面的专用读写。
+// 前端状态接口一律不回显 deviceToken 明文（见 routes/cloudRelay.js 的 view 构造）。
+export function defaultCloudRelayConfig() {
+  return { url: '', deviceId: '', deviceToken: '', name: '', unbound: false };
+}
+
+/** 把磁盘上 / 调用方给的对象归一成固定形状，脏字段丢掉。 */
+export function normalizeCloudRelayConfig(value) {
+  const base = defaultCloudRelayConfig();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return base;
+  const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  return {
+    url: str(value.url, 500).replace(/\/+$/, ''),
+    deviceId: str(value.deviceId, 128),
+    deviceToken: str(value.deviceToken, 512),
+    name: str(value.name, 100),
+    unbound: value.unbound === true,
+  };
+}
+
+async function getCloudRelayConfig() {
+  try {
+    const state = await safeLoadRaw();
+    if (!state.ok) return defaultCloudRelayConfig();
+    return normalizeCloudRelayConfig(state.obj?.cloudRelay);
+  } catch {
+    return defaultCloudRelayConfig();
+  }
+}
+
+async function saveCloudRelayConfig(patch = {}) {
+  const state = await safeLoadRaw();
+  if (!state.ok) {
+    const cause = state.error;
+    const detail = cause?.message ? String(cause.message) : String(cause);
+    const head = isJsonParseError(cause)
+      ? '解析配置文件失败,已取消写入模型中心连接以避免覆盖。'
+      : '读取配置文件失败,已取消写入模型中心连接以避免覆盖。';
+    throw new ConfigWriteError(`${head}\n文件: ${configPath}\n原因: ${detail}`, cause);
+  }
+  const raw = state.obj;
+  const current = normalizeCloudRelayConfig(raw.cloudRelay);
+  const input = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {};
+  const next = normalizeCloudRelayConfig({ ...current, ...input });
+  raw.cloudRelay = next;
+  await writeRawConfigFile(raw);
+  return next;
+}
+
 // 全局“最近访问的目录”管理（保存在原始配置的顶层）
 const MAX_RECENT_DIRS = 50;
 
@@ -1350,6 +1401,10 @@ export default {
   getRecentDirectories,
   saveRecentDirectory,
   removeRecentDirectory,
+  getCloudRelayConfig,
+  saveCloudRelayConfig,
+  defaultCloudRelayConfig,
+  normalizeCloudRelayConfig,
   readRawConfigFile,
   writeRawConfigFile,
   // 显式删除某个项目的全部分文件。写路径刻意不做删除(防"只加载了一个项目就写回"

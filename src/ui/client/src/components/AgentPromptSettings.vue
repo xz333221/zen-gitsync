@@ -35,6 +35,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { $t } from '@/lang/static'
 import PeerSettingsPanel from './PeerSettingsPanel.vue'
+import CloudRelaySettingsPanel from './CloudRelaySettingsPanel.vue'
 import { ElMessage } from 'element-plus'
 import { useConfigStore } from '@/stores/configStore'
 import { useOrchestrator } from '@/composables/useOrchestrator'
@@ -341,6 +342,19 @@ async function saveDispatch() {
               {{ $t('@AGENT:配对之后，别的机器上的 g ai 就能问你；你也能在对话里让它去问对方。改完即刻生效。') }}
             </p>
             <PeerSettingsPanel />
+          </section>
+
+          <!-- ── ④ 模型中心连接 ──
+               型号中心（ai.flowdash.cn）做中介：本机主动出站连过去，手机网页就能看到
+               本机项目/会话并继续聊天。绑定令牌只落本机配置，接口不回显。 -->
+          <section class="aps__card aps__card--cloud">
+            <div class="aps__card-head">
+              <h4 class="aps__card-title">{{ $t('@AGENT:模型中心连接') }}</h4>
+            </div>
+            <p class="aps__hint">
+              {{ $t('@AGENT:绑定模型中心后，手机网页可以查看本机项目与会话并继续聊天。') }}
+            </p>
+            <CloudRelaySettingsPanel />
           </section>
         </div>
       </div>

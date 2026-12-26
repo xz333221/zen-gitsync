@@ -102,8 +102,34 @@ async function deleteAgentSessionFile(sessionId) {
   }
 }
 
+/** 消息列表里最近一条用户/助手正文的摘要（设备中继的会话预览用） */
+function lastPreviewText(messages) {
+  if (!Array.isArray(messages)) return '';
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.role !== 'user' && m?.role !== 'assistant') continue;
+    const text = contentText(m.content).replace(/\s+/g, ' ').trim();
+    if (text) return text.slice(0, 160);
+  }
+  return '';
+}
+
+/** 对话界面实际展示的消息条数（用户 + 助手正文，不含 system / tool） */
+function countVisibleMessages(messages) {
+  if (!Array.isArray(messages)) return 0;
+  let n = 0;
+  for (const m of messages) {
+    if (m?.role !== 'user' && m?.role !== 'assistant') continue;
+    if (contentText(m.content).trim()) n += 1;
+  }
+  return n;
+}
+
 // 列表只读 metadata
-async function listAgentSessionsMeta() {
+// options.withPreview=true 时额外带 preview / visibleMessageCount（设备中继协议 sessions.list 用，
+// 现有 /api/agent/sessions 不传这个选项，响应形状保持不变）
+async function listAgentSessionsMeta(options = {}) {
+  const withPreview = options?.withPreview === true;
   await fsp.mkdir(AGENT_SESSIONS_DIR_FIXED, { recursive: true });
   const files = await fsp.readdir(AGENT_SESSIONS_DIR_FIXED);
   const list = [];
@@ -114,7 +140,7 @@ async function listAgentSessionsMeta() {
       const file = path.join(AGENT_SESSIONS_DIR_FIXED, f);
       const stat = await fsp.stat(file);
       const data = JSON.parse(await fsp.readFile(file, 'utf-8'));
-      list.push({
+      const row = {
         sessionId: data.sessionId || sid,
         title: data.title || '(无标题)',
         source: data.source || 'web',  // 'web' | 'cli'
@@ -129,7 +155,12 @@ async function listAgentSessionsMeta() {
         updatedAt: data.updatedAt || '',
         messageCount: Array.isArray(data.messages) ? data.messages.length : 0,
         size: stat.size
-      });
+      };
+      if (withPreview) {
+        row.preview = lastPreviewText(data.messages);
+        row.visibleMessageCount = countVisibleMessages(data.messages);
+      }
+      list.push(row);
     } catch { /* 跳过坏文件 */ }
   }
   list.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
@@ -176,7 +207,7 @@ export function resetSearchEntryCache() {
 }
 
 /** 消息 content → 纯文本（字符串 / parts 数组 / 单个 part；图片等非文本 part 一律跳过） */
-function contentText(content) {
+export function contentText(content) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
     const out = [];
@@ -329,5 +360,6 @@ export const agentSessionStore = {
   listMeta: listAgentSessionsMeta,
   enforceRetention: enforceAgentSessionsRetention,
   rename: renameAgentSession,
+  contentText,
   DIR: AGENT_SESSIONS_DIR_FIXED,
 };

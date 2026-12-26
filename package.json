@@ -212,6 +212,7 @@
     "src/peer/feishuProtocol.js",
     "src/peer/feishuRuntime.js",
     "src/peer/localAsk.js",
+    "src/cloudRelay/**",
     "src/utils/**",
     "src/memory/**",
     "src/gitCommit.js",

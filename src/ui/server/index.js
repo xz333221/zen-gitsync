@@ -33,6 +33,7 @@ import { createErrorHandler } from './middleware/errorHandler.js';
 import { registerUiSocketHandlers } from './socket/registerUiSocketHandlers.js';
 import { ensureSelf } from '../../peer/store.js';
 import { setPeerLocalPort, applyPeerRuntime, stopPeerRuntime, getPeerPort } from './utils/peerRuntime.js';
+import { setCloudRelayLocalPort, setCloudRelayVersionGetter, applyCloudRelayRuntime, stopCloudRelayRuntime } from './utils/cloudRelayRuntime.js';
 import { registerExecRoutes } from './routes/exec.js';
 import { registerTerminalRoutes } from './routes/terminal.js';
 import { registerProcessRoutes } from './routes/process.js';
@@ -59,6 +60,7 @@ import { registerMindmapRoutes } from './routes/mindmap.js';
 import { registerMemoryRoutes } from './routes/memory.js';
 import { registerMcpInstallRoutes } from './routes/mcpInstall.js';
 import { registerPeerSettingsRoutes } from './routes/peerSettings.js';
+import { registerCloudRelayRoutes } from './routes/cloudRelay.js';
 import { registerAgentRoutes } from './routes/workbench/agentRoutes.js';
 // 流式事件统一走 socket.io（替代前端 4 条常驻 SSE，避开 HTTP/1.1 六连接上限）
 import { attachUiEventBridge } from './socket/uiEventBridge.js';
@@ -658,6 +660,9 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
   // 这套只给本机界面用（127.0.0.1 + Origin 守卫）。
   registerPeerSettingsRoutes({ app, role });
 
+  // 「模型中心连接」设置面板：绑定 / 解绑 / 状态（整机一条出站 WebSocket，由 hub 持有）
+  registerCloudRelayRoutes({ app, role, getVersion: () => PKG_VERSION });
+
   perfMark('全部 API 路由注册完成')
 
   // hub 少了执行面三条路由（exec / terminal / process），但前端有些组件是**常驻挂载**的
@@ -828,6 +833,22 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
     }
   }
 
+  // 模型中心设备长连接：整机一条，同样只由非 project 角色（hub/full）持有。
+  // 已绑定（config.json 有 cloudRelay.deviceToken）时启动后自动连，拨号失败在后台退避重试。
+  async function startCloudRelayIfBound(currentPort) {
+    setCloudRelayLocalPort(currentPort);
+    setCloudRelayVersionGetter(() => PKG_VERSION);
+    if (role === 'project') return;
+    try {
+      const st = await applyCloudRelayRuntime({ getVersion: () => PKG_VERSION });
+      if (st.state === 'connecting' || st.state === 'connected') {
+        console.log(chalk.gray('[cloud-relay] 已按配置连接模型中心…'));
+      }
+    } catch (e) {
+      console.warn(chalk.yellow(`[cloud-relay] 启动连接失败（不影响主服务）: ${e?.message || e}`));
+    }
+  }
+
   httpServer.once('listening', async () => {
     if (registerDone) return;
     registerDone = true;
@@ -842,10 +863,14 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
     await startPeerIfEnabled(addr && addr.port).catch((e) => {
       console.warn(chalk.yellow(`[peer] 启动异常: ${e?.message || e}`));
     });
+    await startCloudRelayIfBound(addr && addr.port);
     await registerCurrentInstance().catch((e) => {
       console.warn(chalk.yellow(`[instanceRegistry] 启动注册流程失败: ${e?.message || e}`));
     });
-    httpServer.once('close', () => { stopPeerRuntime().catch(() => {}); });
+    httpServer.once('close', () => {
+      stopPeerRuntime().catch(() => {});
+      stopCloudRelayRuntime().catch(() => {});
+    });
 
     // 项目窗口顺手保证 hub 在跑：公共 4 个板块只在 hub 进程里，没有它这套拆分
     // 就等于"每次都得先记得手动开 hub"。已有活着的 hub 就复用，不重复拉进程。
@@ -968,6 +993,7 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
       // 2) 清心跳 + 反注册实例
       try { clearInterval(heartbeatTimer); } catch (_) {}
       try { await instanceRegistry.unregister(process.pid); } catch (_) {}
+      try { await stopCloudRelayRuntime(); } catch (_) {}
       // 2a) 关掉智能体对话加载的 MCP 连接（stdio 子进程 + HTTP 会话）。
       //     它们不在 runningProcesses 里（走的是 cli/cleanup.js 的 trackChild），
       //     上面的 drain 兜不到 —— 不关的话 Ctrl+C 后会留下一堆 npx 孤儿子进程。

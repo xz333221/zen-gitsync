@@ -710,6 +710,12 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
     // 这台机器的会话列表没有新增"就是这么来的）。
     const peerAsk = req.body?.peer === true;
 
+    // 模型中心设备中继（/api/agent/chat 的本机环回调用，见 src/cloudRelay/handlers.js）：
+    // 它代表手机端在**指定项目**里新建/续聊会话，不受当前窗口所在项目限制；
+    // 不传 projectPath 时行为与原来完全一致（沿用当前项目）。
+    const cloudRelayAsk = req.body?.cloudRelay === true;
+    const cloudRelayProjectPath = cloudRelayAsk ? String(req.body?.projectPath || '').trim() : '';
+
     // 图片附件（base64 dataURL 数组）：前端已限制只能选图片，这里再做一层白名单校验
     const images = (Array.isArray(req.body?.images) ? req.body.images : [])
       .filter(u => typeof u === 'string' && /^data:image\/[\w.+-]+;base64,/.test(u))
@@ -893,7 +899,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         ? getCurrentProjectPath()
         : process.cwd();
       const bodyCwd = String(req.body?.cwd || '').trim();
-      if (!isHub && bodyCwd && normalizeCwd(bodyCwd) !== normalizeCwd(currentProjectCwd)) {
+      if (!isHub && !cloudRelayAsk && bodyCwd && normalizeCwd(bodyCwd) !== normalizeCwd(currentProjectCwd)) {
         send({ type: 'error', error: '当前页面项目与服务端项目不一致，请刷新后重试', code: 'PROJECT_MISMATCH' });
         finished = true;
         return res.end();
@@ -924,7 +930,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
               logger.warn(`[agent] 远端会话迁移到项目中立失败(本轮继续): ${err?.message || err}`);
             });
           }
-        } else if (!isHub && session.cwd && normalizeCwd(session.cwd) !== normalizeCwd(currentProjectCwd)) {
+        } else if (!isHub && !cloudRelayAsk && session.cwd && normalizeCwd(session.cwd) !== normalizeCwd(currentProjectCwd)) {
           send({ type: 'error', error: '该会话属于其他项目，无法在当前项目中继续', code: 'PROJECT_MISMATCH' });
           finished = true;
           return res.end();
@@ -958,7 +964,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           // 远端提问单独标 source：列表里能一眼认出"这条不是我在这台机器上开的"，
           // 也是它不归属任何项目的显式标记（cwd 留空）。
           source: peerAsk ? 'peer' : 'web',
-          cwd: peerAsk ? '' : currentProjectCwd,
+          cwd: peerAsk ? '' : (cloudRelayProjectPath || currentProjectCwd),
           // 会话级工作区选择（空 = 不设定，由 Agent 自行查找；见 fileSpace.js）
           fileSpace: '',
           model: '',

@@ -31,6 +31,7 @@ const SCAN_DIRS = [
   join(ROOT, 'src', 'memory'),
   join(ROOT, 'src', 'mcp'),
   join(ROOT, 'src', 'peer'),
+  join(ROOT, 'src', 'cloudRelay'),
   join(ROOT, 'src', 'ui', 'server'),
 ]
 const PATTERNS = /\.(test|spec)\.(mjs|js|ts)$/
