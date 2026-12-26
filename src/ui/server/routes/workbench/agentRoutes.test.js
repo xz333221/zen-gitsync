@@ -1308,3 +1308,61 @@ test('agent chat：默认模型额度用完自动换备用模型继续（路由�
   assert.match(output, /"type":"model_switched"/);
   assert.doesNotMatch(output, /"type":"error"/);
 });
+
+test('agent chat：g ai 会话级模型 —— 请求里带 model 就优先用它，失败后仍按默认模型兜底', async () => {
+  const activeCwd = path.resolve('active-project');
+  let chatHandler;
+  const app = {
+    get() {}, delete() {}, put() {},
+    post(route, handler) { if (route === '/api/agent/chat') chatHandler = handler; }
+  };
+  registerAgentRoutes({
+    app,
+    getCurrentProjectPath: () => activeCwd,
+    configManager: {
+      readRawConfigFile: async () => ({
+        models: [
+          { name: '主模型', model: 'primary-model', baseURL: 'https://primary.invalid/v1', apiKey: 'k1', isDefault: true },
+          { name: '备用模型', model: 'backup-model', baseURL: 'https://backup.invalid/v1', apiKey: 'k2', isDefault: false },
+          { name: '第三模型', model: 'third-model', baseURL: 'https://third.invalid/v1', apiKey: 'k3', isDefault: false }
+        ]
+      })
+    },
+    snapshotter: STUB_SNAPSHOTTER
+  });
+
+  const originalFetch = globalThis.fetch;
+  const calledModels = [];
+  globalThis.fetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calledModels.push(body.model);
+    if (body.model === 'backup-model') {
+      return new Response(JSON.stringify({
+        error: { message: '已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。(2056)' }
+      }), { status: 429, headers: { 'content-type': 'application/json' } });
+    }
+    return new Response(new ReadableStream({
+      start(stream) {
+        const bytes = new TextEncoder();
+        stream.enqueue(bytes.encode(event({ choices: [{ delta: { content: '主模型的回答' } }] })));
+        stream.enqueue(bytes.encode(event({ choices: [{ delta: {}, finish_reason: 'stop' }] })));
+        stream.enqueue(bytes.encode('data: [DONE]\n\n'));
+        stream.close();
+      }
+    }), { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+
+  let output = '';
+  try {
+    const req = { body: { userMessage: '你好', cwd: activeCwd, model: 'backup-model' }, headers: {}, socket: { once() {} } };
+    const res = { set() {}, flushHeaders() {}, write(c) { output += c; }, end() {} };
+    await chatHandler(req, res);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // 选中的模型打头；它失败后按默认优先的兜底顺序换到主模型
+  assert.deepEqual(calledModels, ['backup-model', 'primary-model']);
+  assert.match(output, /主模型的回答/);
+  assert.doesNotMatch(output, /"type":"error"/);
+});

@@ -83,7 +83,7 @@ import { recordTurnTiming } from '../../../../cli/ai/sessionStore.js';
 import { resolveModels } from '../../../../config.js';
 // 默认模型不可用（额度用完/被限流/网关报错）时的候选链：与其它 AI 生成功能共用
 // 同一份排序/去重/上限口径（默认模型优先，最多 3 个）。见 utils/aiModelFallback.js。
-import { buildModelFallbackChain } from '../../../../utils/aiModelFallback.js';
+import { buildModelFallbackChain, MAX_FALLBACK_MODELS } from '../../../../utils/aiModelFallback.js';
 
 const { genSessionId, autoTitle, read: readSession, write: writeSession, delete: deleteSession, listMeta: listSessionsMeta, enforceRetention } = agentSessionStore;
 
@@ -1146,9 +1146,22 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           const models = resolveModels(rawConfig);
           // 候选链与其它 AI 功能同口径：默认模型排第一、其余按配置顺序跟上（最多 3 个）。
           // 这里只决定「试谁、按什么顺序」，真正的轮内切换在 agentChat 的每次 LLM 请求上。
-          const chain = buildModelFallbackChain(models);
+          // 会话级模型（与外部引擎同一口径）：请求带了 model 且能在配置里找到 → 拿它当首选
+          // （g ai 允许中途换模型，每轮都可以带）；否则沿用上次落定的 session.engineModel；
+          // 都没有 → 默认模型打头。选中的模型之外，默认模型照旧按兜底顺序跟在后面。
+          const requestedModel = typeof req.body?.model === 'string' ? req.body.model.trim() : '';
+          const pickByModel = (value) => (value
+            ? models.find(m => m && String(m.model || '').trim() === value && String(m.baseURL || '').trim()) || null
+            : null);
+          const pickedModel = pickByModel(requestedModel) || pickByModel(String(session.engineModel || '').trim());
+          let chain = buildModelFallbackChain(models);
+          if (pickedModel && chain[0] !== pickedModel) {
+            chain = [pickedModel, ...chain.filter(m => m !== pickedModel)].slice(0, MAX_FALLBACK_MODELS);
+          }
           model = chain[0] || models.find(m => m.isDefault) || models[0];
           fallbackModels = chain.slice(1);
+          // 落定这一轮实际用的模型：会话列表/续聊/前端模型片都读 session.engineModel
+          session.engineModel = model?.model ? String(model.model) : '';
           // 请求预算：全局配置 aiMaxRequestTokens（缺省/越界由 resolveRequestBudget
           // 兜底夹取），与 CLI `g ai`、设置页保存回执共用同一份解析 —— 别在这里另算。
           requestBudget = resolveRequestBudget(rawConfig.aiMaxRequestTokens);

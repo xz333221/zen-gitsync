@@ -796,3 +796,61 @@ describe('AgentView 外部引擎模型选择', () => {
     expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
   })
 })
+
+// ── g ai 内置引擎的模型选择 + 下拉里的供应商信息 ──────────────────────
+describe('AgentView g ai 模型选择', () => {
+  const GAI_MODELS = [
+    { name: 'deepseek-v4.1-flash-1214(百炼 Token Plan)', model: 'deepseek-v4.1-flash-1214', isDefault: true, baseURL: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' },
+    { name: 'Agnes 3.0', model: 'agnes-3.0-flash', isDefault: false, baseURL: 'https://apihub.agnes-ai.com/v1' },
+  ]
+
+  it('g ai 也能选模型：网关不可用也出现选择器，默认选中默认模型并随请求发送', async () => {
+    configState.models = GAI_MODELS
+    configState.modelHubAvailable = false
+    const w = mountView()
+    await nextTick()
+    const select = w.findComponent({ name: 'ElSelect' })
+    expect(select.exists()).toBe(true)
+    expect(select.props('modelValue')).toBe('deepseek-v4.1-flash-1214')
+    const chat = w.findComponent({ name: 'ChatContainer' })
+    expect(chat.props('model')).toBe('deepseek-v4.1-flash-1214(百炼 Token Plan)')
+
+    await chat.vm.$emit('send', { text: '你好', files: [] })
+    expect(agent.sendMessage.mock.calls[0][2].model).toBe('deepseek-v4.1-flash-1214')
+  })
+
+  it('g ai 持久化选择生效：显示并发送 ui.externalEngineModels.gai', async () => {
+    configState.models = GAI_MODELS
+    configState.ui.externalEngineModels = { gai: 'agnes-3.0-flash' }
+    const w = mountView()
+    await nextTick()
+    const select = w.findComponent({ name: 'ElSelect' })
+    expect(select.props('modelValue')).toBe('agnes-3.0-flash')
+    expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
+    await w.findComponent({ name: 'ChatContainer' }).vm.$emit('send', { text: '你好', files: [] })
+    expect(agent.sendMessage.mock.calls[0][2].model).toBe('agnes-3.0-flash')
+  })
+
+  it('g ai 已落盘的会话仍可切换模型（不置灰）', async () => {
+    configState.models = GAI_MODELS
+    agent.isEngineLocked.value = true
+    agent.currentEngine.value = 'gai'
+    const w = mountView()
+    await nextTick()
+    const select = w.findComponent({ name: 'ElSelect' })
+    expect(select.props('disabled')).toBe(false)
+    select.vm.$emit('update:modelValue', 'agnes-3.0-flash')
+    await nextTick()
+    expect(configState.setExternalEngineModel).toHaveBeenCalledWith('gai', 'agnes-3.0-flash')
+  })
+
+  it('下拉选项标出供应商名（按 baseURL 认）', async () => {
+    configState.models = GAI_MODELS
+    const w = mountView()
+    await nextTick()
+    const opts = w.findAllComponents({ name: 'ElOption' })
+    expect(opts.length).toBe(2)
+    expect(opts[0].text()).toContain('阿里云百炼 Token Plan')
+    expect(opts[1].text()).toContain('Agnes AI')
+  })
+})

@@ -14,7 +14,7 @@
 //
 import { describe, test, expect } from 'vitest'
 
-import { providerIconName, providerLogoUrl, providerLogoUrlForBaseURL } from './providerLogo'
+import { providerIconName, providerLogoUrl, providerLogoUrlForBaseURL, providerNameForBaseURL } from './providerLogo'
 
 describe('providerIconName', () => {
   test('按域名认服务商，与 ai-model-form 表单里的名单一致', () => {
@@ -106,5 +106,45 @@ describe('providerLogoUrlForBaseURL', () => {
       '/dark/commandcode.png'
     )
     expect(providerLogoUrlForBaseURL('https://example.com/v1', 'dark')).toBe('')
+  })
+})
+
+describe('providerIconName 的本机端点', () => {
+  test('WorkBuddy 本地桥没有官方标 → 留空，不当成 Ollama', () => {
+    expect(providerIconName('http://127.0.0.1:39320/v1')).toBe('')
+    expect(providerIconName('http://localhost:11434/v1')).toBe('ollama')
+  })
+})
+
+describe('providerNameForBaseURL', () => {
+  test('按域名认供应商名（文案与 ai-model-form 表单一致）', () => {
+    expect(providerNameForBaseURL('https://api.deepseek.com/v1')).toBe('DeepSeek')
+    expect(providerNameForBaseURL('https://api.minimaxi.com/v1')).toBe('MiniMax')
+    expect(providerNameForBaseURL('https://api.moonshot.cn/v1')).toBe('Moonshot (Kimi)')
+    expect(providerNameForBaseURL('https://open.bigmodel.cn/api/paas/v4')).toBe('智谱 (GLM)')
+    expect(providerNameForBaseURL('https://dashscope.aliyuncs.com/compatible-mode/v1')).toBe('阿里 (Qwen)')
+    expect(providerNameForBaseURL('https://apihub.agnes-ai.com/v1')).toBe('Agnes AI')
+    expect(providerNameForBaseURL('https://api.agnes-ai.cn/v1')).toBe('Agnes AI（国内版）')
+    expect(providerNameForBaseURL('https://amr-link.open-design.ai/v1')).toBe('OpenDesign (AMR)')
+    expect(providerNameForBaseURL('https://qianfan.baidubce.com/v2/tokenplan/personal')).toBe('百度千帆 (Baidu Qianfan)')
+    expect(providerNameForBaseURL('https://api.commandcode.ai/provider/v1')).toBe('Command Code')
+  })
+
+  test('同域不同套餐按路径细分：火山 Agent / Coding、阿里 Token / Coding', () => {
+    expect(providerNameForBaseURL('https://ark.cn-beijing.volces.com/api/coding/v3')).toBe('火山方舟 Coding Plan')
+    expect(providerNameForBaseURL('https://ark.cn-beijing.volces.com/api/plan/v3')).toBe('火山方舟 Agent Plan')
+    expect(providerNameForBaseURL('https://ark.cn-beijing.volces.com/other')).toBe('火山方舟')
+    expect(providerNameForBaseURL('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')).toBe('阿里云百炼 Token Plan')
+    expect(providerNameForBaseURL('https://coding.dashscope.aliyuncs.com/v1')).toBe('阿里云百炼 Coding Plan')
+  })
+
+  test('本机端点按端口认：Ollama / WorkBuddy；认不出 / 非法 URL 返回空串', () => {
+    expect(providerNameForBaseURL('http://localhost:11434/v1')).toBe('Ollama (本地)')
+    expect(providerNameForBaseURL('http://127.0.0.1:39320/v1')).toBe('WorkBuddy')
+    expect(providerNameForBaseURL('http://127.0.0.1:8080/v1')).toBe('')
+    expect(providerNameForBaseURL('https://example.com/v1')).toBe('')
+    expect(providerNameForBaseURL('not a url')).toBe('')
+    expect(providerNameForBaseURL('')).toBe('')
+    expect(providerNameForBaseURL(undefined)).toBe('')
   })
 })

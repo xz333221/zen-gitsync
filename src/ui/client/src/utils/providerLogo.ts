@@ -75,6 +75,44 @@ const HOST_TO_ICON: Record<string, string> = {
 }
 
 /**
+ * host（全小写）→ 供应商显示名。文案与 ai-model-form 表单里「接口地址」下拉的
+ * 服务商名同一份（那个包没导出名单，只能在这里再列一次），模型下拉用它标出
+ * 每个模型来自哪家供应商。
+ *
+ * 同一个域名下不同套餐（火山 Agent / Coding Plan）在 providerNameForBaseURL
+ * 里按路径细分；这里给的是兜底名。认不出返回空串 —— 不显示供应商，
+ * 而不是编一个。
+ */
+const HOST_TO_PROVIDER: Record<string, string> = {
+  'api.openai.com': 'OpenAI',
+  'api.anthropic.com': 'Anthropic (Claude)',
+  'api.deepseek.com': 'DeepSeek',
+  'generativelanguage.googleapis.com': 'Google (Gemini)',
+  'api.x.ai': 'xAI (Grok)',
+  'api.llama-api.com': 'Meta (Llama)',
+  'integrate.api.nvidia.com': '英伟达',
+  'api.mistral.ai': 'Mistral AI',
+  'api.minimaxi.com': 'MiniMax',
+  'api.minimax.chat': 'MiniMax',
+  'api.moonshot.cn': 'Moonshot (Kimi)',
+  'open.bigmodel.cn': '智谱 (GLM)',
+  'dashscope.aliyuncs.com': '阿里 (Qwen)',
+  'coding.dashscope.aliyuncs.com': '阿里云百炼 Coding Plan',
+  'token-plan.cn-beijing.maas.aliyuncs.com': '阿里云百炼 Token Plan',
+  'api.cohere.com': 'Cohere',
+  'api.groq.com': 'Groq',
+  'api.together.xyz': 'Together AI',
+  'openrouter.ai': 'OpenRouter',
+  'opencode.ai': 'OpenCode Go (订阅)',
+  'api.commandcode.ai': 'Command Code',
+  'apihub.agnes-ai.com': 'Agnes AI',
+  'api.agnes-ai.cn': 'Agnes AI（国内版）',
+  'amr-link.open-design.ai': 'OpenDesign (AMR)',
+  'qianfan.baidubce.com': '百度千帆 (Baidu Qianfan)',
+  'ark.cn-beijing.volces.com': '火山方舟',
+}
+
+/**
  * 图标包里没有的品牌（实测 CDN 404），用内联 SVG。
  *
  * 这些标都是单色路径，fill 必须跟主题走 —— 固定深色会让图标融进深色背景，
@@ -105,13 +143,47 @@ const INLINE_LOGOS: Record<string, (theme: ProviderTheme) => string> = {
 export function providerIconName(baseURL: string | undefined | null): string {
   const raw = typeof baseURL === 'string' ? baseURL.trim() : ''
   if (!raw) return ''
-  let host = ''
+  let url: URL
   try {
-    host = new URL(raw).hostname.toLowerCase()
+    url = new URL(raw)
   } catch {
     return ''
   }
+  const host = url.hostname.toLowerCase()
+  // 本机端点：39320 是 WorkBuddy 的本地桥，不是 Ollama —— 没有官方标就留空
+  if ((host === 'localhost' || host === '127.0.0.1') && url.port === '39320') return ''
   return HOST_TO_ICON[host] ?? ''
+}
+
+/**
+ * baseURL → 供应商显示名（给模型下拉用）。
+ * 按 host 认；同域不同套餐（火山 Agent / Coding Plan）按路径细分，
+ * 本机端点（Ollama / WorkBuddy）按端口细分。认不出返回空串。
+ */
+export function providerNameForBaseURL(baseURL: string | undefined | null): string {
+  const raw = typeof baseURL === 'string' ? baseURL.trim() : ''
+  if (!raw) return ''
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return ''
+  }
+  const host = url.hostname.toLowerCase()
+  const path = url.pathname.toLowerCase()
+  // 火山方舟：同一个域名下两套订阅套餐数据面路径不同（填错会 404）
+  if (host === 'ark.cn-beijing.volces.com') {
+    if (path.startsWith('/api/coding')) return '火山方舟 Coding Plan'
+    if (path.startsWith('/api/plan')) return '火山方舟 Agent Plan'
+    return HOST_TO_PROVIDER[host]
+  }
+  // 本机端点：按端口认
+  if (host === 'localhost' || host === '127.0.0.1') {
+    if (url.port === '39320') return 'WorkBuddy'
+    if (url.port === '11434') return 'Ollama (本地)'
+    return ''
+  }
+  return HOST_TO_PROVIDER[host] ?? ''
 }
 
 /** 图标名 + 主题 → 完整图片地址；图标名为空返回空串。 */
