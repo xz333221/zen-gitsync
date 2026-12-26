@@ -6,8 +6,8 @@
 //     所以 id/名字一律从 utils/taskExecutor.ts 派生，**不在这里再写一份**。
 //     本仓库为"同一份清单抄两处"吃过亏（见 server 侧 agentParity.test.js 的注释），
 //     加第五家时应当只改 taskExecutor.ts 一处。
-//   - 选择记在 localStorage（与工作台的临时切换同一取舍：比"只在内存"多活一次刷新，
-//     又不污染 config.json —— 文件里那份始终代表工作台的默认执行器）
+//   - "下次新建会话用哪个引擎"就是一个全局设置：config.json 的 `agentEngine`
+//     （configStore.agentEngine，设置页「默认主 Agent」与面板顶部选择器改的是同一份）
 //
 // ⚠️ 与工作台**不同**的一条：工作台可以每次派发都临时换执行器；
 //    这里一旦会话开了头就锁死引擎，中途只能新建会话。原因是各家的续聊标识互不通用
@@ -70,8 +70,6 @@ export const AGENT_ENGINE_OPTIONS: AgentEngineOption[] = [
   ...TASK_EXECUTOR_OPTIONS.map(o => ({ id: o.id as AgentEngineId, name: o.name })),
 ]
 
-const STORAGE_KEY = 'zen-gitsync-agent-engine'
-
 export function isAgentEngineId(value: unknown): value is AgentEngineId {
   if (value === 'gai') return true
   if (isPeerEngineId(value)) return true
@@ -87,24 +85,4 @@ export function agentEngineName(id?: string | null): string {
 /** 是否是外部 CLI 引擎（服务端会 spawn 子进程，权限档与 g ai 完全不同） */
 export function isExternalAgentEngine(id?: string | null): id is TaskExecutorId {
   return isTaskExecutorId(id)
-}
-
-/** 读上次在面板里选的引擎（只影响**新建会话**的默认值）；没存过/损坏返回 null */
-export function getStoredAgentEngine(): AgentEngineId | null {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (isAgentEngineId(raw)) return raw
-  } catch { /* localStorage 不可用（隐私模式等） */ }
-  return null
-}
-
-/** 读上次选的引擎；没有/损坏时回落内置 g ai */
-export function getSelectedAgentEngine(): AgentEngineId {
-  return getStoredAgentEngine() ?? 'gai'
-}
-
-export function setSelectedAgentEngine(value: AgentEngineId): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, value)
-  } catch { /* 忽略：下次启动回落默认 */ }
 }

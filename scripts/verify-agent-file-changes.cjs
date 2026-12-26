@@ -135,7 +135,12 @@ async function main() {
   const page = await ctx.newPage()
   page.on('pageerror', (e) => pageErrors.push(String(e)))
 
-  await page.addInitScript(() => { try { localStorage.setItem('zen-gitsync-agent-engine', 'gai') } catch {} })
+  // 主 Agent 引擎现在是 config.json 的 agentEngine（不是 localStorage）；强制成内置 g ai。
+  await page.route('**/api/config/getConfig*', async (route) => {
+    const resp = await route.fetch()
+    const data = await resp.json()
+    await route.fulfill({ response: resp, json: { ...data, agentEngine: 'gai' } })
+  })
 
   let round = 0
   await page.route('**/api/agent/chat', async (route) => {
