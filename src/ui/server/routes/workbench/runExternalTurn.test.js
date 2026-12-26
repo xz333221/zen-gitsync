@@ -474,3 +474,37 @@ test('模型中心网关：未配置网关时不传 env（保持老的三参数 
   assert.equal(calls[0].length, 3, '没有网关 env 时不能多传参数');
   assert.equal(c.of('content').map(e => e.delta).join(''), 'ok');
 });
+
+test('模型中心网关：dsh 引擎把 DEEPSEEK_* env 和解析出的模型名交给 launcher', async () => {
+  const calls = [];
+  const rawConfig = {
+    modelHub: { enabled: false, url: 'https://hub.example', apiKey: 'ak_secret' },
+    models: [
+      { name: 'Alpha', model: 'alpha-model' },
+      { name: 'Beta', model: 'beta-model', isDefault: true },
+    ],
+  };
+  const lines = [JSON.stringify({ type: 'text', text: 'ok' })];
+  const session = baseSession();
+  const c = collector();
+  await runExternalTurn({
+    session, engine: 'dsh', userMessage: 'hi', cwd: 'D:/ws',
+    model: 'alpha-model',
+    rawConfig,
+    send: c.send,
+    launchers: {
+      dsh: async (...args) => {
+        calls.push(args);
+        return { pid: 1, child: fakeChild(lines) };
+      },
+    },
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 4);
+  assert.equal(calls[0][3].env.DEEPSEEK_BASE_URL, 'https://hub.example');
+  assert.equal(calls[0][3].env.DEEPSEEK_API_KEY, 'ak_secret');
+  assert.equal(calls[0][3].model, 'alpha-model');
+  assert.equal(c.of('content').map(e => e.delta).join(''), 'ok');
+  assert.equal(c.of('done').length, 1);
+});

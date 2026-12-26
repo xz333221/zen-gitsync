@@ -53,6 +53,7 @@
 // 它携带本次要跑的 title / desc / promptOverride / attachments。路由层构造它，
 // 续聊时同一任务会造出新的载体（`{taskId}__simple__r1` 等），job.subId 记的就是它。
 
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -2200,8 +2201,11 @@ export function createMcodeEventHandler(job, appendOutput, appendThinking, toolC
 // spawn .cmd 有 EINVAL 限制 → 优先解析 shim 成 node + @deepseek-ai/dsh/lib/bin.js，
 // 与 mcode 同一条思路；解不出才退回 shell 执行。
 //
-// 凭据完全交给 dsh 自己（启动环境 / <cwd>/.env / $DSH_HOME/.env 的 DEEPSEEK_API_KEY），
-// 这里不读、不写、不落盘任何密钥；只把空串的 DEEPSEEK_API_KEY 删掉，免得遮蔽 .env 后备。
+// 凭据：没接模型中心网关时完全交给 dsh 自己（启动环境 / <cwd>/.env / $DSH_HOME/.env 的
+// DEEPSEEK_API_KEY）；接了网关时由 executorGateway 注入 DEEPSEEK_BASE_URL /
+// DEEPSEEK_API_KEY（只进 spawn env，不落盘日志/文件），并用 --patch overlay 把
+// 默认模型从 hub 不认的 deepseek-flash 改成选中的模型（见 buildDshModelPatchYaml）。
+// 这里只把空串的 DEEPSEEK_API_KEY 删掉，免得遮蔽 .env 后备。
 
 const dshCapabilityCache = new Map(); // exe -> Promise<boolean>(支持 --json / 权限开关 / 续聊)
 
@@ -2298,10 +2302,85 @@ export function detectDshJsonSupport(exe, prefixArgs = [], shell = false) {
   return task;
 }
 
-/** dsh spawn argv（纯函数，理由同另几家的 buildXxxArgs）。 */
-export function buildDshArgs(resumeSessionId, jsonMode = true) {
+/**
+ * dsh 模型 overlay 内容（YAML）：覆盖 agent-default-model 的 provider + model。
+ * dsh 默认模型是 deepseek-flash，模型中心不认这个名字（404）；必须写成 hub 里
+ * config.models 的 m.model。patch 条目是整份 config 替换，所以两个字段都要写。
+ * 模型名用 JSON.stringify 包成 YAML 双引号标量，防止特殊字符破坏语法。
+ *
+ * 带 baseURL（网关注入）时再追加一条 llm-deepseek 的整份 config：
+ *   - 用户本机 ~/.dsh/profiles/headless/cordis.patch.yml 里 llm-deepseek 写死了
+ *     baseURL（兜底用的第三方端点），而 dsh 取值顺序是 config.baseURL ?? env，
+ *     光靠 DEEPSEEK_BASE_URL 覆盖不了 → 必须用 --patch 把 baseURL 显式指回模型中心。
+ *   - patch 是整份 config 替换，apiKeyEnv 与 models 目录都要一起写；models 里放
+ *     本次选中的模型，保证 agent-default-model 指向的模型在目录中存在。
+ * 只写临时 overlay，不改用户 ~/.dsh 下的配置。
+ */
+export function buildDshModelPatchYaml(modelName, baseUrl = '') {
+  const name = String(modelName || '').trim();
+  const url = String(baseUrl || '').trim();
+  const lines = [];
+  if (url) {
+    lines.push(
+      '- id: llm-deepseek',
+      '  config:',
+      `    baseURL: ${JSON.stringify(url)}`,
+      '    apiKeyEnv: DEEPSEEK_API_KEY',
+      '    models:',
+      `      - id: ${JSON.stringify(name)}`,
+      `        name: ${JSON.stringify(name)}`,
+      '        contextWindow: 1000000',
+    );
+  }
+  lines.push(
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: deepseek-official',
+    `    model: ${JSON.stringify(name)}`,
+    '',
+  );
+  return lines.join('\n');
+}
+
+const dshModelPatchCache = new Map(); // `${modelName}\0${baseUrl}` -> 临时 overlay 文件绝对路径
+
+/**
+ * 把模型 overlay 写到 os.tmpdir()（按模型名+网关地址去重/缓存，UTF-8 无 BOM）。
+ * 不碰用户的 ~/.dsh 配置（那是用户自己的兜底，红线）。
+ * @returns {string|null} 写入失败返回 null（launcher 会退回不传 --patch）
+ */
+export function writeDshModelPatchFile(modelName, baseUrl = '') {
+  const name = String(modelName || '').trim();
+  if (!name) return null;
+  const url = String(baseUrl || '').trim();
+  const cacheKey = `${name}\0${url}`;
+  const cached = dshModelPatchCache.get(cacheKey);
+  if (cached) {
+    try { if (fs.existsSync(cached)) return cached; } catch { /* 重写 */ }
+  }
+  try {
+    const hash = crypto.createHash('sha256').update(cacheKey).digest('hex').slice(0, 12);
+    const file = path.join(os.tmpdir(), `zen-dsh-model-${hash}.patch.yml`);
+    const body = buildDshModelPatchYaml(name, url);
+    let needWrite = true;
+    try { needWrite = fs.readFileSync(file, 'utf8') !== body; } catch { /* 不存在则写 */ }
+    if (needWrite) fs.writeFileSync(file, body, { encoding: 'utf8' });
+    dshModelPatchCache.set(cacheKey, file);
+    return file;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * dsh spawn argv（纯函数，理由同另几家的 buildXxxArgs）。
+ * patchFile 可选：只有 0.3+ 且确实要覆盖默认模型时才在 `-` 之前加
+ * `--patch <file>`（launcher 层选项，需位于 app 参数之前；`-` 是 app 参数）。
+ */
+export function buildDshArgs(resumeSessionId, jsonMode = true, patchFile = null) {
   const args = ['--profile', 'headless'];
   if (jsonMode) {
+    if (patchFile) args.push('--patch', String(patchFile));
     args.push('--json');
     // headless 无人值守：danger-full-access = sandbox 全放开 + approval never（官方预设表）
     args.push('--permission-mode', 'danger-full-access', '--approval-policy', 'never');
@@ -2312,26 +2391,43 @@ export function buildDshArgs(resumeSessionId, jsonMode = true) {
   return args;
 }
 
-/** dsh 子进程环境：继承全部（含 DEEPSEEK_API_KEY），只统一 locale 并清掉空串 key。 */
-export function buildDshEnv() {
-  const env = { ...process.env, LANG: 'zh_CN.UTF-8' };
+/**
+ * dsh 子进程环境：继承全部（含 DEEPSEEK_API_KEY），叠加模型中心网关 env（可选），
+ * 统一 locale 并清掉空串 DEEPSEEK_API_KEY。
+ */
+export function buildDshEnv(overlay) {
+  const env = applyExternalEngineEnv({ ...process.env, LANG: 'zh_CN.UTF-8' }, overlay || {});
   // 官方 headless 凭据顺序：启动环境 → <cwd>/.env → $DSH_HOME/.env。
   // 导出成空串会遮蔽 .env 后备，所以空值直接删掉。
   if (env.DEEPSEEK_API_KEY === '') delete env.DEEPSEEK_API_KEY;
   return env;
 }
 
-/** spawn dsh headless 跑一个 prompt（非交互），返回 { pid, child }。 */
-export async function launchDshHeadless(cwd, promptText, resumeSessionId) {
+/**
+ * spawn dsh headless 跑一个 prompt（非交互），返回 { pid, child }。
+ *
+ * options.env：模型中心网关 env 叠加（见 executorGateway.js）；不传保持旧环境。
+ * options.model：hub 模型名（m.model）。0.3+ 时写 --patch overlay 覆盖 dsh 默认
+ * deepseek-flash（模型中心不认）；0.1.x 没有 --patch，忽略。
+ */
+export async function launchDshHeadless(cwd, promptText, resumeSessionId, options = {}) {
+  const overlay = options && typeof options === 'object' && options.env && typeof options.env === 'object'
+    ? options.env
+    : null;
+  const modelName = options && typeof options.model === 'string' ? options.model.trim() : '';
+  const gatewayBaseUrl = overlay && typeof overlay.DEEPSEEK_BASE_URL === 'string'
+    ? overlay.DEEPSEEK_BASE_URL.trim()
+    : '';
   const { exe, prefixArgs, shell } = resolveDshExe();
   const jsonMode = await detectDshJsonSupport(exe, prefixArgs, shell);
-  const spawnArgs = [...prefixArgs, ...buildDshArgs(jsonMode ? resumeSessionId : '', jsonMode)];
+  const patchFile = jsonMode && modelName ? writeDshModelPatchFile(modelName, gatewayBaseUrl) : null;
+  const spawnArgs = [...prefixArgs, ...buildDshArgs(jsonMode ? resumeSessionId : '', jsonMode, patchFile)];
   return new Promise((resolve, reject) => {
     const opts = {
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      env: buildDshEnv(),
+      env: buildDshEnv(overlay),
       shell,
     };
     if (process.platform !== 'win32') opts.detached = true;
@@ -2772,14 +2868,18 @@ export async function runSingleSubtask(task, sub, repoPath, branch, options) {
     // 已经长得该收了）。查无此人理论上不可能 —— normalizeTaskExecutor 刚夹过一遍。
     const launcher = EXECUTOR_LAUNCHERS[executor] || launchClaudeInNewWindow;
     // 模型中心网关：工作台任务没有指定模型时用默认模型（resolveExternalModel 回落）。
-    // 只有 claude 且有网关配置时才会拿到非空 env；其它情况保持老的三参数调用。
+    // claude 注入 ANTHROPIC_*；dsh 注入 DEEPSEEK_* 并把模型名交给 launcher 写 --patch。
+    // 其它执行器或网关不可用时保持老的三参数调用。
     let launcherOptions;
-    if (executor === 'claude' && typeof executorGatewayProvider === 'function') {
+    if ((executor === 'claude' || executor === 'dsh') && typeof executorGatewayProvider === 'function') {
       try {
         const rawConfig = await executorGatewayProvider();
-        const model = resolveExternalModel(rawConfig, opts.model);
-        const env = buildExternalEngineEnv({ engine: executor, rawConfig, model });
-        if (Object.keys(env).length > 0) launcherOptions = { env };
+        const resolved = resolveExternalModel(rawConfig, opts.model);
+        const modelName = typeof resolved?.model === 'string' ? resolved.model.trim() : '';
+        const env = buildExternalEngineEnv({ engine: executor, rawConfig, model: resolved });
+        if (Object.keys(env).length > 0) {
+          launcherOptions = { env, ...(modelName ? { model: modelName } : {}) };
+        }
       } catch (err) {
         logger.warn(`[workbench] 解析外部引擎网关配置失败，按旧环境启动(${executor}): ${err?.message || err}`);
       }

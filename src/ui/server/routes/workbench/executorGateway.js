@@ -17,6 +17,8 @@
 // 模型中心（ai-model-hub）提供了 Anthropic Messages 兼容层（POST /v1/messages），
 // 所以给 claude CLI 注入一组 ANTHROPIC_* 环境变量，它就会跳过 OAuth 登录、把请求打到
 // 模型中心，并跑任意一个已同步进 config.models 的模型。
+// dsh（DeepSeek Harness）同理：llm-deepseek 适配器走同一套 Messages 协议，注入
+// DEEPSEEK_BASE_URL / DEEPSEEK_API_KEY 即可（模型名另由 launcher 的 --patch 指定）。
 //
 // 三条硬约束：
 //   1. **不写用户的 ~/.claude 配置**（与 executorModels.js 同一条红线）——
@@ -79,6 +81,38 @@ export function resolveExternalModel(rawConfig, requestedModel) {
 }
 
 /**
+ * Node 版本是否支持 `--use-system-ca`（Node 22.15 起支持；npm 上 dsh 的 engines
+ * 要求 ^24.22.3 || >=26.13.1，但这里只按实际运行 dsh 的 node 能力判断）。
+ *
+ * @param {string} [version] 默认 process.versions.node
+ * @returns {boolean}
+ */
+export function nodeSupportsUseSystemCa(version = process.versions.node) {
+  const m = String(version || '').match(/^(\d+)\.(\d+)\./);
+  if (!m) return false;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  return major > 22 || (major === 22 && minor >= 15);
+}
+
+/**
+ * 把选项追加到已有的 NODE_OPTIONS 末尾；已经有该选项时不重复追加。
+ * 用户环境里的其它 NODE_OPTIONS 必须原样保留，不能粗暴覆盖。
+ *
+ * @param {string|undefined} current
+ * @param {string} option 例：'--use-system-ca'
+ * @returns {string}
+ */
+export function appendNodeOption(current, option) {
+  const opt = String(option || '').trim();
+  const cur = typeof current === 'string' ? current.trim() : '';
+  if (!opt) return cur;
+  const parts = cur ? cur.split(/\s+/) : [];
+  if (parts.includes(opt)) return cur;
+  return cur ? `${cur} ${opt}` : opt;
+}
+
+/**
  * 引擎 → env builder 映射表。
  * builder 拿 `{ hub, modelName }`，返回要叠加到 spawn env 上的键值。
  * 接新引擎只在这里加一项（并同步补单测）。
@@ -100,13 +134,37 @@ const EXTERNAL_ENGINE_ENV_BUILDERS = {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     };
   },
+  // dsh（DeepSeek Harness，@deepseek-ai/dsh）的 llm-deepseek 适配器也是 Anthropic
+  // Messages 协议：DEEPSEEK_BASE_URL 覆盖默认 https://api.deepseek.com/anthropic
+  // （请求追加 /v1/messages），DEEPSEEK_API_KEY 走 x-api-key。
+  //   - headless profile 禁用了凭据存储，只认继承环境 / <cwd>/.env / $DSH_HOME/.env
+  //     的 DEEPSEEK_API_KEY，且启动环境优先级最高 → 在 spawn env 里注入即可。
+  //   - **模型名不在 env 里**：dsh 的默认模型是 provider=deepseek-official、
+  //     model=deepseek-flash，模型中心不认这个名字；选中模型的 m.model 由 launcher
+  //     通过 `--patch` overlay 注入（见 taskRunner 的 dsh 段），这里只给网关地址与 key。
+  //   - 私有 CA（如 https://ai.flowdash.cn 的私有证书链）Node 默认不信任，会报
+  //     UNABLE_TO_GET_ISSUER_CERT_LOCALLY；node >= 22.15 支持 --use-system-ca，
+  //     借 NODE_OPTIONS 传给 dsh 进程。只在真的注入网关时追加，且保留用户已有项。
+  dsh({ hub, modelName }) {
+    const baseUrl = String(hub.url || '').trim();
+    const apiKey = String(hub.apiKey || '').trim();
+    if (!baseUrl || !apiKey || !modelName) return {};
+    const env = {
+      DEEPSEEK_BASE_URL: baseUrl,
+      DEEPSEEK_API_KEY: apiKey,
+    };
+    if (nodeSupportsUseSystemCa()) {
+      env.NODE_OPTIONS = appendNodeOption(process.env.NODE_OPTIONS, '--use-system-ca');
+    }
+    return env;
+  },
   // 其它引擎（opencode / codex / codebuddy / pi / ...）暂原样不动，返回空对象；
   // 后续接入时在对应引擎的 builder 里返回它自己的环境变量即可。
 };
 
 /**
  * 构建要叠加到 spawn env 上的对象。
- * 只有 engine === 'claude' 且网关可用且解析出模型名时才有内容；否则返回 {}。
+ * 只有已接入的引擎（claude / dsh）且网关可用且解析出模型名时才有内容；否则返回 {}。
  *
  * @param {object} args
  * @param {string} args.engine

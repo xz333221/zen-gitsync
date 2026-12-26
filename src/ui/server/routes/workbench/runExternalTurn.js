@@ -49,7 +49,7 @@
 import { spawn, execFile } from 'child_process';
 import { logger } from './shared.js';
 import { engineLabel } from './agentEngines.js';
-import { buildExternalEngineEnv } from './executorGateway.js';
+import { buildExternalEngineEnv, resolveExternalModel } from './executorGateway.js';
 import {
   createToolCallTracker,
   EXECUTOR_LAUNCHERS,
@@ -150,17 +150,29 @@ export async function runExternalTurn({
   // 所以统一走 prompt 前缀 —— 一份实现喂五家，且不碰用户的仓库。
   const prompt = `${promptPrefix ? `${promptPrefix}\n\n---\n\n` : ''}${userMessage || ''}${attachBlock}`;
 
-  // 模型中心网关：claude + 网关可用时注入 ANTHROPIC_* env（见 executorGateway.js）。
-  // 其它引擎 / 网关不可用 / 没传配置 → 空对象 → 保持老的三参数 launcher 调用。
+  // 模型中心网关：claude + 网关可用时注入 ANTHROPIC_* env，dsh 注入 DEEPSEEK_*
+  // （见 executorGateway.js）。其它引擎 / 网关不可用 / 没传配置 → 空对象 → 保持老的三参数
+  // launcher 调用。
   const envOverlay = env && typeof env === 'object' && Object.keys(env).length > 0
     ? env
     : (rawConfig ? buildExternalEngineEnv({ engine, rawConfig, model }) : {});
   const hasGatewayEnv = Object.keys(envOverlay).length > 0;
 
+  // dsh 的模型名不在 env 里（headless 会读过期默认模型 deepseek-flash，hub 不认），
+  // 由 launcher 写 --patch overlay 指定；这里把解析后的 hub 模型名（m.model）交过去。
+  let gatewayModelName = '';
+  if (hasGatewayEnv && rawConfig) {
+    const resolved = resolveExternalModel(rawConfig, model);
+    gatewayModelName = typeof resolved?.model === 'string' ? resolved.model.trim() : '';
+  }
+
   let child;
   try {
-    const launched = hasGatewayEnv
-      ? await launch(cwd, prompt, session.engineSessionId || '', { env: envOverlay })
+    const launchOpts = hasGatewayEnv
+      ? { env: envOverlay, ...(gatewayModelName ? { model: gatewayModelName } : {}) }
+      : null;
+    const launched = launchOpts
+      ? await launch(cwd, prompt, session.engineSessionId || '', launchOpts)
       : await launch(cwd, prompt, session.engineSessionId || '');
     child = launched?.child;
     if (!child) throw new Error('launcher 未返回子进程');

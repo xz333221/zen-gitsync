@@ -51,6 +51,8 @@ const {
   detectDshJsonSupport,
   buildDshArgs,
   buildDshEnv,
+  buildDshModelPatchYaml,
+  writeDshModelPatchFile,
   createDshEventHandler,
   normalizeTaskExecutor,
   TASK_EXECUTORS,
@@ -167,6 +169,80 @@ test('buildDshEnv：继承密钥，但删掉空串 DEEPSEEK_API_KEY（避免遮�
     if (prev === undefined) delete process.env.DEEPSEEK_API_KEY;
     else process.env.DEEPSEEK_API_KEY = prev;
   }
+});
+
+test('buildDshEnv：叠加网关 overlay，覆盖 DEEPSEEK_BASE_URL / key', () => {
+  const prevKey = process.env.DEEPSEEK_API_KEY;
+  const prevBase = process.env.DEEPSEEK_BASE_URL;
+  try {
+    process.env.DEEPSEEK_API_KEY = 'sk-old';
+    process.env.DEEPSEEK_BASE_URL = 'https://old.example';
+    const env = buildDshEnv({
+      DEEPSEEK_BASE_URL: 'https://hub.example',
+      DEEPSEEK_API_KEY: 'ak_hub',
+      NODE_OPTIONS: '--use-system-ca',
+    });
+    assert.equal(env.DEEPSEEK_BASE_URL, 'https://hub.example');
+    assert.equal(env.DEEPSEEK_API_KEY, 'ak_hub');
+    assert.equal(env.NODE_OPTIONS, '--use-system-ca');
+    assert.equal(env.LANG, 'zh_CN.UTF-8');
+    assert.equal(process.env.DEEPSEEK_API_KEY, 'sk-old', '不能改父进程环境');
+
+    // overlay 给空串 key 时仍按老口径删掉
+    const empty = buildDshEnv({ DEEPSEEK_API_KEY: '' });
+    assert.equal('DEEPSEEK_API_KEY' in empty, false);
+  } finally {
+    if (prevKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = prevKey;
+    if (prevBase === undefined) delete process.env.DEEPSEEK_BASE_URL;
+    else process.env.DEEPSEEK_BASE_URL = prevBase;
+  }
+});
+
+test('buildDshArgs：0.3+ 有 patch 文件时在 `-` 之前追加 --patch <file>；0.1.x 忽略', () => {
+  const withPatch = buildDshArgs('', true, 'C:/tmp/model.yml');
+  assert.deepEqual(withPatch, [
+    '--profile', 'headless',
+    '--patch', 'C:/tmp/model.yml',
+    '--json',
+    '--permission-mode', 'danger-full-access',
+    '--approval-policy', 'never',
+    '-',
+  ]);
+  assert.deepEqual(buildDshArgs('s1', false, 'C:/tmp/model.yml'), ['--profile', 'headless', '-']);
+  assert.ok(!buildDshArgs('', true, null).includes('--patch'));
+});
+
+test('buildDshModelPatchYaml / writeDshModelPatchFile：覆盖模型与网关 baseURL，缓存去重且无 BOM', () => {
+  const yaml = buildDshModelPatchYaml('deepseek-v4-1-flash-261214');
+  assert.equal(yaml, [
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: deepseek-official',
+    '    model: "deepseek-v4-1-flash-261214"',
+    '',
+  ].join('\n'));
+
+  // 有网关地址时追加 llm-deepseek 整份 config（用户 profile 里写死的 baseURL 会压过 env）
+  const full = buildDshModelPatchYaml('m1', 'https://hub.example');
+  assert.match(full, /- id: llm-deepseek/);
+  assert.match(full, /baseURL: "https:\/\/hub\.example"/);
+  assert.match(full, /apiKeyEnv: DEEPSEEK_API_KEY/);
+  assert.match(full, /- id: "m1"/);
+  assert.match(full, /- id: agent-default-model/);
+
+  const file1 = writeDshModelPatchFile('deepseek-v4-1-flash-261214');
+  assert.ok(file1 && fs.existsSync(file1));
+  assert.ok(file1.startsWith(os.tmpdir()));
+  const buf = fs.readFileSync(file1);
+  assert.notEqual(buf[0], 0xef, '不能有 UTF-8 BOM');
+  assert.equal(buf.toString('utf8'), yaml);
+  assert.equal(writeDshModelPatchFile('deepseek-v4-1-flash-261214'), file1, '同模型复用同一文件');
+
+  const file2 = writeDshModelPatchFile('deepseek-v4-1-flash-261214', 'https://hub.example');
+  assert.notEqual(file2, file1, 'baseURL 不同用不同 overlay');
+  assert.match(fs.readFileSync(file2, 'utf8'), /llm-deepseek/);
+  assert.equal(writeDshModelPatchFile(''), null);
 });
 
 test('dsh 事件：session.sessionId 落 claudeSessionId，后续不顶替', () => {

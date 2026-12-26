@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import {
   isModelHubAvailable,
   resolveExternalModel,
+  nodeSupportsUseSystemCa,
+  appendNodeOption,
   buildExternalEngineEnv,
   applyExternalEngineEnv,
 } from './executorGateway.js';
@@ -101,4 +103,59 @@ test('applyExternalEngineEnv:注入 token 时删掉继承的 ANTHROPIC_API_KEY�
   // 没有注入 token（未接网关）时保留原环境
   const untouched = applyExternalEngineEnv(base, {});
   assert.equal(untouched.ANTHROPIC_API_KEY, 'old-key');
+});
+
+test('buildExternalEngineEnv:dsh + 网关可用 → DEEPSEEK_BASE_URL / DEEPSEEK_API_KEY / NODE_OPTIONS', () => {
+  const prevNodeOptions = process.env.NODE_OPTIONS;
+  try {
+    delete process.env.NODE_OPTIONS;
+    const env = buildExternalEngineEnv({ engine: 'dsh', rawConfig: RAW_CONFIG, model: 'alpha-model' });
+    assert.equal(env.DEEPSEEK_BASE_URL, 'https://hub.example');
+    assert.equal(env.DEEPSEEK_API_KEY, 'ak_test');
+    assert.ok(env.NODE_OPTIONS.includes('--use-system-ca'));
+    // 模型名不进 env，由 launcher 写 --patch
+    assert.equal(env.DEEPSEEK_MODEL, undefined);
+
+    // 已有 NODE_OPTIONS：追加而不覆盖
+    process.env.NODE_OPTIONS = '--max-old-space-size=4096';
+    const appended = buildExternalEngineEnv({ engine: 'dsh', rawConfig: RAW_CONFIG });
+    assert.equal(appended.DEEPSEEK_API_KEY, 'ak_test');
+    assert.equal(appended.NODE_OPTIONS, '--max-old-space-size=4096 --use-system-ca');
+
+    // 已含 --use-system-ca：不重复加
+    process.env.NODE_OPTIONS = '--use-system-ca --max-old-space-size=4096';
+    assert.equal(
+      buildExternalEngineEnv({ engine: 'dsh', rawConfig: RAW_CONFIG }).NODE_OPTIONS,
+      '--use-system-ca --max-old-space-size=4096',
+    );
+  } finally {
+    if (prevNodeOptions === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = prevNodeOptions;
+  }
+});
+
+test('buildExternalEngineEnv:dsh 无网关 → 空对象（保持 dsh 自己的配置）', () => {
+  assert.deepEqual(buildExternalEngineEnv({
+    engine: 'dsh',
+    rawConfig: { modelHub: { enabled: true, url: 'https://hub.example', apiKey: '' }, models: [{ model: 'alpha-model' }] },
+    model: 'alpha-model',
+  }), {});
+  assert.deepEqual(buildExternalEngineEnv({
+    engine: 'dsh',
+    rawConfig: { modelHub: { url: '', apiKey: 'ak' }, models: [{ model: 'alpha-model' }] },
+  }), {});
+});
+
+test('nodeSupportsUseSystemCa / appendNodeOption', () => {
+  assert.equal(nodeSupportsUseSystemCa('22.14.9'), false);
+  assert.equal(nodeSupportsUseSystemCa('22.15.0'), true);
+  assert.equal(nodeSupportsUseSystemCa('20.19.0'), false);
+  assert.equal(nodeSupportsUseSystemCa('24.22.3'), true);
+  assert.equal(nodeSupportsUseSystemCa('25.8.0'), true);
+  assert.equal(nodeSupportsUseSystemCa(''), false);
+
+  assert.equal(appendNodeOption('', '--use-system-ca'), '--use-system-ca');
+  assert.equal(appendNodeOption(undefined, '--use-system-ca'), '--use-system-ca');
+  assert.equal(appendNodeOption('--foo', '--use-system-ca'), '--foo --use-system-ca');
+  assert.equal(appendNodeOption('--use-system-ca --foo', '--use-system-ca'), '--use-system-ca --foo');
 });
