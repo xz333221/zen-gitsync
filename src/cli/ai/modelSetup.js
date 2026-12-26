@@ -55,6 +55,11 @@ export const PROVIDERS = [
   { id: 'moonshot',   label: 'Moonshot (Kimi)',     url: 'https://api.moonshot.cn/v1' },
   { id: 'zhipu',      label: '智谱 (GLM)',           url: 'https://open.bigmodel.cn/api/paas/v4' },
   { id: 'qwen',       label: '阿里 (Qwen)',          url: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
+  // 阿里云百炼 Token Plan(个人版):套餐专属数据面 + sk-sp- 专属 Key,与按量计费的 dashscope 通用地址不互通。
+  // 团队版把 host 里的 token-plan 换成 {WorkspaceId} 手填。
+  { id: 'aliyun-token-plan',  label: '阿里云百炼 Token Plan',  url: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1' },
+  // 阿里云百炼 Coding Plan(旧版按次套餐):OpenAI 兼容地址是 coding.dashscope.aliyuncs.com/v1
+  { id: 'aliyun-coding-plan', label: '阿里云百炼 Coding Plan', url: 'https://coding.dashscope.aliyuncs.com/v1' },
   // 百度千帆 Token Plan:OpenAI 兼容,鉴权走 Bearer bce-v3/<AK>/<SK>。
   // 这是套餐专属数据面路径,与千帆通用 /v2 不是同一条,填错直接 404。
   { id: 'qianfan',    label: '百度千帆 (Baidu Qianfan)', url: 'https://qianfan.baidubce.com/v2/tokenplan/personal' },
@@ -123,6 +128,19 @@ export const BUILTIN_MODELS = {
   'https://dashscope.aliyuncs.com/compatible-mode/v1': [
     'qwen3.7-max', 'qwen3.6-max-preview', 'qwen3.6-plus', 'qwen3.6-flash',
     'qwen3.5-omni-plus', 'qwen3-vl-plus', 'qwen3-235b-a22b', 'qwen3-32b',
+  ],
+  // 阿里云百炼 Token Plan(个人版)— 更新: 2026-12-26,真实 sk-sp Key 拉 /models 得到 25 个,
+  // 这里只收文本对话模型(wan*/qwen-image/qwen-audio/happywan 等媒体模型未收),与 ai-model-form 同步。
+  'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1': [
+    'qwen4-max', 'qwen3.8-max', 'qwen3.8-flash', 'qwen3.7-max', 'qwen3.7-plus', 'qwen3.6-flash',
+    'glm-5.4', 'glm-5.3', 'glm-5.2',
+    'deepseek-v4.1-flash', 'deepseek-v4.1-flash-1214', 'deepseek-v4.1-flash-1017',
+    'deepseek-v4-flash-0731', 'deepseek-v4-pro', 'deepseek-v4-pro-0813',
+    'auto',
+  ],
+  // 阿里云百炼 Coding Plan — 更新: 2026-12-26,真实 sk-sp Key 拉 /models 得到 6 个
+  'https://coding.dashscope.aliyuncs.com/v1': [
+    'qwen3.7-plus', 'qwen3.6-plus', 'qwen3.5-plus', 'kimi-k2.5', 'glm-5', 'MiniMax-M2.5',
   ],
   // 百度千帆 Token Plan — 更新: 2026-11-20,用真实 Key 拉 /models 得到,与 ai-model-form 同步。
   'https://qianfan.baidubce.com/v2/tokenplan/personal': [

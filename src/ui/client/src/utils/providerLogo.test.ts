@@ -27,6 +27,9 @@ describe('providerIconName', () => {
     expect(providerIconName('https://amr-link.open-design.ai/v1')).toBe('opendesign')
     // 百度千帆 Token Plan：同域下专属路径，按域名认出来即可
     expect(providerIconName('https://qianfan.baidubce.com/v2/tokenplan/personal')).toBe('baidu-color')
+    // 阿里云百炼两套订阅套餐：Token Plan（token-plan 子域）/ Coding Plan（coding 子域）
+    expect(providerIconName('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')).toBe('qwen-color')
+    expect(providerIconName('https://coding.dashscope.aliyuncs.com/v1')).toBe('qwen-color')
     // Agnes 两套：国际版 apihub 子域 / 国内版 .cn 域名
     expect(providerIconName('https://apihub.agnes-ai.com/v1')).toBe('agnes')
     expect(providerIconName('https://api.agnes-ai.cn/v1')).toBe('agnes-cn')

@@ -56,6 +56,9 @@ const HOST_TO_ICON: Record<string, string> = {
   'api.moonshot.cn': 'kimi',
   'open.bigmodel.cn': 'zhipu-color',
   'dashscope.aliyuncs.com': 'qwen-color',
+  // 阿里云百炼两套订阅套餐各有专属域名，同属千问/百炼系 → 同一个彩色标
+  'coding.dashscope.aliyuncs.com': 'qwen-color',
+  'token-plan.cn-beijing.maas.aliyuncs.com': 'qwen-color',
   'api.cohere.com': 'cohere-color',
   'api.groq.com': 'groq',
   'api.together.xyz': 'together-color',

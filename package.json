@@ -265,7 +265,7 @@
   "homepage": "https://github.com/xz333221/zen-gitsync#readme",
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.78.0",
-    "ai-model-form": "^0.3.11",
+    "ai-model-form": "^0.3.12",
     "boxen": "^8.0.1",
     "chalk": "^5.4.1",
     "date-fns": "^4.1.0",
