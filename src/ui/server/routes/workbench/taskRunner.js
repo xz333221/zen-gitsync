@@ -2330,6 +2330,13 @@ export function buildDshModelPatchYaml(modelName, baseUrl = '') {
       `      - id: ${JSON.stringify(name)}`,
       `        name: ${JSON.stringify(name)}`,
       '        contextWindow: 1000000',
+      // dsh 的 read_image 先查「当前路由声明的输入模态」：目录条目没写 inputModalities
+      // 就默认只有 text，读图直接抛 ImageInputError(MODEL_DOES_NOT_SUPPORT_IMAGES)
+      // （dsh-tool-fs 的 assertImageCapableRoute）—— 模型明明能收图，却只能回用户
+      // “我看不了图”（2026-12-27 实测：deepseek-v4.1-flash-1214 走模型中心 /v1/messages
+      // 传 image 块，上游确实收到了）。所以这里显式声明 text+image，与内置 g ai 那条
+      // 链路一样把图片交给模型判断（内置链路不查能力表，直接把 image_url 发出去）。
+      '        inputModalities: ["text", "image"]',
     );
   }
   lines.push(

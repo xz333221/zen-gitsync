@@ -229,6 +229,9 @@ test('buildDshModelPatchYaml / writeDshModelPatchFile：覆盖模型与网关 ba
   assert.match(full, /baseURL: "https:\/\/hub\.example"/);
   assert.match(full, /apiKeyEnv: DEEPSEEK_API_KEY/);
   assert.match(full, /- id: "m1"/);
+  // 目录条目必须声明 text+image：不写 inputModalities 时 dsh 默认只有 text，
+  // read_image 会直接抛 MODEL_DOES_NOT_SUPPORT_IMAGES（能看图的模型也看不了）
+  assert.match(full, /inputModalities: \["text", "image"\]/);
   assert.match(full, /- id: agent-default-model/);
 
   const file1 = writeDshModelPatchFile('deepseek-v4-1-flash-261214');
