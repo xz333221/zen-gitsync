@@ -553,6 +553,7 @@
                  连通性状态、额度/余额、导入导出、复制、自动选择可用模型开关都在组件里。
                  数据由服务端 routes/aiModelStore.js 落到 config.json（不落包中间件的内存清单）。 -->
             <SavedModelList
+              :key="hubSyncModelListKey"
               api-base="/api/ai-model"
               :theme="settingsTheme"
               :locale="localeStore.currentLocale"
@@ -583,6 +584,70 @@
                 <p class="model-gateway-note">{{ $t('@42BB9:注意：网关必须暴露 /chat/completions；这里配置的模型只供内置 g ai 使用，外部 CLI 引擎（Claude Code / Codex 等）走各自的模型配置；第三方 Agent 账号经网关调用需遵守对应平台条款。') }}</p>
               </div>
             </details>
+          </div>
+
+          <!-- 模型中心同步：从用户的模型中心（ai-model-hub）拉取已启用的模型合并进本机列表 -->
+          <div class="settings-section model-hub-section">
+            <div class="section-title model-section-title">
+              <span>{{ $t('@42BB9:模型中心同步') }}</span>
+              <button
+                type="button"
+                class="add-model-btn"
+                :disabled="hubSyncBusy"
+                @click="handleHubSyncNow"
+              >{{ hubSyncBusy ? $t('@42BB9:同步中…') : $t('@42BB9:立即同步') }}</button>
+            </div>
+            <p class="preset-hint">
+              {{ $t('@42BB9:开启后从模型中心拉取已启用的模型到本机模型列表；本地模型保留，不覆盖已有默认模型') }}
+            </p>
+            <div class="setting-row">
+              <label class="setting-label">{{ $t('@42BB9:启用同步') }}</label>
+              <div class="project-toggle">
+                <el-switch
+                  v-model="hubSync.enabled"
+                  :disabled="hubSyncBusy"
+                  @change="handleHubSyncToggle"
+                />
+                <span class="setting-hint-block ai-iterations-hint">
+                  {{ $t('@42BB9:开启或保存后自动同步一次；模型中心里停用的模型会从本机移除') }}
+                </span>
+              </div>
+            </div>
+            <div class="setting-row">
+              <label class="setting-label">{{ $t('@42BB9:模型中心地址') }}</label>
+              <div class="project-toggle">
+                <el-input
+                  v-model="hubSync.url"
+                  class="model-hub-url-input"
+                  :disabled="hubSyncBusy"
+                  placeholder="https://ai.flowdash.cn"
+                  @change="handleHubSyncFieldChange"
+                />
+              </div>
+            </div>
+            <div class="setting-row">
+              <label class="setting-label">{{ $t('@42BB9:访问密钥') }}</label>
+              <div class="project-toggle">
+                <el-input
+                  v-model="hubSyncApiKeyInput"
+                  type="password"
+                  show-password
+                  class="model-hub-key-input"
+                  :disabled="hubSyncBusy"
+                  :placeholder="hubSync.hasApiKey ? $t('@42BB9:已保存（{key}），留空表示不改', { key: hubSync.apiKeyMasked }) : 'ak_...'"
+                  @change="handleHubSyncKeyChange"
+                />
+                <span class="setting-hint-block ai-iterations-hint">
+                  {{ $t('@42BB9:模型中心里生成的访问密钥（ak_ 开头）；留空表示沿用已保存的密钥') }}
+                </span>
+              </div>
+            </div>
+            <p class="setting-hint-block model-hub-status">
+              <template v-if="hubSync.lastSyncAt">
+                {{ $t('@42BB9:上次同步：{time}', { time: formatHubSyncTime(hubSync.lastSyncAt) }) }}<span v-if="hubSync.lastSyncResult"> · {{ hubSync.lastSyncResult }}</span>
+              </template>
+              <template v-else>{{ $t('@42BB9:尚未同步') }}</template>
+            </p>
           </div>
 
           <!-- 智能体运行时（全局设置，CLI `g ai` 与 Web 智能体共用） -->
@@ -1354,6 +1419,119 @@ function handleAutoSwitchNotice(payload: { to?: { displayName?: string; modelNam
   ElMessage.success($t('@42BB9:默认模型不可用，已自动切换到 {name}', { name }))
 }
 
+// ===== 模型中心同步（ai-model-hub）=====
+// 配置存 config.json 顶层 modelHub，明文访问密钥不下发；输入框留空表示沿用已保存的密钥。
+interface ModelHubSyncState {
+  enabled: boolean
+  url: string
+  apiKeyMasked: string
+  hasApiKey: boolean
+  lastSyncAt: string
+  lastSyncResult: string
+}
+const hubSync = ref<ModelHubSyncState>({
+  enabled: false,
+  url: 'https://ai.flowdash.cn',
+  apiKeyMasked: '',
+  hasApiKey: false,
+  lastSyncAt: '',
+  lastSyncResult: '',
+})
+const hubSyncApiKeyInput = ref('')
+const hubSyncBusy = ref(false)
+// 同步成功后递增，强制重挂载 SavedModelList 以重新拉取模型列表
+const hubSyncModelListKey = ref(0)
+
+function applyModelHubView(view: any) {
+  if (!view || typeof view !== 'object') return
+  hubSync.value = {
+    enabled: view.enabled === true,
+    url: typeof view.url === 'string' && view.url ? view.url : 'https://ai.flowdash.cn',
+    apiKeyMasked: String(view.apiKeyMasked || ''),
+    hasApiKey: view.hasApiKey === true,
+    lastSyncAt: String(view.lastSyncAt || ''),
+    lastSyncResult: String(view.lastSyncResult || ''),
+  }
+}
+
+async function loadModelHubSettings() {
+  try {
+    const resp = await fetch('/api/ai-model/hub-sync')
+    const data = await resp.json()
+    if (data?.ok && data.modelHub) applyModelHubView(data.modelHub)
+  } catch { /* 读取失败保持默认值，后续操作会再试 */ }
+}
+
+function formatHubSyncTime(iso: string): string {
+  const t = Date.parse(iso)
+  if (!Number.isFinite(t)) return iso
+  return new Date(t).toLocaleString()
+}
+
+async function refreshModelsAfterHubSync() {
+  hubSyncModelListKey.value += 1
+  try { await configStore.loadConfig(true) } catch { /* 刷新失败不影响已同步的模型列表 */ }
+}
+
+async function saveModelHubSettings(options: { forceRun?: boolean } = {}) {
+  if (hubSyncBusy.value) return
+  hubSyncBusy.value = true
+  try {
+    const payload: Record<string, unknown> = {
+      enabled: hubSync.value.enabled === true,
+      url: hubSync.value.url,
+    }
+    const key = hubSyncApiKeyInput.value.trim()
+    if (key) payload.apiKey = key
+
+    const resp = await fetch('/api/ai-model/hub-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    })
+    const data = await resp.json().catch(() => null)
+    if (!resp.ok || !data?.ok) {
+      ElMessage.error($t('@42BB9:保存模型中心设置失败：{msg}', { msg: data?.message || `HTTP ${resp.status}` }))
+      return
+    }
+    hubSyncApiKeyInput.value = ''
+    applyModelHubView(data.modelHub)
+    let sync = data.sync
+    if (options.forceRun && !sync) {
+      // 开关关闭时保存不会自动同步：手动「立即同步」再调 /run 强制拉一次
+      const runResp = await fetch('/api/ai-model/hub-sync/run', { method: 'POST' })
+      const runData = await runResp.json().catch(() => null)
+      if (runData?.modelHub) applyModelHubView(runData.modelHub)
+      sync = runData || { ok: false, message: `HTTP ${runResp.status}` }
+    }
+    if (!sync) {
+      ElMessage.success($t('@42BB9:模型中心设置已保存'))
+      return
+    }
+    if (sync.ok) {
+      await refreshModelsAfterHubSync()
+      ElMessage.success($t('@42BB9:同步完成：拉取 {synced} 个，移除 {removed} 个，保留本地 {keptLocal} 个', {
+        synced: Number(sync.synced) || 0,
+        removed: Number(sync.removed) || 0,
+        keptLocal: Number(sync.keptLocal) || 0,
+      }))
+    } else {
+      ElMessage.error($t('@42BB9:同步失败：{msg}', { msg: sync.message || $t('@42BB9:未知错误') }))
+    }
+  } catch (err) {
+    ElMessage.error($t('@42BB9:保存模型中心设置失败：{msg}', { msg: (err as Error).message }))
+  } finally {
+    hubSyncBusy.value = false
+  }
+}
+
+function handleHubSyncToggle() { void saveModelHubSettings() }
+function handleHubSyncFieldChange() { void saveModelHubSettings() }
+function handleHubSyncKeyChange() {
+  if (hubSyncApiKeyInput.value.trim()) void saveModelHubSettings()
+}
+function handleHubSyncNow() { void saveModelHubSettings({ forceRun: true }) }
+
 // AI 智能体运行时（全局设置，立即持久化，与模型列表一样不走"保存"按钮）
 const aiMaxToolIterationsInput = ref(1000)
 // 首屏兜底值，必须与 src/cli/ai/context.js 的 REQUEST_DEFAULT_MAX_TOKENS 一致（800,000）——
@@ -1669,6 +1847,7 @@ watch(() => props.modelValue, async (val) => {
     // 另一个 g ui 实例(独立进程)改过的全局配置(AI 模型/主题等),
     // 本页面 configStore 里还是启动时的旧快照,不刷新就看不到对方的修改。
     await configStore.loadConfig(true)
+    void loadModelHubSettings()
 
     // 执行器模型同理强制重探：用户很可能刚改过 CLI 配置文件就想回来确认生效，
     // 走 TTL 缓存会显示改之前的模型名（那正是"看不到"的老问题）
@@ -2956,6 +3135,15 @@ async function openSystemConfigFile() {
 .add-model-btn:hover {
   background: var(--color-primary);
   color: #fff;
+}
+
+.model-hub-status {
+  margin: 12px 0 0;
+}
+
+.model-hub-url-input,
+.model-hub-key-input {
+  max-width: 360px;
 }
 
 .model-list {

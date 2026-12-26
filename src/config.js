@@ -53,6 +53,9 @@ function resolveConfigPath() {
   return _configPathReady;
 }
 
+// 模型中心（ai-model-hub）默认地址。declare 在 defaultConfig 之前，供 modelHub 默认值使用。
+export const DEFAULT_MODEL_HUB_URL = 'https://ai.flowdash.cn';
+
 // AI 智能体单轮工具调用上限的可调范围。
 // 下限 1 是为了保留"防失控"语义 —— 0 会让智能体一动手就停,没人是这个意图;
 // 上限 10000 只防"手改配置写成天文数字"这种明显笔误,不再当成额度保护 ——
@@ -482,6 +485,10 @@ const defaultConfig = {
   // AI 模型配置
   // 空列表 = 用内置的免费默认模型（见 builtinModels / resolveModels）。
   models: builtinModels(),
+  // 模型中心同步（ai-model-hub）：全局配置，只存 config.json 顶层。
+  // enabled=true 时从 {url}/v1/sync/models 拉取已启用的模型并合并进 models[]。
+  // 规范化见 normalizeModelHubConfig。
+  modelHub: defaultModelHubConfig(),
   // AI 智能体单轮最大工具调用次数(防失控)。CLI `g ai` 与 Web 智能体共用,全局生效。
   // 2026-09-20: 40 → 200。40 轮在"读多个文件 → 逐个验证 → 再改"这类任务里很容易触顶,
   // 触顶后本轮被强制结束,用户必须再发一条消息才能接着跑,体感像被截断。
@@ -952,6 +959,7 @@ async function loadConfig() {
       aiMergeTurnTimeline: normalizeNotifySwitch(raw.aiMergeTurnTimeline)
         ?? defaultConfig.aiMergeTurnTimeline,
       webSearch: normalizeWebSearch(raw.webSearch) ?? defaultConfig.webSearch,
+      modelHub: normalizeModelHubConfig(raw.modelHub),
       worktreeIsolation: normalizeNotifySwitch(raw.worktreeIsolation) ?? defaultConfig.worktreeIsolation,
       // 启动端口策略：全局配置，始终取顶层
       startupPortMode: normalizeStartupPortMode(raw.startupPortMode) ?? defaultConfig.startupPortMode,
@@ -995,6 +1003,8 @@ async function loadConfig() {
       ?? defaultConfig.aiMergeTurnTimeline,
     // 同 agentDefaultPrompt：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     webSearch: normalizeWebSearch(raw?.webSearch) ?? defaultConfig.webSearch,
+    // 模型中心同步：同 webSearch，全局配置始终取顶层，防止被项目配置里的旧值覆盖
+    modelHub: normalizeModelHubConfig(raw?.modelHub),
     // 同 webSearch：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     worktreeIsolation: normalizeNotifySwitch(raw?.worktreeIsolation) ?? defaultConfig.worktreeIsolation,
     // 启动端口策略：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
@@ -1053,7 +1063,7 @@ async function saveConfig(config) {
   // 项目级是这一族键最容易踩的坑。解构出来本身不写回顶层（它已不再被任何地方读取）。
   const {
     theme, locale, models, modelsSeeded, ui, aiMaxToolIterations, aiMaxRequestTokens, taskExecutor, agentEngine,
-    agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, agentPresetMode, aiMergeTurnTimeline, webSearch, worktreeIsolation,
+    agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, agentPresetMode, aiMergeTurnTimeline, webSearch, modelHub, worktreeIsolation,
     startupPortMode, startupPortMin, startupPortMax,
     notifyOnTaskDone: legacyNotifyOnTaskDone,
     notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone,
@@ -1165,6 +1175,10 @@ async function saveConfig(config) {
   if (normalizedWebSearch !== null) {
     raw.webSearch = normalizedWebSearch;
   }
+  // 模型中心同步同属全局设置：结构坏(非普通对象)按默认规范化落盘；与上面各键同一套语义。
+  if (modelHub !== undefined && modelHub !== null) {
+    raw.modelHub = normalizeModelHubConfig(modelHub);
+  }
 
   // 写入当前项目配置（在 defaultConfig 基础上合并，但不清空顶层其它键）
   const existingProjectConfig = (raw.projects[key] && typeof raw.projects[key] === 'object') ? raw.projects[key] : {};
@@ -1244,6 +1258,81 @@ async function listLockedFiles() {
 async function getLockedFiles() {
   const config = await loadConfig();
   return config.lockedFiles || [];
+}
+
+// ── 模型中心同步（ai-model-hub）：从用户的模型中心拉取模型配置并合并进 models[] ──
+// 只存在 config.json 顶层（跟这台机器/全局设置绑定）。apiKey 是模型中心的访问密钥
+// （ak_…），属于凭据，接口层只回脱敏结果；同步路由按需在服务端读取明文。
+
+/**
+ * 把模型中心地址归一成 http(s) 基地址：缺协议补 https://、去掉结尾斜杠。
+ * 空串回落默认地址；非法地址返回 null（调用方决定报错还是回落默认）。
+ */
+export function normalizeModelHubUrl(raw) {
+  let text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return DEFAULT_MODEL_HUB_URL;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `https://${text}`;
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`.replace(/\/+$/, '');
+}
+
+export function defaultModelHubConfig() {
+  return {
+    enabled: false,
+    url: DEFAULT_MODEL_HUB_URL,
+    apiKey: '',
+    lastSyncAt: '',
+    lastSyncResult: '',
+  };
+}
+
+/** 把磁盘上 / 调用方给的对象归一成固定形状，脏字段丢掉。非法地址回落默认。 */
+export function normalizeModelHubConfig(value) {
+  const base = defaultModelHubConfig();
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return base;
+  const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  return {
+    enabled: value.enabled === true,
+    url: normalizeModelHubUrl(value.url) || base.url,
+    apiKey: str(value.apiKey, 512),
+    lastSyncAt: str(value.lastSyncAt, 64),
+    lastSyncResult: str(value.lastSyncResult, 500),
+  };
+}
+
+async function getModelHubConfig() {
+  try {
+    const state = await safeLoadRaw();
+    if (!state.ok) return defaultModelHubConfig();
+    return normalizeModelHubConfig(state.obj?.modelHub);
+  } catch {
+    return defaultModelHubConfig();
+  }
+}
+
+async function saveModelHubConfig(patch = {}) {
+  const state = await safeLoadRaw();
+  if (!state.ok) {
+    const cause = state.error;
+    const detail = cause?.message ? String(cause.message) : String(cause);
+    const head = isJsonParseError(cause)
+      ? '解析配置文件失败,已取消写入模型中心同步设置以避免覆盖。'
+      : '读取配置文件失败,已取消写入模型中心同步设置以避免覆盖。';
+    throw new ConfigWriteError(`${head}\n文件: ${configPath}\n原因: ${detail}`, cause);
+  }
+  const raw = state.obj;
+  const current = normalizeModelHubConfig(raw.modelHub);
+  const input = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {};
+  const next = normalizeModelHubConfig({ ...current, ...input });
+  raw.modelHub = next;
+  await writeRawConfigFile(raw);
+  return next;
 }
 
 // ── 模型中心连接（cloudRelay）：本机作为设备主动出站连到 ai-model-hub ──────────
@@ -1405,6 +1494,12 @@ export default {
   saveCloudRelayConfig,
   defaultCloudRelayConfig,
   normalizeCloudRelayConfig,
+  getModelHubConfig,
+  saveModelHubConfig,
+  defaultModelHubConfig,
+  normalizeModelHubConfig,
+  normalizeModelHubUrl,
+  DEFAULT_MODEL_HUB_URL,
   readRawConfigFile,
   writeRawConfigFile,
   // 显式删除某个项目的全部分文件。写路径刻意不做删除(防"只加载了一个项目就写回"

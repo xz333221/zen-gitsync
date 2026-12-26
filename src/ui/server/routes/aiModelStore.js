@@ -34,11 +34,17 @@
 import express from 'express';
 import { queryModelQuota } from 'ai-model-form';
 import config from '../../../config.js';
-import { resolveModels } from '../../../config.js';
+import {
+  resolveModels,
+  normalizeModelHubConfig,
+  normalizeModelHubUrl,
+  DEFAULT_MODEL_HUB_URL,
+} from '../../../config.js';
 import { buildAiChatRequest } from '../../../utils/aiEndpoint.js';
 import logger from '../utils/logger.js';
 
 const TEST_TIMEOUT_MS = 30000;
+const HUB_SYNC_TIMEOUT_MS = 20000;
 
 function text(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -128,6 +134,143 @@ function validateEndpoint(endpoint) {
   } catch {
     return false;
   }
+}
+
+/** 对外的模型中心同步设置视图：明文 apiKey 永不下发（与模型列表同一口径）。 */
+function hubSettingsView(cfg) {
+  const hub = normalizeModelHubConfig(cfg);
+  return {
+    enabled: hub.enabled,
+    url: hub.url,
+    apiKey: '',
+    apiKeyMasked: maskApiKey(hub.apiKey),
+    hasApiKey: Boolean(text(hub.apiKey)),
+    lastSyncAt: hub.lastSyncAt,
+    lastSyncResult: hub.lastSyncResult,
+    defaultUrl: DEFAULT_MODEL_HUB_URL,
+  };
+}
+
+/** 由 endpoint+model 生成稳定 id（重复同步同一模型 id 不变，避免组件状态错位）。 */
+function stableHubModelId(endpoint, model, usedIds) {
+  const key = `${endpoint}\u0000${model}`;
+  const base = `model-hub-${hashId(key).toString(36)}`;
+  let id = base;
+  let n = 2;
+  while (usedIds.has(id)) {
+    id = `${base}-${n}`;
+    n += 1;
+  }
+  usedIds.add(id);
+  return id;
+}
+
+function hubRecordFromItem(item, endpoint, modelName, id, isDefault) {
+  const record = {
+    id,
+    name: text(item?.name) || modelName,
+    baseURL: endpoint,
+    model: modelName,
+    apiKey: typeof item?.apiKey === 'string' ? item.apiKey : '',
+    isDefault: Boolean(isDefault),
+    source: 'hub',
+    hubId: text(item?.hub_id) || text(item?.hubId) || `${endpoint}|${modelName}`,
+  };
+  if (text(item?.accessKeyId)) record.accessKeyId = text(item.accessKeyId);
+  if (text(item?.secretAccessKey)) record.secretAccessKey = text(item.secretAccessKey);
+  return record;
+}
+
+/**
+ * 把模型中心返回的 models[] 合并进当前模型列表（纯函数，方便测试/复用）。
+ *   · 按 endpoint+model 匹配已有条目：保留原 id，更新内容并打标 source:'hub' + hubId
+ *   · 上一次 source==='hub' 但这次没拉到的条目删除
+ *   · 非 hub 来源的本地模型原样保留
+ *   · hub 的 isDefault 只在本地当前没有任何默认模型时采用，不覆盖用户已有默认
+ */
+function mergeHubModels(currentModels, hubItems) {
+  const current = Array.isArray(currentModels) ? currentModels : [];
+  const existingDefault = current.some(m => m?.isDefault === true);
+  const usedIds = new Set(current.map(m => text(m?.id)).filter(Boolean));
+
+  const hubMap = new Map();
+  const errors = [];
+  let invalidSkipped = 0;
+  for (const item of hubItems) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      invalidSkipped += 1;
+      errors.push('跳过格式不正确的模型条目');
+      continue;
+    }
+    const endpoint = text(item.endpoint || item.baseURL).replace(/\/+$/, '');
+    const modelName = text(item.model || item.modelName);
+    if (!endpoint || !modelName || !validateEndpoint(endpoint)) {
+      invalidSkipped += 1;
+      errors.push(`跳过无效模型条目: ${modelName || text(item.name) || '(未命名)'}`);
+      continue;
+    }
+    hubMap.set(`${endpoint}\u0000${modelName}`, { item, endpoint, modelName });
+  }
+
+  const next = [];
+  let synced = 0;
+  let removed = 0;
+  let keptLocal = 0;
+  let adoptedDefault = existingDefault;
+  const matchedKeys = new Set();
+
+  const mergeExisting = (existing, key, entry) => {
+    matchedKeys.add(key);
+    const id = text(existing?.id) || stableHubModelId(entry.endpoint, entry.modelName, usedIds);
+    usedIds.add(id);
+    const wantDefault = existingDefault
+      ? existing?.isDefault === true
+      : (!adoptedDefault && entry.item?.isDefault === true);
+    if (wantDefault && !existingDefault) adoptedDefault = true;
+    next.push(hubRecordFromItem(entry.item, entry.endpoint, entry.modelName, id, wantDefault));
+    synced += 1;
+  };
+
+  for (const m of current) {
+    const endpoint = text(m?.baseURL).replace(/\/+$/, '');
+    const modelName = text(m?.model);
+    const key = `${endpoint}\u0000${modelName}`;
+    const entry = hubMap.get(key);
+    if (m?.source === 'hub') {
+      if (!entry || matchedKeys.has(key)) {
+        removed += 1;
+        continue;
+      }
+      mergeExisting(m, key, entry);
+    } else if (entry && !matchedKeys.has(key)) {
+      // 本地模型与 hub 条目同 endpoint+model：hub 接管该槽位但保留原 id
+      mergeExisting(m, key, entry);
+    } else {
+      next.push({ ...m });
+      keptLocal += 1;
+    }
+  }
+
+  for (const [key, entry] of hubMap) {
+    if (matchedKeys.has(key)) continue;
+    matchedKeys.add(key);
+    const id = stableHubModelId(entry.endpoint, entry.modelName, usedIds);
+    const wantDefault = !existingDefault && !adoptedDefault && entry.item?.isDefault === true;
+    if (wantDefault) adoptedDefault = true;
+    next.push(hubRecordFromItem(entry.item, entry.endpoint, entry.modelName, id, wantDefault));
+    synced += 1;
+  }
+
+  // 原本的默认模型可能刚好是被删掉的 hub 条目：落到 hub 首选/第一条，保证列表有默认
+  if (next.length > 0 && !next.some(m => m?.isDefault === true)) {
+    const preferred = next.find((m) => {
+      const entry = hubMap.get(`${text(m?.baseURL)}\u0000${text(m?.model)}`);
+      return entry?.item?.isDefault === true;
+    }) || next.find(m => m?.source === 'hub') || next[0];
+    preferred.isDefault = true;
+  }
+
+  return { next, synced, removed, keptLocal, errors, invalidSkipped };
 }
 
 /**
@@ -551,6 +694,164 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
       if (defIdx >= 0) defaultId = numericIds[defIdx];
     }
     res.json({ message: '删除成功', defaultId });
+  }));
+
+  // ── 模型中心同步：从用户的模型中心拉取已启用的模型并合并进 config.json 的 models[] ──
+  // 串行化：同步是「读 raw → 合并 → 写 raw」，两个请求并发会互相覆盖对方刚写入的模型，
+  // 用队列保证同一进程内一次只跑一个同步（写盘本身另有 config.js 的串行队列 + 原子写兜底）。
+  let hubSyncChain = Promise.resolve();
+  function withHubSyncLock(fn) {
+    const run = () => fn();
+    const p = hubSyncChain.then(run, run);
+    hubSyncChain = p.then(() => {}, () => {});
+    return p;
+  }
+
+  async function runHubSync() {
+    const raw = await configManager.readRawConfigFile();
+    const hub = normalizeModelHubConfig(raw?.modelHub);
+    const startedAt = new Date().toISOString();
+
+    const fail = async (message) => {
+      raw.modelHub = { ...hub, lastSyncAt: startedAt, lastSyncResult: message };
+      await configManager.writeRawConfigFile(raw);
+      return {
+        ok: false,
+        message,
+        lastSyncAt: startedAt,
+        lastSyncResult: message,
+      };
+    };
+
+    if (!hub.apiKey) return fail('未配置模型中心访问密钥，请先填写并保存');
+    const baseUrl = normalizeModelHubUrl(hub.url) || DEFAULT_MODEL_HUB_URL;
+    const syncUrl = `${baseUrl}/v1/sync/models`;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), HUB_SYNC_TIMEOUT_MS);
+    timer.unref?.();
+    let resp;
+    let bodyText = '';
+    try {
+      resp = await fetch(syncUrl, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${hub.apiKey}`,
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      });
+      bodyText = await resp.text().catch(() => '');
+    } catch (err) {
+      const message = err?.name === 'AbortError'
+        ? `连接模型中心超时 (>${Math.round(HUB_SYNC_TIMEOUT_MS / 1000)}s)`
+        : `连接模型中心失败：${err?.message || err}`;
+      return fail(message);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (resp.status === 401) return fail('模型中心访问密钥无效或已过期 (401)');
+    if (resp.status === 403) return fail('模型中心拒绝访问：密钥无权读取模型 (403)');
+    if (!resp.ok) {
+      let detail = '';
+      try {
+        const parsed = bodyText ? JSON.parse(bodyText) : null;
+        detail = text(parsed?.message) || text(parsed?.error);
+      } catch { /* 非 JSON 错误体 */ }
+      return fail(`模型中心返回错误：HTTP ${resp.status}${detail ? `：${detail}` : ''}`);
+    }
+
+    let data;
+    try {
+      data = JSON.parse(bodyText);
+    } catch {
+      return fail('模型中心返回格式不正确：响应不是有效 JSON');
+    }
+    if (!data || !Array.isArray(data.models)) {
+      return fail('模型中心返回格式不正确：缺少 models 数组');
+    }
+
+    const { next, synced, removed, keptLocal, errors, invalidSkipped } = mergeHubModels(resolveModels(raw), data.models);
+    const resultMessage = `同步成功：拉取 ${synced} 个，移除 ${removed} 个，保留本地 ${keptLocal} 个`
+      + (invalidSkipped > 0 ? `，跳过无效 ${invalidSkipped} 个` : '');
+
+    raw.models = next;
+    if (next.length === 0) raw.modelsSeeded = true;
+    raw.modelHub = { ...hub, lastSyncAt: startedAt, lastSyncResult: resultMessage };
+    await configManager.writeRawConfigFile(raw);
+
+    return {
+      ok: true,
+      synced,
+      removed,
+      keptLocal,
+      ...(errors.length ? { errors } : {}),
+      message: resultMessage,
+      lastSyncAt: startedAt,
+      lastSyncResult: resultMessage,
+    };
+  }
+
+  function runHubSyncLocked() {
+    return withHubSyncLock(runHubSync);
+  }
+
+  // 读取当前模型中心同步设置（apiKey 只回脱敏与 hasApiKey，不回明文）
+  router.get('/ai-model/hub-sync', wrap(async (_req, res) => {
+    const raw = await configManager.readRawConfigFile();
+    res.json({ ok: true, modelHub: hubSettingsView(raw?.modelHub) });
+  }));
+
+  // 保存模型中心同步设置；enabled=true 时保存后自动执行一次同步
+  router.post('/ai-model/hub-sync', express.json(), wrap(async (req, res) => {
+    const body = req.body || {};
+    const raw = await configManager.readRawConfigFile();
+    const current = normalizeModelHubConfig(raw?.modelHub);
+    const patch = { ...current };
+
+    if (body.enabled !== undefined) {
+      if (typeof body.enabled !== 'boolean') {
+        return res.status(400).json({ ok: false, message: 'enabled 必须是布尔值' });
+      }
+      patch.enabled = body.enabled;
+    }
+    if (body.url !== undefined) {
+      if (typeof body.url !== 'string') {
+        return res.status(400).json({ ok: false, message: '模型中心地址格式不正确' });
+      }
+      const normalizedUrl = normalizeModelHubUrl(body.url);
+      if (!normalizedUrl) {
+        return res.status(400).json({ ok: false, message: '模型中心地址格式不正确' });
+      }
+      patch.url = normalizedUrl;
+    }
+    // 访问密钥留空表示不修改（与模型编辑里 API Key 留空保持原值同一口径）
+    if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
+      patch.apiKey = body.apiKey.trim();
+    }
+
+    const nextHub = normalizeModelHubConfig(patch);
+    raw.modelHub = nextHub;
+    await configManager.writeRawConfigFile(raw);
+
+    const sync = nextHub.enabled ? await runHubSyncLocked() : null;
+    const latestRaw = await configManager.readRawConfigFile();
+    res.json({
+      ok: true,
+      modelHub: hubSettingsView(latestRaw?.modelHub),
+      sync,
+    });
+  }));
+
+  // 手动执行一次同步（不要求先打开开关）
+  router.post('/ai-model/hub-sync/run', wrap(async (_req, res) => {
+    const result = await runHubSyncLocked();
+    const latestRaw = await configManager.readRawConfigFile();
+    res.json({
+      ...result,
+      modelHub: hubSettingsView(latestRaw?.modelHub),
+    });
   }));
 
   return router;

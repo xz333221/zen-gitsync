@@ -715,3 +715,49 @@ test('saveConfig: 启动端口策略写顶层且规范化，非法值不落盘',
   assert.equal(raw.startupPortMin, 5100, '非法范围不应覆盖磁盘旧值')
   assert.equal(raw.startupPortMax, 5110)
 })
+
+// ========== 模型中心同步配置（modelHub） ==========
+
+test('loadConfig / saveConfig: modelHub 默认值、规范化、保留未知字段与非法值兜底', async () => {
+  await writeRawConfig({ projects: {} })
+  let cfg = await loadConfig()
+  assert.deepEqual(cfg.modelHub, {
+    enabled: false,
+    url: 'https://ai.flowdash.cn',
+    apiKey: '',
+    lastSyncAt: '',
+    lastSyncResult: '',
+  })
+
+  // saveConfig 必须保留 modelHub 到顶层，且不写进项目配置
+  await saveConfig({
+    modelHub: {
+      enabled: true,
+      url: 'ai.flowdash.cn/foo/',
+      apiKey: ' ak_secret ',
+      lastSyncAt: '2026-12-26T00:00:00.000Z',
+      lastSyncResult: '同步成功',
+      unknown: 'drop-me',
+    },
+    defaultCommitMessage: 'x',
+  })
+  let raw = await readRawConfig()
+  assert.deepEqual(raw.modelHub, {
+    enabled: true,
+    url: 'https://ai.flowdash.cn/foo',
+    apiKey: 'ak_secret',
+    lastSyncAt: '2026-12-26T00:00:00.000Z',
+    lastSyncResult: '同步成功',
+  })
+  for (const [, proj] of Object.entries(raw.projects || {})) {
+    assert.equal(proj?.modelHub, undefined, '全局 modelHub 不该漏进项目配置')
+  }
+  cfg = await loadConfig()
+  assert.equal(cfg.modelHub.enabled, true)
+  assert.equal(cfg.modelHub.url, 'https://ai.flowdash.cn/foo')
+
+  // 非法地址 / 非对象回落默认，不抛错
+  assert.equal(configMod.normalizeModelHubUrl('ftp://x.example'), null)
+  assert.deepEqual(configMod.normalizeModelHubConfig('bad'), configMod.defaultModelHubConfig())
+  assert.equal(configMod.normalizeModelHubConfig({ url: 'ftp://x.example' }).url, 'https://ai.flowdash.cn')
+})
