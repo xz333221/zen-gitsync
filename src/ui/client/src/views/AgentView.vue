@@ -34,6 +34,7 @@ import { useConfigStore } from '@/stores/configStore'
 import { useGitStore } from '@/stores/gitStore'
 import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
+import { useSessionDrafts } from '@/composables/useSessionDrafts'
 import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
 import { useAssistantIdentity } from '@/composables/useAssistantIdentity'
 import { usePeerAvatars } from '@/composables/usePeers'
@@ -573,6 +574,9 @@ watch(
 // 编辑器视图激活时把「当前打开的文档」一起发给服务端（请求级注入，不落会话历史，
 // 与旧文件空间面板同口径）。点过上下文卡上的 ✕ 就不带 —— 与"移除一个附件"同义。
 async function onSend(payload: { text: string; files: any[] }) {
+  // 发送后输入框自己会清空草稿 —— 缓存里这条会话的旧草稿也一并丢掉，
+  // 否则下次新建会话 / 切回来还会把已经发出去的内容填回输入框。
+  sessionDrafts.clearCurrent()
   const openFilePath = contextDismissed.value ? undefined : (props.contextFilePath || undefined)
   const docNote = contextDismissed.value ? undefined : (props.contextNote || undefined)
   const workspaceFocus = useWorkspaceFocusStore()
@@ -621,6 +625,12 @@ const fileChangeLabels = agentFileChangeLabels()
 // ── ChatContainer ref ────────────────────────────────────
 const chatContainerRef = ref<InstanceType<typeof ChatContainer> | null>(null)
 
+// ── 会话级输入框草稿 ──────────────────────────────────────
+// 输入框是整个页面共用的一个实例，草稿不按会话分开的话，
+// 新建会话里打的字切到别的会话还挂在输入框上（用户 2026-12-26 截图指出）。
+// 切走收起来、切回填回去，见 useSessionDrafts。
+const sessionDrafts = useSessionDrafts({ sessionId: currentSessionId, inputRef: chatContainerRef })
+
 // ── 排队条带文案（与主 Agent 控制台 / 文件空间面板共用同一份映射） ──
 const queueLabels = agentQueueLabels()
 
@@ -664,6 +674,12 @@ function handleScheduleOpenSession(sessionId: string) {
 function handleNewSession() {
   newSession()
   chatPage.value = 'chat'
+}
+
+/** 删会话时顺手清掉它的输入框草稿 */
+function handleDeleteSession(sessionId: string) {
+  sessionDrafts.drop(sessionId)
+  return deleteSession(sessionId)
 }
 
 // ── 侧边栏宽度拖拽 ────────────────────────────────────────
@@ -826,7 +842,7 @@ defineExpose({
       @select="selectSession"
       @new="handleNewSession"
       @rename="renameSession"
-      @delete="deleteSession"
+      @delete="handleDeleteSession"
     />
     </aside>
 
@@ -940,7 +956,7 @@ defineExpose({
               @select="selectSession"
               @new="handleNewSession"
               @rename="renameSession"
-              @delete="deleteSession"
+              @delete="handleDeleteSession"
             />
           </div>
 

@@ -123,7 +123,7 @@
           @select="onSelectSession"
           @new="onNewSession"
           @rename="renameSession"
-          @delete="deleteSession"
+          @delete="onDeleteSession"
         />
       </div>
 
@@ -230,6 +230,7 @@ import { ChatContainer, ChatInput, ConversationList } from 'zen-ai-chat-ui'
 // 那三个 chunk 一个都没加载过，漏了这行就是整块面板无样式裸奔（2026-09-27 用户实测报过）。
 import 'zen-ai-chat-ui/style.css'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
+import { useSessionDrafts } from '@/composables/useSessionDrafts'
 import { useConfigStore } from '@/stores/configStore'
 import { useGitStore } from '@/stores/gitStore'
 import { useThemeObserver } from '@/composables/useThemeObserver'
@@ -375,6 +376,10 @@ const currentSessionTitle = computed(
 
 const chatRef = ref<InstanceType<typeof ChatContainer> | null>(null)
 const inputRef = ref<InstanceType<typeof ChatInput> | null>(null)
+
+// 会话级输入框草稿：面板的输入框常驻且只有一个实例，切会话时按会话 id 存取，
+// 免得 A 会话打的字跟着跑到 B 会话（见 useSessionDrafts）。
+const sessionDrafts = useSessionDrafts({ sessionId: currentSessionId, inputRef })
 const chatHostRef = ref<HTMLElement | null>(null)
 const composerRef = ref<HTMLElement | null>(null)
 
@@ -467,6 +472,8 @@ function scrollToBottom(smooth = true) {
 }
 
 async function onSend(payload: { text: string; files: any[] }) {
+  // 发送后输入框自己清空草稿 —— 缓存里这条会话的旧草稿一并丢掉
+  sessionDrafts.clearCurrent()
   // 关键：把"当前打开的文档"一起发给服务端（请求级注入，不落会话历史）。
   // 点过卡片上的 ✕ 就不带 —— 与"移除一个附件"是同一种语义：这一条不要它。
   const openFilePath = contextDismissed.value ? undefined : (props.activeFilePath || undefined)
@@ -484,6 +491,12 @@ function onSelectSession(sessionId: string) {
 function onNewSession() {
   newSession()
   page.value = 'chat'
+}
+
+/** 删会话时顺手清掉它的输入框草稿 */
+function onDeleteSession(sessionId: string) {
+  sessionDrafts.drop(sessionId)
+  return deleteSession(sessionId)
 }
 
 watch(() => messages.value.length, () => {
