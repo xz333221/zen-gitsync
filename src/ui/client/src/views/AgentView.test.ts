@@ -29,6 +29,7 @@ const agent = vi.hoisted(() => ({
   pendingEngine: null as any,
   isEngineLocked: null as any,
   pickEngine: null as any,
+  messages: null as any,
 }))
 
 vi.mock('@/composables/useNarrowPane', async () => {
@@ -59,6 +60,7 @@ vi.mock('@/composables/useAgentChat', async () => {
   agent.pendingEngine = ref('gai')
   agent.isEngineLocked = ref(false)
   agent.pickEngine = vi.fn()
+  agent.messages = ref([])
   return {
     AGENT_UPLOAD_ACCEPT: 'image/*',
     useAgentChat: () => ({
@@ -73,9 +75,9 @@ vi.mock('@/composables/useAgentChat', async () => {
       currentSessionId: ref('s1'),
       currentFileSpace: ref(''),
       setCurrentFileSpace: agent.setCurrentFileSpace,
-      messages: ref([]),
+      messages: agent.messages,
       // 展示用（正文本机图片路径改写后的那份）；mock 形状同真实 store
-      displayMessages: ref([]),
+      displayMessages: agent.messages,
       isStreaming: ref(false),
       sessionLoading: ref(false),
       pendingQuestion: ref(null),
@@ -108,6 +110,8 @@ vi.mock('@/composables/useAgentChat', async () => {
 vi.mock('zen-ai-chat-ui', async () => {
   const { ref } = await import('vue')
   return {
+    // agentAvatar / useAssistantIdentity 需要它解析品牌头像键（真实现返回 data URL）
+    resolveAvatar: (key: string) => `data:image/svg+xml;mock-${key}`,
     ChatContainer: {
       name: 'ChatContainer',
       props: ['messages', 'generating', 'disabled', 'allowQueue', 'queued', 'queuePaused', 'queueLabels', 'placeholder', 'theme', 'showInput', 'presetQuestions', 'fileSpace', 'fileSpaces', 'fileSpaceLabels', 'presetLoading', 'presetLoadingText'],
@@ -206,6 +210,7 @@ beforeEach(() => {
   agent.isEngineLocked.value = false
   agent.pickEngine.mockClear()
   agent.sendMessage.mockClear()
+  agent.messages.value = []
   configState.agentPresetPrompts = []
   configState.agentPresetPromptsByView = {}
   configState.agentPresetMode = 'default'
@@ -611,12 +616,25 @@ describe('AgentView 紧凑 Tab（判据是聊天区宽度，不是容器宽度�
   })
 
   it('宽度足够（最大化）时恢复完整文字 tab 与复制按钮', async () => {
+    // 复制按钮只在有对话内容时显示（空会话 / 欢迎页不显示）
+    agent.messages.value = [{ role: 'assistant', content: 'hi' }]
     pane.width.value = 1000
     const w = mountView()
     await nextTick()
 
     const chatTab = w.findAll('.agent-tab')[0]
     expect(chatTab.text()).toContain('@AGENT:对话')
+    expect(w.find('.agent-copy').exists()).toBe(true)
+  })
+
+  it('没有开始对话（messages 为空）时不显示复制按钮；来了消息才显示', async () => {
+    pane.width.value = 1000
+    const w = mountView()
+    await nextTick()
+    expect(w.find('.agent-copy').exists()).toBe(false)
+
+    agent.messages.value.push({ role: 'user', content: '你好' })
+    await nextTick()
     expect(w.find('.agent-copy').exists()).toBe(true)
   })
 })

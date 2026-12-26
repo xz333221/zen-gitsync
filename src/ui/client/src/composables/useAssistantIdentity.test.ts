@@ -20,6 +20,7 @@ import { $t } from '@/lang/static'
 import { useAssistantIdentity } from './useAssistantIdentity'
 import { loadPeers } from './usePeers'
 import { refreshAgentIdentity } from './useAgentIdentity'
+import { avatarForExecutor } from '@/utils/agentAvatar'
 
 const LOCAL_AVATAR = 'data:image/png;base64,TG9jYWw='
 const PEER_AVATAR = '🐭'
@@ -86,6 +87,24 @@ describe('useAssistantIdentity', () => {
     expect(peer.value).toBeNull()
     expect(name.value).toBe($t('@AGENT:跨机器 g ai'))
     expect(decodeURIComponent(avatar.value)).toContain('🌐')
+  })
+
+  test('外部 CLI 引擎：用该引擎的品牌头像 + 展示名，不再显示本机身份', () => {
+    const engine = ref<string>('claude')
+    const { isPeer, name, avatar } = useAssistantIdentity(engine)
+    expect(isPeer.value).toBe(false)
+    expect(name.value).toBe('Claude Code')
+    expect(avatar.value).toBe(avatarForExecutor('claude'))
+    expect(avatar.value).not.toBe(LOCAL_AVATAR)
+
+    engine.value = 'codex'
+    expect(name.value).toBe('Codex')
+    expect(avatar.value).toBe(avatarForExecutor('codex'))
+
+    // 切回内置 g ai → 回到本机身份（自定义昵称 + 头像）
+    engine.value = 'gai'
+    expect(name.value).toBe('七彩虹的agent')
+    expect(avatar.value).toBe(LOCAL_AVATAR)
   })
 
   test('切换引擎（新建会话时在下拉里选对端）→ 身份跟着变', () => {

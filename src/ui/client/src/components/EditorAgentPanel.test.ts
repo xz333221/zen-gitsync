@@ -108,6 +108,8 @@ vi.mock('@/composables/useAgentChat', async () => {
 })
 
 vi.mock('zen-ai-chat-ui', () => ({
+  // agentAvatar / useAssistantIdentity 需要它解析品牌头像键（真实现返回 data URL）
+  resolveAvatar: (key: string) => `data:image/svg+xml;mock-${key}`,
   // 面板给 ChatContainer 传 show-input=false：输入框不在它里面了，
   // 所以这个桩**不带** .acu-input-wrap —— 桩要和现实一个形状，否则
   // "锚点插错地方"这类用例会被一个假的输入框容器骗过去。
