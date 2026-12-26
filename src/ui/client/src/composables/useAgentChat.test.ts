@@ -416,6 +416,52 @@ describe('useAgentChat parallel sessions', () => {
     expect(typeof last?.finishedAt).toBe('number')
   })
 
+  test('turn_done 给本轮回答定格用时，并把累计 usage 映射进 meta.usage', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const sendPromise = chat.sendMessage('跑一个长任务')
+    await flush()
+    chatStreams[0].send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    chatStreams[0].send({ type: 'done', content: '跑完了' })
+    chatStreams[0].send({
+      type: 'turn_done', turnIndex: 0, durationMs: 489_000,
+      usage: {
+        inputTokens: 12_345, outputTokens: 678, totalTokens: 13_023,
+        cachedTokens: 100, reasoningTokens: 20
+      }
+    })
+    chatStreams[0].close()
+    await sendPromise
+    await flush()
+
+    const last = chat.messages.value[chat.messages.value.length - 1]
+    expect(last?.meta?.durationMs).toBe(489_000)
+    expect(last?.meta?.usage).toEqual({
+      prompt: 12_345, completion: 678, total: 13_023, cached: 100, reasoning: 20
+    })
+  })
+
+  test('turn_done 没有 usage（老服务端 / 外部引擎未上报）→ 不写 usage，不留占位', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const sendPromise = chat.sendMessage('跑一个长任务')
+    await flush()
+    chatStreams[0].send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    chatStreams[0].send({ type: 'done', content: '跑完了' })
+    chatStreams[0].send({ type: 'turn_done', turnIndex: 0, durationMs: 3200, usage: null })
+    chatStreams[0].close()
+    await sendPromise
+    await flush()
+
+    const last = chat.messages.value[chat.messages.value.length - 1]
+    expect(last?.meta?.durationMs).toBe(3200)
+    expect(last?.meta?.usage).toBeUndefined()
+  })
+
   // 被停止的轮次同样有值。分两种到达情况：
   //   · 服务端的 turn_done 已经收到（假流里能控制顺序）→ 用服务端那个数
   //   · 真浏览器里点「停止」会把 fetch 掐断，turn_done 根本到不了 → 本地计时兜底，
@@ -1324,6 +1370,32 @@ describe('convertSessionToMessages 合并一次 AI 回合', () => {
     // 有真值就别用翻译时刻：createdAt 由 finishedAt - durationMs 反推出来
     expect(msgs[3].finishedAt).toBe(Date.parse('2026-10-09T01:08:09.000Z'))
     expect(msgs[3].createdAt).toBe(Date.parse('2026-10-09T01:08:09.000Z') - 489_000)
+  })
+
+  test('turnTimings 带 usage 时映射进 meta.usage（老数据没有该字段则不带）', () => {
+    const session = {
+      messages: [
+        { role: 'user', content: '第一轮' },
+        { role: 'assistant', content: '好的' },
+        { role: 'user', content: '第二轮' },
+        { role: 'assistant', content: '另一个' }
+      ],
+      turnTimings: [
+        {
+          turnIndex: 0, durationMs: 6_000, finishedAt: '2026-10-09T01:00:06.000Z',
+          usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200, cachedTokens: 50, reasoningTokens: 10 }
+        },
+        { turnIndex: 1, durationMs: 3_000, finishedAt: '2026-10-09T01:00:30.000Z' }
+      ]
+    } as unknown as Parameters<typeof convertSessionToMessages>[0]
+
+    const msgs = convertSessionToMessages(session)
+    expect(msgs[1].meta).toEqual({
+      durationMs: 6_000,
+      usage: { prompt: 1000, completion: 200, total: 1200, cached: 50, reasoning: 10 }
+    })
+    expect(msgs[3].meta).toEqual({ durationMs: 3_000 })
+    expect(msgs[3].meta?.usage).toBeUndefined()
   })
 
   test('没有 turnTimings 的老会话：气泡照常，只是不带用时', () => {

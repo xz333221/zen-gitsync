@@ -1333,6 +1333,9 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
       //（另占的话，这条消息的用时会被写成两份、界面上看到两个数）。
       // recordTurnTiming 按 turnIndex 覆盖，所以重试成功后的用时正好把失败那次盖掉。
       const effectiveTurnIndex = resume ? Math.max(0, turnIndex - 1) : turnIndex;
+      // 本轮 token 用量（归一化形状：{ inputTokens, outputTokens, totalTokens, cachedTokens, reasoningTokens }）。
+      // 内置引擎 / 外部引擎各自从 runAgentTurn / runExternalTurn 的返回值里取；没有就是 null。
+      let turnUsage = null;
 
       if (useExternal) {
         // 外部 CLI 引擎：CLI 自己跑循环，服务端只做 spawn + 事件翻译。
@@ -1409,7 +1412,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           : [];
         const filePaths = [...attachments.map(a => a.path), ...imageFiles.map(f => f.path)];
 
-        await runExternalTurn({
+        const externalResult = await runExternalTurn({
           session,
           engine: session.engine,
           userMessage,
@@ -1422,6 +1425,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           send,
           onChild: (child) => { activeChild = child; },
         });
+        turnUsage = externalResult?.usage ?? null;
       } else if (usePeer) {
         // 跨机器 g ai：这一轮直接问对端机器上的 g ai（见 runPeerTurn.js）
         await runPeerTurn({
@@ -1432,7 +1436,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
         });
       } else {
         // 运行 agent 循环（内置 g ai：服务端跑 LLM + 工具）
-        await runAgentTurn({
+        const agentResult = await runAgentTurn({
           session,
           model,
           // 默认模型不可用时的备用候选（按配置顺序，最多 2 个）：模型调用失败且本轮
@@ -1481,16 +1485,17 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
           // 派活策略（只有真有 dispatch 能力时非空）。同样只进请求副本
           dispatchPolicySection
         });
+        turnUsage = agentResult?.usage ?? null;
       }
 
       // 本轮用时：落盘的那份和推给前端的那份**用同一个数**。
       // 让前端自己再算一遍（从它发请求到收到 done）必然与落盘值差出一点，刷新一下
       // （改读文件里的数）就会变，看着像同一轮有两个用时。
       const durationMs = Date.now() - turnStartedAt;
-      recordTurnTiming(session, { turnIndex: effectiveTurnIndex, durationMs });
-      // 收尾事件：前端拿它给这条回答定格「本轮用时」。放在 done / error 之后 ——
+      recordTurnTiming(session, { turnIndex: effectiveTurnIndex, durationMs, usage: turnUsage });
+      // 收尾事件：前端拿它给这条回答定格「本轮用时」并写入 token 用量。放在 done / error 之后 ——
       // 中断（点停止、客户端断开）的轮次同样有值时，被停止的那一轮也能看到跑了多久。
-      send({ type: 'turn_done', turnIndex: effectiveTurnIndex, durationMs });
+      send({ type: 'turn_done', turnIndex: effectiveTurnIndex, durationMs, usage: turnUsage });
 
       // 更新标题(新会话从第一条 user 消息自动生成)
       if (isNew) {

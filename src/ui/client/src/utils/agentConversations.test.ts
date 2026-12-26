@@ -43,11 +43,16 @@ describe('MESSAGE_RAIL_CONFIG', () => {
   })
 })
 
-// 本轮用时（MessageMeta 的 duration 项）。与侧边条同一形态的「库支持、宿主没接」，
-// 但它还多一层：**位置**得由宿主 CSS 从气泡下方那行操作栏挪到头部（见下面第三条守卫）。
+// 本轮元信息（MessageMeta 的 duration / tokens / time 三项）。与侧边条同一形态的
+// 「库支持、宿主没接」，但它还多一层：**位置**得由宿主 CSS 拆开 —— 用时钉到气泡头部，
+// token 用量 + 发送时间留在气泡下方操作栏那一行（见下面第三条守卫）。
 describe('MESSAGE_META_CONFIG', () => {
-  test('形状：常显 + 只要 duration 一项', () => {
-    expect(MESSAGE_META_CONFIG).toEqual({ enable: true, items: ['duration'], visibility: 'always' })
+  test('形状：常显 + 用时 / token 用量 / 时间三项', () => {
+    expect(MESSAGE_META_CONFIG).toEqual({
+      enable: true,
+      items: ['duration', 'tokens', 'time'],
+      visibility: 'always',
+    })
   })
 })
 
@@ -81,9 +86,52 @@ describe('本轮用时真的画出来了（真挂库的 ChatContainer）', () =>
     expect(item.text()).toBe('3.2s')
   })
 
-  test('没有用时的消息（老会话）→ 什么都不画，不留占位符', async () => {
+  test('回答带 meta.usage → 显示 token 用量；带 createdAt → 显示发送时间', async () => {
+    const createdAt = new Date(2026, 9, 9, 13, 5, 0).getTime()
+    const wrapper = mount(ChatContainer, {
+      props: {
+        messages: [
+          { id: 'u1', role: 'user', content: '跑一个长任务', status: 'done', createdAt },
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: '跑完了',
+            status: 'done',
+            createdAt,
+            meta: { durationMs: 3200, usage: { prompt: 123, completion: 678, total: 801, cached: 50, reasoning: 20 } }
+          }
+        ],
+        messageMetaConfig: MESSAGE_META_CONFIG
+      },
+      global: { mocks: { $t: (k: string) => k } }
+    })
+    await new Promise(r => setTimeout(r, 0))
+
+    const row = wrapper.find('.acu-bubble-row.is-assistant')
+    expect(row.find('.acu-meta-item.is-duration').text()).toBe('3.2s')
+    expect(row.find('.acu-meta-item.is-tokens').text()).toBe('↑123 ↓678')
+    expect(row.find('.acu-meta-item.is-time').text()).toBe('13:05')
+  })
+
+  test('没有用时 / usage 的消息（老会话）→ 只显示发送时间，duration / tokens 不留占位', async () => {
     const wrapper = mount(ChatContainer, {
       props: { messages: withAnswer(), messageMetaConfig: MESSAGE_META_CONFIG },
+      global: { mocks: { $t: (k: string) => k } }
+    })
+    await new Promise(r => setTimeout(r, 0))
+
+    const row = wrapper.find('.acu-bubble-row.is-assistant')
+    expect(row.find('.acu-meta-item.is-duration').exists()).toBe(false)
+    expect(row.find('.acu-meta-item.is-tokens').exists()).toBe(false)
+    expect(row.find('.acu-meta-item.is-time').exists()).toBe(true)
+  })
+
+  test('连 createdAt 都没有的消息 → 整行不画', async () => {
+    const wrapper = mount(ChatContainer, {
+      props: {
+        messages: [{ id: 'a1', role: 'assistant', content: '老消息', status: 'done' }],
+        messageMetaConfig: MESSAGE_META_CONFIG
+      },
       global: { mocks: { $t: (k: string) => k } }
     })
     await new Promise(r => setTimeout(r, 0))
@@ -211,28 +259,41 @@ describe('源码守卫：渲染 ChatContainer 的地方都得接上侧边条', (
     }
   })
 
-  // 用时的**位置**由宿主 CSS 定（库只给 inline / below，都不好看：跟在下方那行操作栏后面时，
-  // 左边那几个按钮平时是透明的，耗时孤零零挂在右边像掉队的字 —— 用户 2026-10-09 截图指出）。
+  // 元信息的**位置**由宿主 CSS 拆开：用时钉在气泡头部右端，token 用量 + 发送时间留在
+  // 气泡下方操作栏那一行（库只给 inline / below，都没有"只挪单项"的能力）。
   //
-  // 三条规则是一组，缺任何一个都是「页面照样渲染、只有位置不对」的静默失效，所以钉在源码上：
+  // 规则是一组，缺任何一个都是「页面照样渲染、只有位置不对」的静默失效，所以钉在源码上：
   //   ① 定位基准（assistant 行的 .acu-bubble-main）—— 少了它绝对定位会跑到更外层去；
   //   ② 基准必须**钉住宽度** —— 库只给 max-width，这一列是 shrink-to-fit 的，内容一短
   //      （pending 的三个点 / 一句「好的」）右缘就缩到名字旁边，用时会跟着跑到左边压在
   //      「g ai」上（用户 2026-10-09 第二次截图：同一屏里长回答在右、短回答在左）；
-  //   ③ 气泡本体继续按内容收窄 —— 否则基准被钉宽后，短回答的气泡也跟着被拉满。
-  test('接了用时的容器都得把元信息行钉到气泡头部（成组的三条 CSS 规则）', () => {
+  //   ③ 气泡本体继续按内容收窄 —— 否则基准被钉宽后，短回答的气泡也跟着被拉满；
+  //   ④ 只有 .is-duration 项绝对定位到右上角，整条 .acu-message-meta 不能再绝对定位
+  //      （否则 tokens / time 也会跟着飞到头部，操作栏那行反而空了）；
+  //   ⑤ 隐藏紧跟用时项后面那项的前置「·」（否则 footer 行会以「· ↑…」开头）。
+  test('接了元信息的容器：用时项钉到气泡头部，整行留在操作栏且隐藏行首分隔点', () => {
     const consumers = Object.entries(allSources)
       .filter(([, src]) => src.includes(':message-meta-config="MESSAGE_META_CONFIG"'))
     // 2026-10 整合：常用目录追问区（RecentDirectoriesChat）与工作台控制台的
-    // 对话面（AgentChatSurface）先后删除，消费方只剩智能体视图 / 文件空间（思维导图）/ 工作台。
-    // 兜底下限跟着降；真正的契约是下面每个消费方都必须带齐三条规则。
+    // 对话面（AgentChatSurface）先后删除，消费方只剩智能体视图 / 文件空间（思维导图）等。
+    // 兜底下限跟着降；真正的契约是下面每个消费方都必须带齐这组规则。
     expect(consumers.length).toBeGreaterThanOrEqual(2)
 
     for (const [file, src] of consumers) {
-      const metaRule = /:deep\(\.acu-message-meta\)\s*\{[^}]*\}/.exec(src)
-      expect(metaRule, `${file} 接了 message-meta-config 却没有 :deep(.acu-message-meta) 规则`).toBeTruthy()
-      expect(metaRule![0], `${file} 的元信息行没有绝对定位到头部`).toContain('position: absolute')
-      expect(metaRule![0], `${file} 的元信息行没清掉库给的 margin-top（会被往下推 8px）`).toContain('margin: 0')
+      // 整条元信息行回到 footer 的 inline flex 流里：任何 .acu-message-meta 规则都不该再绝对定位
+      for (const m of src.matchAll(/:deep\([^)]*\.acu-message-meta[^)]*\)\s*\{[^}]*\}/g)) {
+        expect(m[0], `${file} 的 .acu-message-meta 又绝对定位了 —— tokens/time 会跟着飞到头部`).not.toMatch(/position:\s*absolute/)
+      }
+
+      const durationRule = /:deep\(\.acu-bubble-row\.is-assistant \.acu-meta-item\.is-duration\)\s*\{[^}]*\}/.exec(src)
+      expect(durationRule, `${file} 少了「只把用时项钉到气泡头部」的规则`).toBeTruthy()
+      expect(durationRule![0]).toContain('position: absolute')
+      expect(durationRule![0]).toMatch(/top:\s*0\s*;/)
+      expect(durationRule![0]).toMatch(/right:\s*0\s*;/)
+
+      const sepRule = /:deep\(\.acu-meta-item\.is-duration \+ \.acu-meta-item::before\)\s*\{[^}]*\}/.exec(src)
+      expect(sepRule, `${file} 少了「隐藏用时项之后那个分隔点」的规则`).toBeTruthy()
+      expect(sepRule![0]).toMatch(/content:\s*(none|''|"")\s*;/)
 
       const mainRule = /:deep\(\.acu-bubble-row\.is-assistant \.acu-bubble-main\)\s*\{[^}]*\}/.exec(src)
       expect(mainRule, `${file} 少了 assistant 行的定位基准（少了它绝对定位会跑到更外层去）`).toBeTruthy()

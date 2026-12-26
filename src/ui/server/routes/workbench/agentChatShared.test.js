@@ -485,6 +485,44 @@ test('已经吐出内容后失败不换模型（避免把半截答案再吐一�
   assert.ok(events.some(e => e.type === 'error' && /LLM 请求失败/.test(e.error)))
 })
 
+test('runAgentTurn：工具循环里多轮请求的 usage 逐项累计，fallback 只算成功那次', async () => {
+  const backupUsageModel = { model: 'backup-usage', name: '备用', baseURL: 'https://backup-usage.invalid/v1', apiKey: 'k' }
+  let calls = 0
+  const streamFn = async ({ model: m }) => {
+    calls++
+    if (m.model === 'test') {
+      // 失败请求即便带 usage 也不能算进来
+      throw Object.assign(new Error('HTTP 429: 已达到 Token Plan 用量上限'), {
+        status: 429,
+        usage: { inputTokens: 9999, outputTokens: 9999 },
+      })
+    }
+    if (calls === 2) {
+      return {
+        content: '', reasoning: '',
+        toolCalls: [{ id: 'call-usage', type: 'function', function: { name: 'read_file', arguments: '{"path":"nope-usage.txt"}' } }],
+        usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120, cachedTokens: 10, reasoningTokens: 5 },
+        aborted: false, finishReason: 'tool_calls',
+      }
+    }
+    return {
+      content: '完成', reasoning: '', toolCalls: [],
+      usage: { inputTokens: 200, outputTokens: 30, totalTokens: 230, cachedTokens: 4, reasoningTokens: 7 },
+      aborted: false, finishReason: 'stop',
+    }
+  }
+  const session = newSession('ag-sandbox-usage-acc', withSystem())
+
+  const { result } = await runWeb({
+    session, userMessage: 'hello', respond: okStream, streamFn,
+    ctx: { fallbackModels: [backupUsageModel] },
+  })
+
+  assert.deepEqual(result.usage, {
+    inputTokens: 300, outputTokens: 50, totalTokens: 350, cachedTokens: 14, reasoningTokens: 12,
+  })
+})
+
 test('对跑完的一轮点「重新生成」：把尾巴那条 assistant 摘掉再问一次', async () => {
   // 会话尾巴是一条没有工具调用的 assistant = 上一轮已经答完了。
   // 留着它的话模型会顺着自己的答案往下说，重开会话还会看到两条连着的 assistant。

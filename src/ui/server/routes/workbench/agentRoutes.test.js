@@ -597,10 +597,11 @@ test('每轮用时：turn_done 推给前端，并与落盘的 turnTimings 是同
     snapshotter: STUB_SNAPSHOTTER
   });
 
-  const reply = text => new Response(new ReadableStream({
+  const reply = (text, usage) => new Response(new ReadableStream({
     start(stream) {
       const bytes = new TextEncoder();
       stream.enqueue(bytes.encode(event({ choices: [{ delta: { content: text } }] })));
+      if (usage) stream.enqueue(bytes.encode(event({ usage })));
       stream.enqueue(bytes.encode('data: [DONE]\n\n'));
       stream.close();
     }
@@ -618,12 +619,13 @@ test('每轮用时：turn_done 推给前端，并与落盘的 turnTimings 是同
 
   const originalFetch = globalThis.fetch;
   try {
-    globalThis.fetch = async () => reply('第一轮的回答');
+    globalThis.fetch = async () => reply('第一轮的回答', { prompt_tokens: 1000, completion_tokens: 200, total_tokens: 1200, prompt_tokens_details: { cached_tokens: 50 } });
     const first = await runChat({ userMessage: '第一轮' });
     const sessionId = first.find(e => e.type === 'meta').sessionId;
     const firstDone = first.find(e => e.type === 'turn_done');
     assert.ok(firstDone, '正常跑完也要推 turn_done');
     assert.equal(firstDone.turnIndex, 0);
+    assert.deepEqual(firstDone.usage, { inputTokens: 1000, outputTokens: 200, totalTokens: 1200, cachedTokens: 50, reasoningTokens: null });
 
     // 同一会话的第二轮：序号往后走（前端靠它把用时对到对应的那条气泡上）
     globalThis.fetch = async () => reply('第二轮的回答');
@@ -636,6 +638,8 @@ test('每轮用时：turn_done 推给前端，并与落盘的 turnTimings 是同
     assert.deepEqual(saved.turnTimings.map(t => t.turnIndex), [0, 1], '两轮各记一条');
     assert.equal(saved.turnTimings[0].durationMs, firstDone.durationMs, '推给前端的数必须就是落盘的那个数');
     assert.equal(saved.turnTimings[1].durationMs, secondDone.durationMs);
+    assert.deepEqual(saved.turnTimings[0].usage, { inputTokens: 1000, outputTokens: 200, totalTokens: 1200, cachedTokens: 50 }, '本轮 usage 同时落盘（只留有值字段）');
+    assert.equal('usage' in saved.turnTimings[1], false, '没有 usage 的轮次不写该字段');
   } finally {
     globalThis.fetch = originalFetch;
   }

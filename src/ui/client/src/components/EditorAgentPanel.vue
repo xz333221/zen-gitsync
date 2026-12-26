@@ -744,12 +744,12 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
-/* 本轮用时钉在气泡头部右端（与「g ai」那一行同排）—— 库把元信息行渲染在下方那行
-   操作栏里，而同排的操作按钮平时 opacity:0，于是耗时孤零零挂在右边看着像掉队的字。
-   库的 MessageMetaConfig 只有 inline / below 两种位置、也没有插槽，只能盖样式。
+/* 本轮元信息：用时钉气泡头部右端（与「g ai」那一行同排），token 用量 + 发送时间
+   留在气泡下方操作栏那一行（紧挨复制/重新生成按钮右侧）。只把 .is-duration 项
+   绝对定位；库的 MessageMetaConfig 没有单项定位、也没有插槽，只能盖样式。
    定位基准必须钉住宽度（库只给 max-width，这一列是 shrink-to-fit 的：内容一短右缘就
    缩到名字旁边、用时会跟着跑到左边，只钉 assistant 行）。
-   四处容器（本面板 / 智能体页 / 主 Agent 控制台 / 常用目录弹窗）规则一致，改一处记得都改。 */
+   各处容器（本面板 / 智能体页）规则一致，改一处记得都改。 */
 .agent-panel-chat :deep(.acu-bubble-row.is-assistant .acu-bubble-main) {
   position: relative;
   width: var(--acu-bubble-max-width);
@@ -758,11 +758,14 @@ onBeforeUnmount(() => {
 .agent-panel-chat :deep(.acu-bubble-row.is-assistant .acu-bubble) {
   align-self: flex-start;
 }
-.agent-panel-chat :deep(.acu-message-meta) {
+.agent-panel-chat :deep(.acu-bubble-row.is-assistant .acu-meta-item.is-duration) {
   position: absolute;
   top: 0;
   right: 0;
-  /* 库给 footer 的 margin-top 对绝对定位元素照样生效，会把它往下推 8px */
+}
+/* 用时脱离流后 tokens 仍是第二个 DOM 项，隐藏库给的相邻分隔点 */
+.agent-panel-chat :deep(.acu-meta-item.is-duration + .acu-meta-item::before) {
+  content: none;
   margin: 0;
 }
 

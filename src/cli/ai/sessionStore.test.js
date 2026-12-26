@@ -39,6 +39,25 @@ test('listSessions: 按更新时间倒序列出有效会话并跳过损坏文件
 //      那条废记录的序号会被下一轮复用，读出来必须指向真正跑完的那一轮；
 //   ② 非法输入不写进去（否则界面上会出现 NaN / 负耗时）；
 //   ③ 长会话不会让数组无限长。
+test('recordTurnTiming: 落盘 usage（只留有值的非负数字），老数据缺省不写该字段', () => {
+  const session = {}
+  recordTurnTiming(session, {
+    turnIndex: 0, durationMs: 100,
+    usage: { inputTokens: 12.6, outputTokens: 3, totalTokens: 16, cachedTokens: null, reasoningTokens: undefined },
+  })
+  assert.deepEqual(session.turnTimings[0].usage, { inputTokens: 13, outputTokens: 3, totalTokens: 16 })
+
+  recordTurnTiming(session, { turnIndex: 1, durationMs: 200 })
+  assert.equal('usage' in session.turnTimings[1], false)
+
+  recordTurnTiming(session, { turnIndex: 2, durationMs: 300, usage: { inputTokens: -1 } })
+  assert.equal('usage' in session.turnTimings[2], false)
+
+  // 同一轮重写覆盖 usage
+  recordTurnTiming(session, { turnIndex: 1, durationMs: 250, usage: { inputTokens: 5 } })
+  assert.deepEqual(session.turnTimings[1].usage, { inputTokens: 5 })
+})
+
 test('recordTurnTiming: 记本轮用时，同序号覆盖、非法值不写、超长截断', () => {
   const session = {}
   recordTurnTiming(session, { turnIndex: 0, durationMs: 12_345, finishedAt: '2026-10-09T01:00:12.345Z' })

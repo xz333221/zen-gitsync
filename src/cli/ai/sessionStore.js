@@ -56,10 +56,12 @@ export function autoTitle(messages) {
   return '(新会话)';
 }
 
-// ── 每轮用时（session.turnTimings）────────────────────────────────────────
+// ── 每轮用时与 token 用量（session.turnTimings）────────────────────────────
 //
-// 存的是一条条 `{ turnIndex, durationMs, finishedAt }`，给对话界面在气泡下方显示
-// 「这一轮跑了多久」。CLI 与 Web 两个写入方共用这一份形状，读的那一侧是
+// 存的是一条条 `{ turnIndex, durationMs, finishedAt, usage? }`，给对话界面在气泡下方
+// 显示「这一轮跑了多久」与 token 用量。`usage` 是本轮成功 LLM 调用的累计
+// `{ inputTokens, outputTokens, totalTokens, cachedTokens, reasoningTokens }`；
+// 老数据没有该字段（或为 null），读侧按缺省处理。CLI 与 Web 两个写入方共用这一份形状，读的那一侧是
 // src/ui/client/src/composables/useAgentChat.ts 的 convertSessionToMessages。
 //
 // 为什么挂在会话顶层而不是塞进某条消息里：
@@ -74,13 +76,26 @@ export function autoTitle(messages) {
 // 复用，覆盖后读出来指向的永远是真正跑完的那一轮。
 export const MAX_TURN_TIMINGS = 500;
 
+const USAGE_FIELDS = ['inputTokens', 'outputTokens', 'totalTokens', 'cachedTokens', 'reasoningTokens'];
+
+/** 清洗 usage：只保留非负有限数字字段；没有可用字段返回 null。 */
+function cleanUsage(usage) {
+  if (!usage || typeof usage !== 'object') return null;
+  const out = {};
+  for (const key of USAGE_FIELDS) {
+    const v = usage[key];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[key] = Math.round(v);
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 /**
- * 记一轮用时。
+ * 记一轮用时（以及可选的 token 用量）。
  *
  * 调用方必须在**本轮 user 消息入栈之前**取好 turnIndex —— 失败轮次会把这条消息弹掉，
  * 事后按消息数数出来的序号会指向上一条（覆盖掉别人跑完的那一轮）。
  */
-export function recordTurnTiming(session, { turnIndex, durationMs, finishedAt }) {
+export function recordTurnTiming(session, { turnIndex, durationMs, finishedAt, usage }) {
   const turn = Math.floor(Number(turnIndex));
   const ms = Math.round(Number(durationMs));
   if (!session || !Number.isFinite(turn) || turn < 0 || !Number.isFinite(ms) || ms < 0) return;
@@ -90,6 +105,8 @@ export function recordTurnTiming(session, { turnIndex, durationMs, finishedAt })
     durationMs: ms,
     finishedAt: typeof finishedAt === 'string' && finishedAt ? finishedAt : new Date().toISOString(),
   };
+  const cleanedUsage = cleanUsage(usage);
+  if (cleanedUsage) entry.usage = cleanedUsage;
   const at = session.turnTimings.findIndex(t => t?.turnIndex === turn);
   if (at >= 0) session.turnTimings[at] = entry;
   else session.turnTimings.push(entry);

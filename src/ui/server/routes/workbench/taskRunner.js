@@ -1269,7 +1269,8 @@ export function stampJobFailure(job, err, at = nowIso()) {
  *   system/init    → session_id（--resume 续接用）
  *   assistant      → message.content 里的 text / thinking / tool_use 块
  *   user           → message.content 里的 tool_result 块（工具执行结果，回指 tool_use 的 id）
- *   其余（result / stream_event 等）忽略。
+ *   result         → job.usage（终态用量；每个进程只发一条，直接赋值不累加）
+ *   其余（stream_event 等）忽略。
  * （导出仅为回归测试可见：taskRunner.toolcalls.test.js）
  */
 export function createClaudeEventHandler(job, appendOutput, appendThinking, toolCalls) {
@@ -1279,6 +1280,31 @@ export function createClaudeEventHandler(job, appendOutput, appendThinking, tool
       if (!job.claudeSessionId || job.claudeSessionId !== evt.session_id) {
         job.claudeSessionId = evt.session_id;
         publish('job:update', job);
+      }
+      return;
+    }
+    // 终态用量：claude 的 result 事件形如
+    //   {"type":"result", ..., "usage":{input_tokens, output_tokens,
+    //     cache_read_input_tokens, cache_creation_input_tokens, ...}}
+    // 口径：inputTokens 是总输入（含缓存读 + 缓存写），cachedTokens 只记缓存命中
+    // （cache_read），totalTokens = 总输入 + 输出。每个进程只会发一条 result，
+    // 直接覆盖赋值 —— 不要累加。
+    if (evt.type === 'result') {
+      const u = evt.usage;
+      if (u && typeof u === 'object') {
+        const num = v => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0);
+        const cacheRead = num(u.cache_read_input_tokens);
+        const cacheCreation = num(u.cache_creation_input_tokens);
+        const inputTokens = num(u.input_tokens) + cacheCreation + cacheRead;
+        const outputTokens = num(u.output_tokens);
+        if (inputTokens > 0 || outputTokens > 0) {
+          job.usage = {
+            inputTokens,
+            outputTokens,
+            totalTokens: inputTokens + outputTokens,
+            cachedTokens: cacheRead,
+          };
+        }
       }
       return;
     }

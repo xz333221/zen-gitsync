@@ -106,7 +106,8 @@ function killChildTree(child) {
  * @param {object}   [args.launchers]    注入口（单测传假的，避免真 spawn CLI）
  * @param {object}   [args.handlers]     注入口（同上）
  * @param {Function} [args.killTree]     杀进程树的实现（单测注入，Windows 上真实现走 taskkill）
- * @returns {Promise<{aborted: boolean}>}
+ * @returns {Promise<{aborted: boolean, usage?: {inputTokens: number, outputTokens: number, totalTokens: number, cachedTokens: number}}>}
+ *   usage 来自 handler 落在 job 上的本轮用量（目前 claude 的 result 事件提供）；没有就不带该字段。
  */
 export async function runExternalTurn({
   session,
@@ -277,7 +278,7 @@ export async function runExternalTurn({
   // codebuddy 用错会话 id 时发 {"type":"error"} 且退出码 0）。
   if (!aborted && job.agentError) {
     send({ type: 'error', error: `${label}: ${job.agentError}` });
-    return { aborted };
+    return { aborted, ...(job.usage ? { usage: job.usage } : {}) };
   }
 
   // 落盘：assistant（带 tool_calls）+ 逐条 tool 结果，形状与 g ai 那条链路一致，
@@ -307,5 +308,5 @@ export async function runExternalTurn({
   if (job.claudeSessionId) session.engineSessionId = job.claudeSessionId;
 
   send({ type: 'done', content: aborted ? `${text}\n\n[已停止]` : text });
-  return { aborted };
+  return { aborted, ...(job.usage ? { usage: job.usage } : {}) };
 }

@@ -216,23 +216,25 @@ export const MESSAGE_RAIL_CONFIG: MessageRailConfig = { enable: true }
  * 三个刻意的选择：
  *   · `visibility: 'always'` —— 库默认跟操作栏一样"悬停才淡入"。可我们要的正是
  *     "等得心焦时抬眼就能看到"，藏起来等于没有；触摸设备上库本来也会退化成常显。
- *   · `items: ['duration']` —— 只留用时。`tokens` 项要 provider 报的真实 usage，
- *     组件库明确拒绝估算（估出来的数字看着像真的、比不显示更糟），而 g ai 目前只在
- *     输入框的上下文占用环上用 usage，没有逐条落盘。
- *   · **位置由宿主 CSS 挪到气泡头部**（库只给 inline / below，都不好看：跟在下方那行
- *     操作栏后面时，左边那几个按钮平时是透明的，耗时孤零零挂在右边像掉队的字）。
- *     四个容器各有一份同名 `:deep(.acu-message-meta)` 规则，见 AgentView 里的注释。
- *     注意定位基准得**钉住宽度**：库的 `.acu-bubble-main` 只给了 max-width，是 shrink-to-fit
- *     的 —— 内容一短（pending 的三个点 / 一句「好的」）右缘就缩到名字旁边，用时跟着跑到
- *     左边去（用户 2026-10-09 第二次截图）。
+ *   · `items: ['duration', 'tokens', 'time']` —— 用时 + token 用量 + 发送时间。
+ *     tokens 只读 provider 报回来的真实 usage（由服务端本轮累计并写入 turnTimings /
+ *     turn_done，见 useAgentChat 的 meta.usage 映射）；没有 usage 的轮次库自己不渲染
+ *     该项，不会留占位符。time 项只对 assistant 显示（showForUser 默认 false）。
+ *   · **位置：用时钉在气泡头部，token 用量 + 时间留在气泡下方操作栏那一行** ——
+ *     操作栏左侧是复制/重新生成按钮，meta 行紧跟其右；只把 `.acu-meta-item.is-duration`
+ *     绝对定位到气泡本体右上角（用户 2026-10-09 定的头部钉位），其余两项回到 footer
+ *     的 inline flex 流里。定位基准得**钉住宽度**：库的 `.acu-bubble-main` 只给了
+ *     max-width，是 shrink-to-fit 的 —— 内容一短，右缘就缩到名字旁边，用时会跟着跑到
+ *     左边去（用户 2026-10-09 第二次截图）。四个容器各有一份同名规则，见 AgentView
+ *     里的注释。
  *
  * 与 MESSAGE_RAIL_CONFIG 同一条约束：四个 g ai 对话容器（智能体页·对话 Tab / 主 Agent
  * 控制台 / 编辑器 g ai 面板 / 常用目录弹窗）共用这一份，漏一处就那一页没有。
- * 拿不到用时的消息（老会话、没落盘的轮次）库那边什么都不显示，不会出现占位符。
+ * 拿不到用时 / usage 的消息（老会话、没落盘的轮次）库那边什么都不显示，不会出现占位符。
  */
 export const MESSAGE_META_CONFIG: MessageMetaConfig = {
   enable: true,
-  items: ['duration'],
+  items: ['duration', 'tokens', 'time'],
   visibility: 'always',
 }
 

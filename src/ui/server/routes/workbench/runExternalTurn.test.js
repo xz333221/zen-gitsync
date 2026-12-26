@@ -80,6 +80,49 @@ test('claude:stream-json → content / thinking / tool_call_start / tool_result 
   assert.equal(session.engineSessionId, 'claude-sess-1');
 });
 
+test('claude:result 事件的 usage 映射成 job.usage 并随返回值返回', async () => {
+  const lines = [
+    JSON.stringify({ type: 'system', subtype: 'init', session_id: 'claude-sess-u' }),
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: '好了' }] } }),
+    JSON.stringify({
+      type: 'result', subtype: 'success',
+      usage: {
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_input_tokens: 30,
+        cache_creation_input_tokens: 5,
+      },
+    }),
+  ];
+  const session = baseSession();
+  const c = collector();
+  const result = await runExternalTurn({
+    session, engine: 'claude', userMessage: 'hi', cwd: 'D:/ws',
+    send: c.send,
+    launchers: { claude: async () => ({ pid: 4242, child: fakeChild(lines) }) },
+  });
+
+  assert.deepEqual(result.usage, {
+    inputTokens: 135, outputTokens: 20, totalTokens: 155, cachedTokens: 30,
+  });
+  assert.equal(c.of('done').length, 1);
+});
+
+test('claude:没有 result usage 时返回对象不带 usage 字段', async () => {
+  const lines = [
+    JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: '你好' }] } }),
+  ];
+  const session = baseSession();
+  const c = collector();
+  const result = await runExternalTurn({
+    session, engine: 'claude', userMessage: 'hi', cwd: 'D:/ws',
+    send: c.send,
+    launchers: { claude: async () => ({ pid: 4242, child: fakeChild(lines) }) },
+  });
+
+  assert.equal('usage' in result, false);
+});
+
 test('opencode:--format json → 同一组事件（含 completed 态工具）', async () => {
   const lines = [
     JSON.stringify({ type: 'step_start', sessionID: 'oc-1', part: { type: 'step-start' } }),

@@ -1381,16 +1381,17 @@ defineExpose({
   font-size: var(--font-size-sm);
 }
 
-/* ── 本轮用时：钉在气泡头部右端（与「g ai」那一行同排） ──────────────
-   库把元信息行（耗时）渲染在气泡**下方**那行操作栏里，而与它同排的复制 / 重新生成按钮
-   平时是 opacity:0 —— 于是那行左边空着一截、只在最右边挂个「8.9s」，看着像掉队的一小段字
-   （用户 2026-10-09 截图指出）。库的 MessageMetaConfig 只有 inline / below 两种位置、
-   也没有插槽可换，只能盖样式：把它绝对定位到气泡本体右上角。
+/* ── 本轮元信息：用时钉气泡头部右端，token 用量 + 发送时间留在操作栏那一行 ──
+   库把元信息行（用时 / tokens / 时间）渲染在气泡**下方**那行操作栏里。操作栏左侧的
+   复制 / 重新生成按钮平时 opacity:0，若三项都挂右边会像掉队的一小段字（用户 2026-10-09
+   截图指出）—— 所以只把**用时项**绝对定位到气泡本体右上角（与「g ai」那一行同排）；
+   token 用量和发送时间留在 footer 的 inline flex 流里，紧挨操作按钮右侧。
+   库的 MessageMetaConfig 没有单项定位能力、也没有插槽，只能盖样式。
 
    定位基准必须**钉住宽度**：库只给 max-width，这一列是 shrink-to-fit 的 —— 内容一短
-   （pending 的三个点、一句「好的」）它的右缘就缩到名字旁边，`right: 0` 的用时会跟着跑到
+   （pending 的三个点 / 一句「好的」）它的右缘就缩到名字旁边，`right: 0` 的用时会跟着跑到
    左边压在「g ai」上（用户 2026-10-09 第二次截图：同一屏里长回答的在右、短回答的在左）。
-   钉成库自己那个上限后，用时的 x 就恒定了。**只钉 assistant 行**：user 行不显示用时，
+   钉成库自己那个上限后，用时的 x 就恒定了。**只钉 assistant 行**：user 行不显示 meta，
    而且它靠 `align-items: flex-end` 靠右，一并钉宽会把它的气泡挪到左边去。
    该规则必须成对存在 —— 只写 position: relative 是「页面照样渲染、只有位置不对」的
    静默失效，所以源码守卫按成对钉死（agentConversations.test.ts）。 */
@@ -1404,11 +1405,15 @@ defineExpose({
 .agent-chat-host :deep(.acu-bubble-row.is-assistant .acu-bubble) {
   align-self: flex-start;
 }
-.agent-chat-host :deep(.acu-message-meta) {
+/* 只把用时项脱离文档流钉到右上角；.acu-message-meta 回到 footer 的 inline 流里 */
+.agent-chat-host :deep(.acu-bubble-row.is-assistant .acu-meta-item.is-duration) {
   position: absolute;
   top: 0;
   right: 0;
-  /* 库给 .acu-bubble-footer 的 margin-top 对绝对定位元素照样生效，会把它往下推 8px */
+}
+/* 用时脱离流后 tokens 仍是第二个 DOM 项，库的相邻分隔点会变成行首「· ↑…」 */
+.agent-chat-host :deep(.acu-meta-item.is-duration + .acu-meta-item::before) {
+  content: none;
   margin: 0;
 }
 

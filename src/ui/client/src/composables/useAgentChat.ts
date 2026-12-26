@@ -9,7 +9,7 @@
 //      （队列按会话各持一份，UI 在库的输入框条带里，见 queuedMessages / flushQueued）
 
 import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue'
-import type { ChatMessage, ToolCall, ChatAttachment, SelectedFile, QueuedMessage, MessageTimelineSegment } from 'zen-ai-chat-ui'
+import type { ChatMessage, ToolCall, ChatAttachment, SelectedFile, QueuedMessage, MessageTimelineSegment, TokenUsage } from 'zen-ai-chat-ui'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { uid } from 'zen-ai-chat-ui'
 import { extractThinkSegments } from 'zen-ai-chat-ui'
@@ -178,6 +178,15 @@ interface AgentSession {
   turnTimings?: AgentTurnTiming[]
 }
 
+/** 服务端记账形状的 token 用量（cli/ai/telemetry.js normalizeUsage 的字段名） */
+interface AgentTurnUsage {
+  inputTokens?: number | null
+  outputTokens?: number | null
+  totalTokens?: number | null
+  cachedTokens?: number | null
+  reasoningTokens?: number | null
+}
+
 /**
  * 一轮对话的用时记录。
  *
@@ -189,6 +198,23 @@ interface AgentTurnTiming {
   turnIndex: number
   durationMs: number
   finishedAt?: string
+  usage?: AgentTurnUsage
+}
+
+/** 服务端 usage → 组件库 TokenUsage（只放有值的字段；没有可用字段返回 undefined） */
+function toTokenUsage(raw: unknown): TokenUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const u = raw as AgentTurnUsage
+  const out: TokenUsage = {}
+  const put = (key: keyof TokenUsage, v: unknown) => {
+    if (typeof v === 'number' && Number.isFinite(v)) out[key] = v
+  }
+  put('prompt', u.inputTokens)
+  put('completion', u.outputTokens)
+  put('total', u.totalTokens)
+  put('cached', u.cachedTokens)
+  put('reasoning', u.reasoningTokens)
+  return Object.keys(out).length > 0 ? out : undefined
 }
 
 // OpenAI 兼容的消息格式
@@ -399,6 +425,7 @@ export function convertSessionToMessages(
         // 有真值就用真值 —— 库优先取 meta.durationMs，其余两个只影响将来可能的展示。
         const timing = turnTimings.get(turnIndex)
         const finishedAt = timing?.finishedAt ? Date.parse(timing.finishedAt) : NaN
+        const historyUsage = timing ? toTokenUsage(timing.usage) : undefined
         result.push({
           id,
           role: 'assistant',
@@ -412,7 +439,9 @@ export function convertSessionToMessages(
             ? finishedAt - timing.durationMs
             : Date.now(),
           finishedAt: Number.isFinite(finishedAt) ? finishedAt : undefined,
-          meta: timing ? { durationMs: timing.durationMs } : undefined
+          meta: timing
+            ? { durationMs: timing.durationMs, ...(historyUsage ? { usage: historyUsage } : {}) }
+            : undefined
         })
       }
     }
@@ -1933,7 +1962,12 @@ export function useAgentChat() {
               if (!Number.isFinite(ms) || ms < 0) break
               if (assistantMsg.meta?.durationMs !== undefined) break
               assistantMsg.finishedAt = Date.now()
-              assistantMsg.meta = { ...(assistantMsg.meta || {}), durationMs: ms }
+              const usage = toTokenUsage(evt.usage)
+              assistantMsg.meta = {
+                ...(assistantMsg.meta || {}),
+                durationMs: ms,
+                ...(usage ? { usage } : {})
+              }
               break
             }
 
@@ -2118,7 +2152,7 @@ export function useAgentChat() {
     target.finishedAt = undefined
     // 用时也必须清掉：turn_done 那条有"已经有了就不覆盖"的保护，
     // 留着上一轮的值会让重试跑完的用时定格在失败那次上。
-    if (target.meta) target.meta = { ...target.meta, durationMs: undefined }
+    if (target.meta) target.meta = { ...target.meta, durationMs: undefined, usage: undefined }
 
     run.nonce += 1
     const myNonce = run.nonce

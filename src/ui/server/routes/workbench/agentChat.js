@@ -56,6 +56,7 @@ import { logger } from './shared.js';
 import { TOOL_DEFINITIONS, executeTool, normalizePlanSteps, summarizePlan, splitToolOutput, toolMessageContent, splitToolBatches, backgroundTaskRunning } from '../../../../cli/ai/tools.js';
 import { prepareRequestMessages, measureContextUsage, resolveRequestBudget } from '../../../../cli/ai/context.js';
 import { streamChatOnce } from '../../../../cli/ai/transport.js';
+import { addUsage } from '../../../../cli/ai/telemetry.js';
 import { checkDangerousCommand } from '../../../../cli/ai/safety.js';
 import { guardCommand } from '../../../../cli/ai/platformGuard.js';
 import { toolGuardMs, runWithToolGuard, TOOL_STALLED } from './toolGuard.js';
@@ -451,7 +452,8 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
 // 整轮一次。三条路径都与 CLI turn.js 对齐 —— 工具表叠 extraTools、调用按 owns()
 // 分流、摘要注进请求副本（agentParity.test.js 有守卫）。
 //
-// 返回: { aborted: boolean }
+// 返回: { aborted: boolean, failed?: string, error?: string, usage: { inputTokens, outputTokens, totalTokens, cachedTokens, reasoningTokens } | null }
+//   usage 是本轮所有成功 LLM 调用（工具循环里可能多次请求）的用量累计，供路由层落盘 + 推给前端显示。
 export async function runAgentTurn({ session, model, fallbackModels = [], userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', workspaceFocusBlock = '', fileSpaceBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
   const ctx = { cwd, locale, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus };
 
@@ -583,6 +585,9 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
   // 当前选中的候选下标：一轮里切到备用模型后，后续工具循环直接接着用它，
   // 不再每一轮都去撞一次已经失败的默认模型。
   let activeCandidateIdx = 0;
+  // 本轮 token 用量累计（normalizeUsage 形状）。工具循环里每次成功请求都累加；
+  // 失败 / fallback 抛错的请求没有 result.usage，天然不会算进来（只算成功那次）。
+  let turnUsage = null;
 
   for (let iter = 0; iter < maxIterations; iter++) {
     // 每轮都从完整会话记录重新构建一次请求副本:条数/token 双预算 → 被丢掉的旧消息
@@ -694,7 +699,7 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
             + '这一轮没有产出正文；稍后会自动补跑，也可以在会话里继续。'
         });
       }
-      return { aborted: false, failed: 'request', error: failText };
+      return { aborted: false, failed: 'request', error: failText, usage: turnUsage };
     }
 
     const { content, toolCalls } = result;
@@ -707,6 +712,7 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
     // 于是 28 个会话文件里 lastTurnStats / sessionStats 全是 null。
     // 这里补上的是**本轮的**真实输入 token；会话累计要等落盘，由路由层负责。
     if (result.usage) {
+      turnUsage = addUsage(turnUsage, result.usage);
       send({ type: 'context', usage: { ...usage, actualInputTokens: result.usage.inputTokens ?? null } });
     }
 
@@ -732,7 +738,7 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
         });
       }
       send({ type: 'error', error: '已取消' });
-      return { aborted: true, failed: 'aborted' };
+      return { aborted: true, failed: 'aborted', usage: turnUsage };
     }
 
     // 无工具调用：本轮结束
@@ -763,11 +769,11 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
               : '[本轮中断] 模型返回了空回复（只有思考过程，没有正文也没有工具调用），这一轮没有产出正文。'
           })
         }
-        return { aborted: false, failed: truncated ? 'truncated' : 'empty' }
+        return { aborted: false, failed: truncated ? 'truncated' : 'empty', usage: turnUsage }
       }
       session.messages.push(withReasoning({ role: 'assistant', content: text }))
       send({ type: 'done', content: text })
-      return { aborted: false }
+      return { aborted: false, usage: turnUsage }
     }
 
     // 有工具调用：assistant(带 tool_calls)入历史
@@ -899,7 +905,7 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
   // 这条 done 原先只发给观众、不进历史：无人值守时观众是空壳，等于什么都没说，
   // 会话尾部就停在最后一条 tool 上。落一条 assistant 让它自解释。
   if (unattended) session.messages.push({ role: 'assistant', content: `[本轮中断] ${limitMsg}` });
-  return { aborted: false, failed: 'max-iterations' };
+  return { aborted: false, failed: 'max-iterations', usage: turnUsage };
 }
 
 // 扩展层摘要（Skill 清单 + MCP 连接状态）。取不到就当没有 —— 它是增量能力，
