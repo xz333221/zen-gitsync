@@ -41,6 +41,7 @@ import {
   DEFAULT_MODEL_HUB_URL,
 } from '../../../config.js';
 import { buildAiChatRequest } from '../../../utils/aiEndpoint.js';
+import { ensureSystemCaTrusted } from '../../../cloudRelay/client.js';
 import logger from '../utils/logger.js';
 
 const TEST_TIMEOUT_MS = 30000;
@@ -724,6 +725,10 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
     };
 
     if (!hub.apiKey) return fail('未配置模型中心访问密钥，请先填写并保存');
+    // 转发机上的泛域名证书链路不全（只发了叶证书），Node 自带 CA 会报
+    // UNABLE_TO_GET_ISSUER_CERT_LOCALLY —— 和 cloudRelay 一样先把系统根并入默认 CA，
+    // 否则默认地址 https://ai.flowdash.cn 在这里必失败（2026-12-26 实测）。
+    ensureSystemCaTrusted();
     const baseUrl = normalizeModelHubUrl(hub.url) || DEFAULT_MODEL_HUB_URL;
     const syncUrl = `${baseUrl}/v1/sync/models`;
 
