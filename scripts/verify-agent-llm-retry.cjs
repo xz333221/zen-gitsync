@@ -101,8 +101,13 @@ async function main() {
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()) })
   page.on('pageerror', (e) => pageErrors.push(String(e)))
 
-  // 引擎必须是内置 g ai：外部 CLI 每轮新起进程，服务端没有中途状态可续，前端会直接拒绝重试
-  await page.addInitScript(() => { try { localStorage.setItem('zen-gitsync-agent-engine', 'gai') } catch {} })
+  // 引擎必须是内置 g ai：外部 CLI 每轮新起进程，服务端没有中途状态可续，前端会直接拒绝重试。
+  // 引擎现在存 config.json 的 agentEngine（不再走 localStorage），这里把配置接口覆盖成 gai。
+  await page.route('**/api/config/getConfig*', async (route) => {
+    const resp = await route.fetch()
+    const data = await resp.json()
+    await route.fulfill({ response: resp, json: { ...data, agentEngine: 'gai' } })
+  })
 
   const bodies = []
   let round = 0

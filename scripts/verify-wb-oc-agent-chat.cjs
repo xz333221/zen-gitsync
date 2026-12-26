@@ -133,7 +133,8 @@ function MEASURE() {
     // ── 持久化 ──
     // 键名与产品实现同源：OrchestratorConsole.vue: MODE_KEY = 'wb.ocMode.v2'
     modeKey: (() => { try { return localStorage.getItem('wb.ocMode.v2') } catch { return null } })(),
-    engineKey: (() => { try { return localStorage.getItem('zen-gitsync-agent-engine') } catch { return null } })(),
+    // 引擎选择已迁到 config.json 的 agentEngine（不再有 localStorage 键）；页面侧只看按钮文字
+    engineBtnText: (engineBtn?.innerText || '').replace(/\s+/g, ' ').trim(),
     // ⚠️ 执行器选择**不再**是 localStorage 键（2026-09-30 迁到 config.json 的
     // ui.lastTaskExecutor：GUI 每次启动换随机端口，origin 一变 localStorage 就是另一个桶，
     // "记住上次"从来没生效过）。所以这里读不到，也不该假装读得到 ——
@@ -336,17 +337,21 @@ async function main() {
 
     /* ══ C10 外部引擎：走 g mcp 派发的说明（独立上下文，避免污染上面那轮） ══ */
     const ctx2 = await browser.newContext({ viewport: { width: 1600, height: 900 } })
-    await ctx2.addInitScript(() => {
-      try { localStorage.setItem('zen-gitsync-agent-engine', 'opencode') } catch { /* 忽略 */ }
-    })
     const page2 = await ctx2.newPage()
+    // 引擎来自 config.json 的 agentEngine（不是 localStorage）；拦截配置接口造出外部引擎场景
+    await page2.route('**/api/config/getConfig*', async (route) => {
+      const resp = await route.fetch()
+      const data = await resp.json()
+      await route.fulfill({ response: resp, json: { ...data, agentEngine: 'opencode' } })
+    })
     page2.on('console', (c) => { if (c.type() === 'error') consoleErrors.push('[ctx2] ' + c.text()) })
     page2.on('pageerror', (e) => pageErrors.push('[ctx2] ' + String(e)))
     await page2.goto(BASE, { waitUntil: 'domcontentloaded' })
     await openBoard(page2)
     const m2 = await page2.evaluate(MEASURE)
-    check('C10a 引擎键被读到（外部 CLI 生效）',
-      m2.engineKey === 'opencode', `zen-gitsync-agent-engine=${JSON.stringify(m2.engineKey)} engineBtn="${m2.engineBtn?.text}"`)
+    check('C10a 配置里的 agentEngine 被读到（外部 CLI 生效）',
+      /opencode/i.test(m2.engineBtnText || '') || m2.engineBtnText === 'OpenCode',
+      `engineBtn="${m2.engineBtnText}"`)
     check('C10b 底部换成"通过 g mcp 派发任务"的说明',
       hasText(m2.footNotice, T.notice), `notice="${m2.footNotice}"`)
     check('C10c 提示态下执行器下拉让位（说清为什么 + 别让人白点）',

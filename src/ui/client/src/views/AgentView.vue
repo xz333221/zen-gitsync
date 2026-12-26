@@ -797,9 +797,10 @@ defineExpose({
           @select="handleEngineSelect"
         />
 
-        <!-- 复制整条会话（默认精简范围，小箭头可选全量）——与工作台的「复制执行内容」同一套口径 -->
+        <!-- 复制整条会话（默认精简范围，小箭头可选全量）——与工作台的「复制执行内容」同一套口径。
+             没有任何消息时（欢迎页 / 刚新建的空会话）不摆：那里没有"这条会话"可复制。 -->
         <CopySessionButton
-          v-if="activeTab === 'chat' && !tabsCompact"
+          v-if="activeTab === 'chat' && !tabsCompact && messages.length > 0"
           class="agent-copy"
           :messages="messages"
           :title="currentSessionTitle"

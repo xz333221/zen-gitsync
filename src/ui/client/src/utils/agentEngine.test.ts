@@ -1,19 +1,17 @@
 // agentEngine.ts 单测。
 //
 // 最要紧的一条同上：外部几家必须从 taskExecutor.ts 派生，不许在这里再抄一份 id/名字。
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
   AGENT_ENGINE_OPTIONS,
   BUILTIN_ENGINE_ICON,
   BUILTIN_ENGINE_NAME,
   agentEngineName,
-  getSelectedAgentEngine,
   isAgentEngineId,
   isExternalAgentEngine,
   isPeerEngineId,
   peerEngineIdOf,
   peerIdOfEngine,
-  setSelectedAgentEngine,
 } from './agentEngine'
 import { $t } from '@/lang/static'
 import { TASK_EXECUTOR_OPTIONS } from './taskExecutor'
@@ -97,20 +95,3 @@ describe('跨机器 g ai 引擎（peer:<对端 id>）', () => {
   })
 })
 
-describe('agentEngine localStorage（只影响新建会话的默认值）', () => {
-  beforeEach(() => localStorage.clear())
-
-  it('没有记录时默认 g ai', () => {
-    expect(getSelectedAgentEngine()).toBe('gai')
-  })
-
-  it('存了就能读回来', () => {
-    setSelectedAgentEngine('codex')
-    expect(getSelectedAgentEngine()).toBe('codex')
-  })
-
-  it('存了脏数据回落 g ai', () => {
-    localStorage.setItem('zen-gitsync-agent-engine', 'gemini')
-    expect(getSelectedAgentEngine()).toBe('gai')
-  })
-})

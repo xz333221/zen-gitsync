@@ -20,8 +20,6 @@ import { useConfigStore } from '@/stores/configStore'
 import { useAgentActivityStore } from '@/stores/agentActivity'
 import { announceAgentQuestion, announceAgentTurn, type AgentTurnKind } from '@/utils/agentTurnNotify'
 import {
-  getStoredAgentEngine,
-  setSelectedAgentEngine,
   isAgentEngineId,
   isPeerEngineId,
   type AgentEngineId,
@@ -576,24 +574,30 @@ export function useAgentChat() {
   const SESSION_SEARCH_DEBOUNCE_MS = 220
 
   // ── 引擎选择 ──────────────────────────────────────────────
-  // `pendingEngine` 是"下一次新建会话用哪个引擎"：本机面板里选过就优先用它（localStorage），
-  // 没选过则用「设置 → 默认主 Agent」（configStore.agentEngine，服务端 config.json 的 agentEngine）。
+  // `pendingEngine` 是"下一次新建会话用哪个引擎" —— 唯一真相源是设置里的
+  // 「默认主 Agent」（configStore.agentEngine ↔ config.json 的 agentEngine）。
+  // 设置页下拉与面板顶部选择器改的是同一份，不再有 localStorage 覆盖层。
   // 已有会话**不用它** —— 引擎在会话建立时锁死，服务端也会拦中途切换（ENGINE_LOCKED）。
-  const initialEngine = getStoredAgentEngine()
-    ?? (isAgentEngineId(configStore.agentEngine) ? configStore.agentEngine : 'gai')
-  const pendingEngine = ref<AgentEngineId>(initialEngine)
-  function pickEngine(id: AgentEngineId) {
+  const pendingEngine = ref<AgentEngineId>(isAgentEngineId(configStore.agentEngine) ? configStore.agentEngine : 'gai')
+  async function pickEngine(id: AgentEngineId) {
     if (!isAgentEngineId(id)) return
+    if (pendingEngine.value === id) return
+    const prev = pendingEngine.value
+    // 先乐观更新，保存失败（断网 / 老后端）再回滚，避免下拉看起来"点了没变"
     pendingEngine.value = id
-    setSelectedAgentEngine(id)
+    const save = configStore.saveAiSettings
+    if (typeof save !== 'function') return
+    try {
+      const ok = await save.call(configStore, { agentEngine: id })
+      if (ok === false) pendingEngine.value = prev
+    } catch {
+      pendingEngine.value = prev
+    }
   }
-  // 在「设置 → 默认主 Agent」里改了全局默认 → 面板里"新建会话使用的引擎"立刻跟着走，
-  // 同时更新本机覆盖，免得刷新后被旧 localStorage 值顶回去。
+  // 配置加载完 / 在设置里改了默认主 Agent → 面板里"新建会话使用的引擎"立刻跟着走
   watch(() => configStore.agentEngine, (engine) => {
     if (!isAgentEngineId(engine)) return
-    if (pendingEngine.value === engine) return
-    pendingEngine.value = engine
-    setSelectedAgentEngine(engine)
+    if (pendingEngine.value !== engine) pendingEngine.value = engine
   })
 
   // 打开过的会话的运行时状态，按 key（真实 sessionId / 未落盘时的本地临时 key）索引

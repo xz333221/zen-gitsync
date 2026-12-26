@@ -148,11 +148,7 @@ async function main() {
 
     const COPY = '.agent-tabs .csb'
     const MAIN = '.agent-tabs .csb .csb__btn:not(.csb__caret)'
-    check('A1 ★ 智能体页头条出现复制按钮（主按钮 + 范围箭头）',
-      await page.locator(COPY).count() === 1 &&
-      await page.locator(MAIN).count() === 1 &&
-      await page.locator('.agent-tabs .csb .csb__caret').count() === 1,
-      `csb=${await page.locator(COPY).count()}`)
+    // A1 挪到打开样本会话之后：空会话 / 欢迎页不显示复制按钮
 
     // 打开样本会话（按标题前缀定位；列表里的标题就是服务端那份）
     const items = page.locator('.agent-conversations .acu-conv-item')
@@ -174,6 +170,12 @@ async function main() {
     }, 20000, 400)
     check('A1c 已打开目标会话（首条提问对得上）', opened, `首句「${firstUser}」`)
     if (!opened) throw new Error('会话没渲染出来')
+
+    check('A1 ★ 有对话内容的会话在头条出现复制按钮（主按钮 + 范围箭头）',
+      await page.locator(COPY).count() === 1 &&
+      await page.locator(MAIN).count() === 1 &&
+      await page.locator('.agent-tabs .csb .csb__caret').count() === 1,
+      `csb=${await page.locator(COPY).count()}`)
 
     // ── A2 精简 ────────────────────────────────────────────────────────────
     await writeClipboard('__SENTINEL__')
@@ -223,16 +225,15 @@ async function main() {
     await page.locator('.agent-tab', { hasText: '对话' }).first().click()
     await sleep(500)
 
-    // ── R1 空会话不写剪贴板（反向护栏） ────────────────────────────────────
+    // ── R1 空会话不显示复制按钮（没有内容可复制，不摆按钮） ──────────────
     await page.locator('.agent-conversations .acu-conv-new').first().click()
     await sleep(900)
     await writeClipboard('__SENTINEL__')
-    await page.locator(MAIN).click()
-    await sleep(700)
+    const emptyCopyCount = await page.locator(COPY).count()
     const afterEmpty = await readClipboard()
-    check('R1 空会话点复制不写剪贴板（不是"复制了个空串"）',
-      afterEmpty === '__SENTINEL__',
-      `剪贴板${afterEmpty === '__SENTINEL__' ? '未被改写' : '被改写成 ' + afterEmpty.slice(0, 30)}`)
+    check('R1 空会话不显示复制按钮，也不写剪贴板',
+      emptyCopyCount === 0 && afterEmpty === '__SENTINEL__',
+      `csb=${emptyCopyCount}；剪贴板${afterEmpty === '__SENTINEL__' ? '未被改写' : '被改写成 ' + afterEmpty.slice(0, 30)}`)
 
     // B 组（原「主 Agent 控制台对话面的复制按钮」）随 2026-10-25 控制台改造移除：
     // 工作台控制台不再有「对话」档（聊天统一走右下角 dock），复制契约随

@@ -53,9 +53,9 @@
         :locked="isEngineLocked"
         @select="onEngineSelect"
       />
-      <!-- 复制整条会话：只有对话页才有"当前这条会话"可复制（列表页连引擎选择器都不摆） -->
+      <!-- 复制整条会话：只有对话页且已有消息时才有"当前这条会话"可复制（欢迎页 / 空会话不摆） -->
       <CopySessionButton
-        v-if="!narrow || page === 'chat'"
+        v-if="(!narrow || page === 'chat') && messages.length > 0"
         class="agent-panel-copy"
         :messages="messages"
         :title="currentSessionTitle"
