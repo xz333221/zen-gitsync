@@ -620,6 +620,11 @@ export function useAgentChat() {
     const prev = pendingEngine.value
     // 先乐观更新，保存失败（断网 / 老后端）再回滚，避免下拉看起来"点了没变"
     pendingEngine.value = id
+    // 跨机器 g ai（peer:<对端 id>）**不能**写进 config.json 的「默认主 Agent」：
+    // 对端清单是运行期动态的，服务端的 normalizeAgentEngineSetting 不接收它
+    // （save-ai-settings 会回 400 agentEngine 非法，之前选跨机器就弹这条错）。
+    // 它只是"这个面板下一次新建会话用谁"的临时选择 —— 留在内存里，选回静态引擎时才落盘。
+    if (isPeerEngineId(id)) return
     const save = configStore.saveAiSettings
     if (typeof save !== 'function') return
     try {

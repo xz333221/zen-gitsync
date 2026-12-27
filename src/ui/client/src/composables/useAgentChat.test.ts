@@ -1939,3 +1939,44 @@ describe('useAgentChat 模型自动切换提示', () => {
     warn.mockRestore()
   })
 })
+
+// ── 引擎选择：跨机器 g ai 不写「默认主 Agent」─────────────────────
+// 对端清单是运行期动态的，config.json 的 agentEngine 不收 peer:<id>
+// （服务端 normalizeAgentEngineSetting 会回 400「agentEngine 非法」）。
+// 选择器选了跨机器引擎时只能改面板里的待用引擎，不能去调 save-ai-settings ——
+// 否则弹错 + 回滚，等于跨机器根本选不上。
+describe('useAgentChat 引擎选择', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    useConfigStore().setCurrentDirectory('C:/proj')
+  })
+
+  test('选跨机器 g ai：只改 pendingEngine，不写默认主 Agent；选回静态引擎照旧落盘', async () => {
+    const saved: any[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/config/save-ai-settings') {
+        const body = JSON.parse(String(init?.body || '{}'))
+        saved.push(body)
+        // 照服务端口径：peer:<id> 一律 400
+        if (typeof body.agentEngine === 'string' && body.agentEngine.startsWith('peer:')) {
+          return new Response(JSON.stringify({ success: false, error: `agentEngine 非法: ${body.agentEngine}` }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' }
+          })
+        }
+        return json({ success: true, agentEngine: body.agentEngine })
+      }
+      return json({ success: true })
+    }))
+
+    const chat = useAgentChat()
+    await chat.pickEngine('peer:node-ee203d22')
+    expect(chat.pendingEngine.value).toBe('peer:node-ee203d22')
+    expect(saved).toHaveLength(0)
+
+    await chat.pickEngine('claude')
+    expect(chat.pendingEngine.value).toBe('claude')
+    expect(saved).toHaveLength(1)
+    expect(saved[0].agentEngine).toBe('claude')
+  })
+})
