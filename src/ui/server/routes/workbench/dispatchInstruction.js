@@ -49,6 +49,7 @@ import { worktreeIsolationEnabled } from './worktreeOps.js';
 import { normalizeTaskExecutor as normalizeExecutorId, resolveModels } from '../../../../config.js';
 import { publish } from './jobStore.js';
 import { resolvePriorityExecutor } from './executorPriority.js';
+import { resolveExecutorModel } from './executorModel.js';
 
 /**
  * 解析本次执行用哪个执行器：
@@ -192,21 +193,22 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
     // 两份实现分叉的表现是"不报错，只是其中一条路建出来的任务丢了附件"。
     const attachments = await claimStagedAttachments(payload.attachments, taskId, now);
 
-    // 模型：只认模型中心已配置列表里的 m.model。非法 / 空一律当没指定 ——
-    // 不落盘、不报错（调用方写错了模型名不该让整条任务派不出去），执行时回落默认模型。
-    // 取值必须走 resolveModels（内置默认模型不落盘，直读 raw.models 会误判为未配置）。
-    let model = '';
-    const requestedModel = typeof payload.model === 'string' ? payload.model.trim() : '';
-    if (requestedModel && configManager && typeof configManager.readRawConfigFile === 'function') {
-      try {
-        const rawConfig = await configManager.readRawConfigFile();
-        const hit = resolveModels(rawConfig).find(m => m && m.model === requestedModel);
-        if (hit) model = requestedModel;
-        else logger.warn(`[workbench] 派发指定的模型不在模型中心配置列表中，按默认模型处理: ${requestedModel}`);
-      } catch (err) {
-        logger.warn('[workbench] 派发时校验模型失败，按默认模型处理:', err?.message || err);
-      }
-    }
+    const willRun = autoRun;
+    // 执行器：派发入口可以显式指定；不传则按优先级链 / 全局默认解析（resolveExecutor）。
+    // 先解析出来：模型优先级里「执行器配置的模型」要按**本次实际解析出的执行器 id**查。
+    const executor = willRun
+      ? await resolveExecutor(payload.executor, configManager, { probe: executorProbe })
+      : null;
+
+    // 模型：显式指定（payload.model）> 该执行器在派发设置里配的模型 > 模型中心默认模型。
+    // 非法 / 空一律当没指定 —— 不落盘、不报错（调用方写错了模型名不该让整条任务派不出去）。
+    // 未自动执行时执行器还没解析：只认显式指定（没给就不写字段），
+    // 之后点执行 / 续接时由 /tasks/:id/run 按执行器补。
+    const { model } = await resolveExecutorModel({
+      explicit: payload.model,
+      executor: executor || '',
+      configManager,
+    });
 
     const task = {
       id: taskId,
@@ -239,7 +241,6 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
     tasks.push(task);
     await writeJson(TASKS_FILE, { tasks });
 
-    const willRun = autoRun;
     const record = await appendInstruction({
       text,
       projectPath: targetPath,
@@ -259,7 +260,6 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
     publish('orchestrator:instruction', record);
 
     // 与 POST /tasks/:id/run 走同一条执行路径，避免出现第二套执行入口
-    let executor = null;
     if (willRun) {
       const virtualSub = {
         id: `${task.id}__simple`,
@@ -271,8 +271,6 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
         promptOverride: task.simpleOverride || '',
         attachments: [],
       };
-      // 派发入口可以显式指定执行器；不传则按优先级链 / 全局默认解析（resolveExecutor）
-      executor = await resolveExecutor(payload.executor, configManager, { probe: executorProbe });
       const launchOpts = {
         executor,
         // worktree 三态与 POST /tasks/:id/run 同口径:auto = git 仓库自动进隔离;

@@ -201,6 +201,67 @@ test('model：合法模型写进 task 并进 launch opts；不传 / 非法值不
   assert.equal(Object.prototype.hasOwnProperty.call(badOpts, 'model'), false);
 });
 
+test('model：不传时按解析出的执行器取派发设置里配的模型；显式 > 执行器配置 > 默认', async () => {
+  const models = [
+    { id: 'm1', name: 'Model One', model: 'gpt-one', baseURL: 'https://x', apiKey: 'k' },
+    { id: 'm2', name: 'Model Two', model: 'gpt-two', baseURL: 'https://y', apiKey: 'k' },
+  ];
+  const cfg = {
+    models,
+    // 全局默认执行器 codex，但优先级列表第一是 opencode（已安装）
+    taskExecutor: 'codex',
+    ui: {
+      dispatchExecutorPriority: ['opencode', 'codex'],
+      dispatchExecutorModels: { opencode: 'gpt-two', codex: 'gpt-one', claude: 'gpt-404' },
+    },
+  };
+  const { dispatchInstruction } = makeDispatcher({
+    configManager: {
+      readRawConfigFile: async () => cfg,
+      loadConfig: async () => cfg,
+      getRecentDirectories: async () => [proj, other],
+    },
+    executorProbe: async () => ({ opencode: true, codex: true, claude: true }),
+  });
+
+  // 不传 model、不传 executor → 这次实际解析出的执行器是 opencode → 用它的配置 gpt-two
+  const byExecutor = await dispatchInstruction({ text: '用执行器配置的模型', autoRun: true });
+  assert.equal(byExecutor.executor, 'opencode');
+  assert.equal(byExecutor.task.model, 'gpt-two');
+  {
+    const [, , , , opts] = launched[launched.length - 1];
+    assert.equal(opts.model, 'gpt-two');
+    assert.equal(opts.executor, 'opencode');
+  }
+  const savedByExecutor = (await readTasks()).find(t => t.id === byExecutor.task.id);
+  assert.equal(savedByExecutor.model, 'gpt-two', '执行器配置的模型要落到 task.model（任务详情可见）');
+
+  // 显式指定优先于执行器配置
+  const explicit = await dispatchInstruction({ text: '显式优先', autoRun: true, model: 'gpt-one' });
+  assert.equal(explicit.task.model, 'gpt-one');
+  {
+    const [, , , , opts] = launched[launched.length - 1];
+    assert.equal(opts.model, 'gpt-one');
+  }
+
+  // 执行器配置的模型不存在（claude → gpt-404）→ 忽略回落默认，不写 task.model，不报错
+  const badExecutorModel = await dispatchInstruction({ text: '执行器配了坏模型', autoRun: true, executor: 'claude' });
+  assert.equal(badExecutorModel.ran, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(badExecutorModel.task, 'model'), false);
+  {
+    const [, , , , opts] = launched[launched.length - 1];
+    assert.equal(Object.prototype.hasOwnProperty.call(opts, 'model'), false);
+  }
+
+  // 只建不跑（autoRun=false）：执行器还没解析，不按未解析/显式传入的执行器写模型
+  const notRunWithExecutor = await dispatchInstruction({ text: '只建不跑但传了执行器', autoRun: false, executor: 'opencode' });
+  assert.equal(Object.prototype.hasOwnProperty.call(notRunWithExecutor.task, 'model'), false,
+    'autoRun=false 时执行器尚未解析，不该按请求里的 executor 落模型（点执行时会再补）');
+  // autoRun=false + 显式 model 仍然写入
+  const notRunExplicit = await dispatchInstruction({ text: '只建不跑但显式指定模型', autoRun: false, model: 'gpt-one' });
+  assert.equal(notRunExplicit.task.model, 'gpt-one');
+});
+
 test('worktree 全局总开关关闭：派发执行不进隔离（auto 任务也直接落主工作区）', async () => {
   // 总开关在 config.json 的 worktreeIsolation（默认开）；关闭后任务上的三态开关失效
   const { dispatchInstruction } = makeDispatcher({

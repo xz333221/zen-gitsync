@@ -51,6 +51,8 @@ import {
 import AttachmentZone from '@/components/AttachmentZone.vue'
 import MarkdownPreview from '@/components/MarkdownPreview.vue'
 import TaskExecutorPicker from '@/components/TaskExecutorPicker.vue'
+import ModelPickerOption from '@/components/ModelPickerOption.vue'
+import { buildModelPickerOptions } from '@/utils/modelPickerOptions'
 import { useWorkbenchAttachments, type AttachmentTarget } from '@/composables/useWorkbenchAttachments'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import { useThemeObserver } from '@/composables/useThemeObserver'
@@ -167,24 +169,23 @@ const { active: selectedExecutor, hasAnyExecutor } = useTaskExecutorSelection()
 // 这里选什么都没人接。值用 m.model（与 config.models 同一口径），显示 m.name || m.model。
 // 不选（空串）= 不传 model，服务端回落默认模型 —— 与改造前行为完全一致。
 const configStore = useConfigStore()
-const modelOptions = computed(() => {
-  const seen = new Set<string>()
-  const out: { value: string; label: string }[] = []
-  for (const m of (configStore.models || []) as any[]) {
-    const value = String(m?.model || '').trim()
-    if (!value || seen.has(value)) continue
-    seen.add(value)
-    out.push({ value, label: String(m?.name || value) })
-  }
-  return out
-})
+// 图标按亮暗主题挑目录（与 AgentView 的 chatTheme 同一口径：跟应用当前主题）
+const chatTheme = computed<'light' | 'dark'>(() =>
+  configStore.resolvedTheme === 'dark' ? 'dark' : 'light'
+)
+// 选项统一走 utils/modelPickerOptions（与派发设置里的执行器模型下拉共用一份）：
+// 带模型家族 logo、供应商名与供应商 logo
+const modelOptions = computed(() => buildModelPickerOptions(configStore.models, chatTheme.value))
 const showModelPicker = computed(() =>
   configStore.modelHubAvailable === true && modelOptions.value.length > 0
 )
 const selectedModel = ref('')
+const selectedModelOption = computed(() =>
+  modelOptions.value.find(o => o.value === selectedModel.value) || null
+)
 const selectedModelLabel = computed(() => {
   if (!selectedModel.value) return $t('@WORKBENCH:默认模型')
-  return modelOptions.value.find(o => o.value === selectedModel.value)?.label || selectedModel.value
+  return selectedModelOption.value?.label || selectedModel.value
 })
 // 模型列表刷新后原先选的那条可能已经不在了 → 回到默认，不把一个不存在的值带进 payload
 watch(modelOptions, (opts) => {
@@ -1211,7 +1212,15 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
                 :title="$t('@WORKBENCH:本次派发使用的模型（不选则用模型中心默认模型）')"
                 :aria-label="$t('@WORKBENCH:模型')"
               >
-                <span class="oc__model-name">{{ selectedModelLabel }}</span>
+                <ModelPickerOption
+                  v-if="selectedModelOption"
+                  :label="selectedModelOption.label"
+                  :logo="selectedModelOption.logo"
+                  :family-logo="selectedModelOption.familyLogo"
+                  selected
+                  label-class="oc__model-name"
+                />
+                <span v-else class="oc__model-name">{{ selectedModelLabel }}</span>
                 <el-icon class="oc__model-caret"><ArrowDown /></el-icon>
               </button>
               <template #dropdown>
@@ -1224,7 +1233,13 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
                   </el-dropdown-item>
                   <el-dropdown-item v-for="opt in modelOptions" :key="opt.value" :command="opt.value">
                     <span class="oc__model-item">
-                      <span class="oc__model-item-name">{{ opt.label }}</span>
+                      <ModelPickerOption
+                        :label="opt.label"
+                        :logo="opt.logo"
+                        :family-logo="opt.familyLogo"
+                        :provider="opt.provider"
+                        label-class="oc__model-item-name"
+                      />
                       <el-icon v-if="selectedModel === opt.value" class="oc__model-check"><Check /></el-icon>
                     </span>
                   </el-dropdown-item>

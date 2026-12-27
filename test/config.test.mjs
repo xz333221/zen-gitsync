@@ -479,7 +479,8 @@ test('默认导出对象必须包含路由要用的规范化函数（漏加 = un
     'normalizeNotifySwitch',
     'normalizeAgentPresetPrompts',
     'normalizeAgentPresetPromptsByView',
-    'normalizeAgentDefaultPrompt'
+    'normalizeAgentDefaultPrompt',
+    'normalizeDispatchExecutorModels'
   ]) {
     assert.equal(typeof configMod.default[name], 'function', `默认导出缺少 ${name}`)
   }
@@ -764,4 +765,71 @@ test('loadConfig / saveConfig: modelHub 默认值、规范化、保留未知字�
   assert.equal(configMod.normalizeModelHubConfig({ url: 'ftp://x.example' }).url, 'https://ai.flowdash.cn')
   assert.equal(configMod.normalizeModelHubConfig({ localUrl: 'http://127.0.0.1:8790/' }).localUrl, 'http://127.0.0.1:8790')
   assert.equal(configMod.normalizeModelHubConfig({ localUrl: 'ftp://x.example' }).localUrl, '')
+})
+
+// ========== 派发执行器各自配置的模型（ui.dispatchExecutorModels） ==========
+
+test('normalizeDispatchExecutorModels: 只保留字符串值（空串保留），非字符串丢弃、键值去空白', () => {
+  const normalize = configMod.normalizeDispatchExecutorModels
+  assert.equal(typeof normalize, 'function')
+  assert.deepEqual(normalize({ claude: 'model-a', opencode: '' }), { claude: 'model-a', opencode: '' })
+  assert.deepEqual(normalize({ ' claude ': '  model-a  ', codex: '' }), { claude: 'model-a', codex: '' })
+  assert.deepEqual(normalize({ claude: 42, opencode: null, codex: { x: 1 }, pi: ['m'], qoder: true }), {})
+  assert.deepEqual(normalize({ '': 'model-a', '   ': 'model-b' }), {})
+  for (const bad of [null, undefined, 'str', 42, [], ['a']]) {
+    assert.deepEqual(normalize(bad), {}, `非对象应回落 {}: ${JSON.stringify(bad)}`)
+  }
+})
+
+test('loadConfig: ui.dispatchExecutorModels 默认 {}，读盘时归一化（非字符串丢弃、保留空串）', async () => {
+  // 没配过 → defaultConfig.ui 里的默认 {}
+  await writeRawConfig({ projects: {} })
+  let cfg = await loadConfig()
+  assert.deepEqual(cfg.ui.dispatchExecutorModels, {})
+
+  // 手改写脏了：非字符串丢弃、空串保留、键值去空白
+  await writeRawConfig({
+    projects: {},
+    ui: {
+      dispatchExecutorModels: {
+        ' claude ': '  model-a  ',
+        opencode: '',
+        codex: 123,
+        pi: { model: 'x' },
+        qoder: null,
+      },
+    },
+  })
+  cfg = await loadConfig()
+  assert.deepEqual(cfg.ui.dispatchExecutorModels, { claude: 'model-a', opencode: '' })
+
+  // 整个 ui 段是坏值 / 缺失 → ui 回落默认（含 dispatchExecutorModels: {}）
+  await writeRawConfig({ projects: {}, ui: 'broken' })
+  cfg = await loadConfig()
+  assert.deepEqual(cfg.ui.dispatchExecutorModels, {})
+
+  await writeRawConfig({ projects: {}, ui: { dispatchExecutorModels: 'broken' } })
+  cfg = await loadConfig()
+  assert.deepEqual(cfg.ui.dispatchExecutorModels, {})
+
+  // 旧版扁平结构（无 projects）：同样归一化
+  await writeRawConfig({ ui: { dispatchExecutorModels: { claude: 'model-a', codex: 7 } } })
+  cfg = await loadConfig()
+  assert.deepEqual(cfg.ui.dispatchExecutorModels, { claude: 'model-a' })
+})
+
+test('saveConfig: ui.dispatchExecutorModels 随 ui 段保存到顶层（不落进项目配置）', async () => {
+  await writeRawConfig({ projects: {} })
+  await saveConfig({
+    defaultCommitMessage: 'x',
+    ui: { fileListViewMode: 'tree', dispatchExecutorModels: { claude: 'model-a', opencode: '' } },
+  })
+  const raw = await readRawConfig()
+  assert.deepEqual(raw.ui.dispatchExecutorModels, { claude: 'model-a', opencode: '' })
+  assert.equal(raw.ui.fileListViewMode, 'tree')
+  for (const [, proj] of Object.entries(raw.projects || {})) {
+    assert.equal(proj?.ui, undefined, '全局 ui 不该漏进项目配置')
+  }
+  const cfg = await loadConfig()
+  assert.deepEqual(cfg.ui.dispatchExecutorModels, { claude: 'model-a', opencode: '' })
 })

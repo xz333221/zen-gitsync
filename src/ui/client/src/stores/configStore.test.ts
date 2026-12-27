@@ -314,6 +314,69 @@ describe('configStore 派发设置', () => {
     expect(store.ui.dispatchExecutorPriority).toEqual(['pi', 'claude'])
     expect(store.ui.agentProactiveDispatch).toBe(false)
   })
+
+  test('加载期：dispatchExecutorModels 只保留字符串值（空串保留），非字符串丢弃、缺省为 {}', async () => {
+    stubConfig({
+      ui: {
+        dispatchExecutorModels: {
+          ' claude ': '  model-a  ',
+          opencode: '',
+          codex: 42,
+          pi: null,
+          qoder: { model: 'x' },
+        },
+      },
+    })
+    const store = useConfigStore()
+    await store.loadConfig()
+    expect(store.ui.dispatchExecutorModels).toEqual({ claude: 'model-a', opencode: '' })
+
+    // 缺失 / 坏值 → 空对象
+    setActivePinia(createPinia())
+    stubConfig({})
+    const store2 = useConfigStore()
+    await store2.loadConfig()
+    expect(store2.ui.dispatchExecutorModels).toEqual({})
+
+    setActivePinia(createPinia())
+    stubConfig({ ui: { dispatchExecutorModels: 'broken' } })
+    const store3 = useConfigStore()
+    await store3.loadConfig()
+    expect(store3.ui.dispatchExecutorModels).toEqual({})
+
+    setActivePinia(createPinia())
+    stubConfig({ ui: { dispatchExecutorModels: ['claude'] } })
+    const store4 = useConfigStore()
+    await store4.loadConfig()
+    expect(store4.ui.dispatchExecutorModels).toEqual({})
+  })
+
+  test('saveDispatchSettings 支持 dispatchExecutorModels：落盘归一化后的映射并更新 store', async () => {
+    stubConfig({ ui: { dispatchExecutorModels: { claude: 'model-a' } } })
+    const store = useConfigStore()
+    await store.loadConfig()
+    vi.mocked(fetch).mockClear()
+
+    await store.saveDispatchSettings({
+      dispatchExecutorModels: { opencode: 'model-b', codex: '', claude: 123 as unknown as string },
+    })
+
+    const call = vi.mocked(fetch).mock.calls.find(c => c[0] === '/api/config/save-ui-settings')
+    expect(call).toBeTruthy()
+    const body = JSON.parse(String(call![1]?.body))
+    // 新键带了归一化后的映射；没传的 dispatchExecutorPriority / agentProactiveDispatch 不跟着写
+    expect(body.dispatchExecutorModels).toEqual({ opencode: 'model-b', codex: '' })
+    expect(body).not.toHaveProperty('dispatchExecutorPriority')
+    expect(body).not.toHaveProperty('agentProactiveDispatch')
+    expect(store.ui.dispatchExecutorModels).toEqual({ opencode: 'model-b', codex: '' })
+
+    // 再次改单个执行器：整体替换映射（不再带 claude / codex = 清掉了）
+    vi.mocked(fetch).mockClear()
+    await store.saveDispatchSettings({ dispatchExecutorModels: { opencode: 'model-c' } })
+    const call2 = vi.mocked(fetch).mock.calls.find(c => c[0] === '/api/config/save-ui-settings')
+    expect(JSON.parse(String(call2![1]?.body)).dispatchExecutorModels).toEqual({ opencode: 'model-c' })
+    expect(store.ui.dispatchExecutorModels).toEqual({ opencode: 'model-c' })
+  })
 })
 
 describe('configStore 默认主 Agent（agentEngine）', () => {

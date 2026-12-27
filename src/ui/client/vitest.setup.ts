@@ -79,7 +79,9 @@ function createMemoryStorage(): Storage {
 }
 
 for (const name of ['localStorage', 'sessionStorage'] as const) {
-  if (!globalThis[name]) {
+  // Node 25 起 globalThis.localStorage 是一个**没有方法**的空对象（没有 --localstorage-file
+  // 时），truthy 但 getItem/clear 都不存在；只在缺方法时替换，有真实实现（jsdom）就不动。
+  if (typeof (globalThis[name] as Storage | undefined)?.getItem !== 'function') {
     Object.defineProperty(globalThis, name, {
       value: createMemoryStorage(),
       configurable: true,

@@ -597,8 +597,37 @@ const defaultConfig = {
     // 浏览器按 origin（协议+主机+**端口**）隔离 localStorage，所以每开一次就是一个新桶，
     // "记住上次"从来没生效过。跟本对象其它字段一样落文件。
     lastTaskExecutor: null,
+    // 派活执行器各自配置的模型：{ [executorId]: modelName }（空串 = 未配置 / 跟随默认）。
+    // 派发时按「本任务显式指定 > 执行器配置 > 模型中心默认」取值，解析见
+    // workbench/executorModel.js。默认空对象；读盘时做归一化（只留字符串值）。
+    dispatchExecutorModels: {},
   }
 };
+
+/**
+ * 规范化 ui.dispatchExecutorModels：只保留普通对象里的字符串值（trim），
+ * 非对象一律回落 {}，非字符串值丢弃（手改配置写成数字/对象不该让派发报错）。
+ */
+export function normalizeDispatchExecutorModels(value) {
+  const out = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [rawKey, rawVal] of Object.entries(value)) {
+    if (typeof rawKey !== 'string') continue;
+    const key = rawKey.trim();
+    if (!key || typeof rawVal !== 'string') continue;
+    out[key] = rawVal.trim();
+  }
+  return out;
+}
+
+/** 读盘时归一化 ui 段：保留原始字段，仅把 dispatchExecutorModels 收成干净形状 */
+function normalizeUiConfig(rawUi) {
+  const base = (rawUi && typeof rawUi === 'object' && !Array.isArray(rawUi))
+    ? { ...rawUi }
+    : { ...defaultConfig.ui };
+  base.dispatchExecutorModels = normalizeDispatchExecutorModels(base.dispatchExecutorModels);
+  return base;
+}
 
 // 规范化项目路径作为配置键
 function normalizeProjectPath(p) {
@@ -959,6 +988,7 @@ async function loadConfig() {
       aiMergeTurnTimeline: normalizeNotifySwitch(raw.aiMergeTurnTimeline)
         ?? defaultConfig.aiMergeTurnTimeline,
       webSearch: normalizeWebSearch(raw.webSearch) ?? defaultConfig.webSearch,
+      ui: normalizeUiConfig(raw.ui),
       modelHub: normalizeModelHubConfig(raw.modelHub),
       worktreeIsolation: normalizeNotifySwitch(raw.worktreeIsolation) ?? defaultConfig.worktreeIsolation,
       // 启动端口策略：全局配置，始终取顶层
@@ -978,7 +1008,7 @@ async function loadConfig() {
     theme: raw?.theme ?? defaultConfig.theme,
     locale: raw?.locale ?? defaultConfig.locale,
     models: resolveModels(raw),
-    ui: raw?.ui ?? defaultConfig.ui,
+    ui: normalizeUiConfig(raw?.ui),
     // 同 models：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     aiMaxToolIterations: normalizeAiMaxToolIterations(raw?.aiMaxToolIterations)
       ?? defaultConfig.aiMaxToolIterations,
@@ -1559,6 +1589,8 @@ export default {
   normalizeStartupPortNumber,
   resolveStartupPortRange,
   resolveStartupPortConfig,
+  // 派活执行器模型映射的规范化（GUI 保存前也要用，见 /api/config/save-ui-settings）
+  normalizeDispatchExecutorModels,
 };
 
 // 命名导出 — 用于测试与外部复用

@@ -36,12 +36,30 @@ import { useConfigStore } from '@/stores/configStore'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import { TASK_EXECUTOR_OPTIONS, taskExecutorName, type TaskExecutorId } from '@/utils/taskExecutor'
 import { AGENT_ENGINE_OPTIONS, isAgentEngineId, type AgentEngineId } from '@/utils/agentEngine'
+import { buildModelPickerOptions } from '@/utils/modelPickerOptions'
 import TaskExecutorIcon from '@components/TaskExecutorIcon.vue'
+import ModelPickerOption from '@components/ModelPickerOption.vue'
 
 const configStore = useConfigStore()
 const { availability, dispatchTarget, noExecutorInstalled, executorModelText, executorModelTitle } = useTaskExecutorSelection()
 
 const list = computed<TaskExecutorId[]>(() => configStore.ui.dispatchExecutorPriority)
+const configuredModels = computed<Record<string, string>>(() => configStore.ui.dispatchExecutorModels || {})
+const modelHubAvailable = computed(() => configStore.modelHubAvailable === true)
+const chatTheme = computed<'light' | 'dark'>(() => configStore.resolvedTheme === 'dark' ? 'dark' : 'light')
+// 选项与主 Agent 控制台的派发模型下拉共用一份口径（模型 logo + 供应商名/图标）
+const modelOptions = computed(() => buildModelPickerOptions(configStore.models, chatTheme.value))
+
+/** 某执行器当前配置的模型（空串 = 跟随模型中心默认） */
+function executorModel(id: TaskExecutorId): string {
+  return String(configuredModels.value[id] || '')
+}
+
+/** 选执行器模型：立刻落盘 ui.dispatchExecutorModels（空串保留，表示跟随默认） */
+function pickExecutorModel(id: TaskExecutorId, value: unknown) {
+  const next = { ...configuredModels.value, [id]: typeof value === 'string' ? value : '' }
+  void configStore.saveDispatchSettings({ dispatchExecutorModels: next })
+}
 const proactive = computed(() => configStore.ui.agentProactiveDispatch)
 const canAdd = computed(() => TASK_EXECUTOR_OPTIONS.some(opt => !list.value.includes(opt.id)))
 
@@ -173,8 +191,38 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
           <span class="dps__order">{{ index + 1 }}</span>
           <TaskExecutorIcon :executor="id" class="dps__icon" />
           <span class="dps__name">{{ taskExecutorName(id) }}</span>
+          <template v-if="modelHubAvailable">
+            <el-select
+              :model-value="executorModel(id)"
+              class="dps__model-select"
+              size="small"
+              :aria-label="$t('@AGENT:派活时这个执行器使用的模型')"
+              :title="executorModelTitle(id) || $t('@AGENT:派活时这个执行器使用的模型')"
+              @update:model-value="pickExecutorModel(id, $event)"
+            >
+              <el-option :label="$t('@AGENT:默认模型')" value="" />
+              <el-option
+                v-for="opt in modelOptions"
+                :key="opt.value"
+                :label="opt.label"
+                :value="opt.value"
+              >
+                <ModelPickerOption
+                  :label="opt.label"
+                  :logo="opt.logo"
+                  :family-logo="opt.familyLogo"
+                  :provider="opt.provider"
+                />
+              </el-option>
+            </el-select>
+            <span
+              v-if="executorModelText(id)"
+              class="dps__model dps__model--probe"
+              :title="executorModelTitle(id)"
+            >{{ executorModelText(id) }}</span>
+          </template>
           <span
-            v-if="executorModelText(id)"
+            v-else-if="executorModelText(id)"
             class="dps__model"
             :title="executorModelTitle(id)"
           >{{ executorModelText(id) }}</span>
@@ -437,6 +485,18 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.dps__model-select {
+  width: 170px;
+  flex-shrink: 0;
+}
+
+/* CLI 配置探测结果：只读参考信息，弱于下拉 */
+.dps__model--probe {
+  font-size: var(--font-size-xs);
+  opacity: 0.8;
+  min-width: 0;
 }
 
 .dps__missing {

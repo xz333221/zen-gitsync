@@ -131,6 +131,7 @@ import {
   createDispatcher,
   resolveExecutor,
 } from './dispatchInstruction.js';
+import { resolveExecutorModel } from './executorModel.js';
 import {
   readOrchestrator,
   setDefaultPrompt,
@@ -202,6 +203,9 @@ const TRIAGE_BACKOFF_MS = 5 * 60 * 1000;
  * @param {Object} deps.configManager
  * @param {() => object|null} [deps.getAiContextSnapshotter]
  *        工作区状态快照生成器（延迟取值的 getter，见下面 setEnvContextProvider 的注释）
+ * @param {Function} [deps.runTask]
+ *        执行入口（与 createDispatcher 的 runTask 同义：**只为测试留的注入口**）。
+ *        不传时走 taskRunner.runSingleSubtask；生产永远不传。
  */
 export function registerWorkbenchRoutes({
   app,
@@ -210,7 +214,9 @@ export function registerWorkbenchRoutes({
   io,
   configManager,
   getAiContextSnapshotter,
+  runTask,
 }) {
+  const launchTask = typeof runTask === 'function' ? runTask : runSingleSubtask;
 
   // ════════════════════════════════════════════════════════════════════════
   // §3. SSE 事件流（订阅 job/sub/task 更新）
@@ -479,11 +485,24 @@ export function registerWorkbenchRoutes({
       promptOverride: task.simpleOverride || '',
       attachments: Array.isArray(task.attachments) ? task.attachments : []
     };
-    res.json({ success: true, message: '已开始执行任务' });
-    runSingleSubtask(task, virtualSub, repoPath, '', {
+    // 模型：任务显式指定（task.model）> 该执行器在派发设置里配的模型 > 模型中心默认模型。
+    // 执行器配置命中时顺手落到 task.model，任务详情能看到这次实际用的哪个模型。
+    const { model } = await resolveExecutorModel({
+      explicit: task.model,
       executor,
-      // 任务自己的模型（派发时写下来的模型中心 m.model）；没指定 = 不传，回落默认模型
-      model: typeof task.model === 'string' && task.model.trim() ? task.model.trim() : undefined,
+      configManager,
+    });
+    if (model && model !== task.model) {
+      task.model = model;
+      task.updatedAt = nowIso();
+      await writeJson(TASKS_FILE, data);
+      publish('task:update', task);
+    }
+    res.json({ success: true, message: '已开始执行任务' });
+    launchTask(task, virtualSub, repoPath, '', {
+      executor,
+      // 任务自己的模型（显式指定或本次按执行器配置解析出来的）；没指定 = 不传，回落默认模型
+      model: model || undefined,
       // worktree 三态:任务拨到开 = true,拨到关 = false,没拨过 = 'auto'
       // (auto 由 taskRunner 兜底:git 仓库进 worktree,不是就静默退回主工作区)
       // 全局总开关(worktreeIsolation,默认开)关掉时一律 false —— 任务开关失效
@@ -837,14 +856,27 @@ export function registerWorkbenchRoutes({
     // 用户只会看到对话区突然断在一句 No conversation found 上。
     const cwdConflict = resumeCwdConflict(prevJob.cwd, runDir);
     if (cwdConflict) throw new HttpError(400, cwdConflict);
-    res.json({ success: true, message: '已加入续接队列' });
     // 执行器必须沿用上一轮 job 的 agent：claude 的 --resume 和 opencode 的 --session
     // 互不认对方的会话 id，串了执行器续接必然失败。
-    runSingleSubtask(task, virtualSub, repoPath, '', {
+    const resumeExecutor = normalizeTaskExecutor(prevJob.agent);
+    // 与执行任务那条路同口径：任务显式指定 > 该执行器在派发设置里配的模型 > 默认模型
+    const { model } = await resolveExecutorModel({
+      explicit: task.model,
+      executor: resumeExecutor,
+      configManager,
+    });
+    if (model && model !== task.model) {
+      task.model = model;
+      task.updatedAt = nowIso();
+      await writeJson(TASKS_FILE, data);
+      publish('task:update', task);
+    }
+    res.json({ success: true, message: '已加入续接队列' });
+    launchTask(task, virtualSub, repoPath, '', {
       resumeSessionId: prevJob.claudeSessionId,
-      executor: normalizeTaskExecutor(prevJob.agent),
-      // 续接沿用同一任务的模型（与执行任务那条路同口径）；没指定则回落默认模型
-      model: typeof task.model === 'string' && task.model.trim() ? task.model.trim() : undefined,
+      executor: resumeExecutor,
+      // 续接沿用同一任务的模型（改由 task.model 落定）；没指定则回落默认模型
+      model: model || undefined,
       worktree: taskWorktreeOn
     })
       .catch(err => {

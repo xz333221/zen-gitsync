@@ -1090,6 +1090,9 @@ export function registerConfigRoutes({
       if (!rawConfig.ui.editorWorkspaceByProject || typeof rawConfig.ui.editorWorkspaceByProject !== 'object' || Array.isArray(rawConfig.ui.editorWorkspaceByProject)) {
         rawConfig.ui.editorWorkspaceByProject = {}
       }
+      if (!rawConfig.ui.dispatchExecutorModels || typeof rawConfig.ui.dispatchExecutorModels !== 'object' || Array.isArray(rawConfig.ui.dispatchExecutorModels)) {
+        rawConfig.ui.dispatchExecutorModels = {}
+      }
 
       // 浅合并顶层 ui 字段（支持嵌套对象整体替换，如 commandConsole）
       for (const key of Object.keys(partial)) {
@@ -1102,6 +1105,20 @@ export function registerConfigRoutes({
               ...incoming,
             }
           }
+          continue
+        }
+        if (key === 'dispatchExecutorModels') {
+          // 只保留字符串值（非字符串丢弃），与 config.js 的读盘归一化同一口径
+          const normalized = {}
+          const incoming = partial[key]
+          if (incoming && typeof incoming === 'object' && !Array.isArray(incoming)) {
+            for (const [executorId, modelName] of Object.entries(incoming)) {
+              const id = typeof executorId === 'string' ? executorId.trim() : ''
+              if (!id || typeof modelName !== 'string') continue
+              normalized[id] = modelName.trim()
+            }
+          }
+          rawConfig.ui.dispatchExecutorModels = normalized
           continue
         }
         rawConfig.ui[key] = partial[key]

@@ -364,6 +364,9 @@ export const useConfigStore = defineStore('config', () => {
      *  派发沿用 lastTaskExecutor / 设置里的默认值。存 ui 段而不是顶层：
      *  顶层未知键会被 config.js 的 saveConfig 随 `...projectConfig` 吞进项目级配置。 */
     dispatchExecutorPriority: TaskExecutorId[]
+    /** 每个执行器各自配置的模型：{ [executorId]: m.model }，空串 = 未配置 / 跟随模型中心默认。
+     *  派发时服务端按「本任务显式指定 > 执行器配置 > 默认」取值（见 executorModel.js）。 */
+    dispatchExecutorModels: Record<string, string>
     /** 允许 g ai 主动派活（不等用户说"派发"，遇到要实施的活自己派出去）。
      *  关闭时服务端注入的是**反向**约束 —— 工具一直在工具表里，少注入一段等于没约束。 */
     agentProactiveDispatch: boolean
@@ -403,6 +406,7 @@ export const useConfigStore = defineStore('config', () => {
     headerToolsHidden: [],
     lastTaskExecutor: null,
     dispatchExecutorPriority: [],
+    dispatchExecutorModels: {},
     externalEngineModels: {},
     // 默认开：用户装这个功能就是为了"别什么事都让主 agent 干"。
     // 想收回就一个开关 —— 关掉后服务端注入反向约束（只在明确要求时派）。
@@ -425,6 +429,18 @@ export const useConfigStore = defineStore('config', () => {
       if (typeof engine !== 'string' || !engine.trim()) continue
       if (typeof model !== 'string' || !model.trim()) continue
       out[engine.trim()] = model.trim()
+    }
+    return out
+  }
+
+  /** 派发执行器各自的模型：只收字符串值（保留空串 = 未配置/跟随默认），非字符串丢弃 */
+  function normalizeDispatchExecutorModels(value: unknown): Record<string, string> {
+    const out: Record<string, string> = {}
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return out
+    for (const [executorId, model] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof executorId !== 'string' || !executorId.trim()) continue
+      if (typeof model !== 'string') continue
+      out[executorId.trim()] = model.trim()
     }
     return out
   }
@@ -988,6 +1004,7 @@ export const useConfigStore = defineStore('config', () => {
             : defaultUiSettings.lastTaskExecutor,
           // 派发优先级：白名单 + 去重 + 保序（顺序就是用户的成本意图，排序会把它弄丢）
           dispatchExecutorPriority: normalizeExecutorPriority(configData.ui.dispatchExecutorPriority),
+          dispatchExecutorModels: normalizeDispatchExecutorModels(configData.ui.dispatchExecutorModels),
           externalEngineModels: normalizeExternalEngineModels(configData.ui.externalEngineModels),
           // 只认布尔：手改配置写个字符串不该把"主动派活"变成真值
           agentProactiveDispatch: typeof configData.ui.agentProactiveDispatch === 'boolean'
@@ -1140,6 +1157,7 @@ export const useConfigStore = defineStore('config', () => {
    */
   async function saveDispatchSettings(patch: {
     dispatchExecutorPriority?: TaskExecutorId[]
+    dispatchExecutorModels?: Record<string, string>
     agentProactiveDispatch?: boolean
   }) {
     const payload: Record<string, unknown> = {}
@@ -1147,6 +1165,11 @@ export const useConfigStore = defineStore('config', () => {
       const list = normalizeExecutorPriority(patch.dispatchExecutorPriority)
       payload.dispatchExecutorPriority = list
       ui.value.dispatchExecutorPriority = list
+    }
+    if (patch.dispatchExecutorModels !== undefined) {
+      const map = normalizeDispatchExecutorModels(patch.dispatchExecutorModels)
+      payload.dispatchExecutorModels = map
+      ui.value.dispatchExecutorModels = map
     }
     if (typeof patch.agentProactiveDispatch === 'boolean') {
       payload.agentProactiveDispatch = patch.agentProactiveDispatch

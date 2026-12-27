@@ -462,7 +462,7 @@ export const TOOL_DEFINITIONS = [
           },
           model: {
             type: 'string',
-            description: '模型中心配置的模型名；不传用默认模型。只在模型中心可用时生效，',
+            description: '模型中心配置的模型名；不传则用该执行器在派发设置里配的模型，再回落模型中心默认模型。只在模型中心可用时生效，',
           },
         },
         required: ['text'],
