@@ -6,7 +6,7 @@ import feishuIcon from '@/assets/icons/feishu.png'
 import gAiIcon from '@/assets/icons/svg/g-ai.svg'
 import type { ConversationItem, ConversationListLabels, FileSpaceOption, MessageMetaConfig, MessageRailConfig } from 'zen-ai-chat-ui'
 import { fileSpaceDisplayFor } from '@/utils/agentFileSpaces'
-import { BUILTIN_ENGINE_NAME, isPeerEngineId } from '@/utils/agentEngine'
+import { BUILTIN_ENGINE_NAME, isPeerEngineId, peerIdOfEngine } from '@/utils/agentEngine'
 import { EXECUTOR_ICON_SRC } from '@/utils/executorIcons'
 import { resolveAvatar } from '@/utils/peerAvatar'
 import { isTaskExecutorId, taskExecutorName } from '@/utils/taskExecutor'
@@ -118,7 +118,12 @@ export function conversationIconOf(
   ) {
     const peerName = /「([^」]+)」/.exec(title)?.[1] || ''
     const tip = peerName ? $t('@AGENT:来自 {name}', { name: peerName }) : $t('@AGENT:跨机器提问')
-    const avatar = peerName ? peerAvatars[peerName] : ''
+    // 会话被重命名后标题里的「昵称」就没了，但 engine 还是 peer:<对端 id> ——
+    // 先按 id 查，再按昵称查；只按昵称查的话，重命名过的跨机器会话永远只剩一个 🌐
+    // （用户反馈：会话列表里那条 hi 认不出是谁发的）。
+    // 这张表里 id 与昵称都是键（见 composables/usePeers.ts）。
+    const peerId = peerIdOfEngine(session.engine)
+    const avatar = (peerId && peerAvatars[peerId]) || (peerName ? peerAvatars[peerName] : '')
     if (avatar) {
       const resolved = resolveAvatar(avatar)
       if (resolved.kind === 'image') return { src: resolved.src, title: tip }

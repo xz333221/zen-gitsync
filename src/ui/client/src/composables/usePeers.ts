@@ -19,7 +19,12 @@ export interface PeerRow {
 }
 
 const peers = reactive<PeerRow[]>([])
-/** 对端昵称 → 头像值（跨机器会话的图标按标题里的昵称查） */
+/**
+ * 头像查表：**对端昵称** 与 **对端 id** 都指向同一个头像值。
+ *   · 昵称 —— 会话标题里带「昵称」（〔跨机器提问 · 来自另一台机器「xx」…〕）
+ *   · id   —— 会话被重命名后标题里的昵称就没了，只能靠 engine=`peer:<对端 id>` 认人
+ * 两个键塞同一张表（对端 id 是 node-xxxxxxxx 这种形态，和人起的昵称撞不上）。
+ */
 const byName = reactive<Record<string, string>>({})
 
 let inflight: Promise<void> | null = null
@@ -47,7 +52,10 @@ export function loadPeers(force = false): Promise<void> {
           version: String(p?.version || ''),
           url: String(p?.url || ''),
         })
-        if (avatar) map[name] = avatar
+        if (avatar) {
+          map[name] = avatar
+          map[id] = avatar
+        }
       }
       peers.splice(0, peers.length, ...rows)
       for (const k of Object.keys(byName)) delete byName[k]
@@ -69,7 +77,7 @@ export function usePeers() {
   return peers
 }
 
-/** 组件里用：返回响应式的 对端昵称→头像 表，并在首次使用时拉一次。 */
+/** 组件里用：返回响应式的 对端昵称/对端 id → 头像 表（两者都是键，见 byName 处注释），并在首次使用时拉一次。 */
 export function usePeerAvatars() {
   void loadPeers()
   return byName

@@ -540,6 +540,32 @@ describe('buildConversationItems · 条目图标', () => {
     expect(items[0].icon?.title).toBe($t('@AGENT:跨机器提问'))
   })
 
+  test('跨机器会话被重命名后，靠 engine 里的对端 id 仍能查到那台对端的头像', () => {
+    // 用户反馈：连着「xz的服务器」的会话被改名成 hi 之后，列表里只剩一个 🌐 ——
+    // 标题里没有「昵称」可查了，但 engine 还是 peer:<对端 id>，按 id 要能查到头像。
+    const imgAvatar = 'data:image/png;base64,iVBORw0KGgo='
+    const items = buildConversationItems(
+      [{ sessionId: 'p10', title: 'hi', engine: 'peer:node-ee203d22', updatedAt: '2026-12-25T14:52:18.000Z', messageCount: 2 }],
+      () => false,
+      null,
+      [],
+      // 表里 id 与昵称都是键（usePeers 同时按两者落一份）；另一台对端的头像不能被串用
+      { 'node-ee203d22': imgAvatar, xz_GT16: 'data:image/png;base64,T1RIRVI=' }
+    )
+    expect(items[0].icon?.src).toBe(imgAvatar)
+    expect(items[0].icon?.title).toBe($t('@AGENT:跨机器提问'))
+
+    // 认不出的对端 id → 还是回落通用 🌐（绝不借用别的对端 / 本机头像）
+    const unknown = buildConversationItems(
+      [{ sessionId: 'p11', title: 'hi', engine: 'peer:node-nobody', updatedAt: '2026-12-25T14:52:18.000Z', messageCount: 2 }],
+      () => false,
+      null,
+      [],
+      { 'node-ee203d22': imgAvatar, xz_GT16: '🐭' }
+    )
+    expect(unknown[0].icon?.text).toBe('🌐')
+  })
+
   test('ConversationList 真的按 icon 画：图片 / 文字 / 不传时默认气泡', () => {
     const wrapper = mount(ConversationList, {
       props: {
