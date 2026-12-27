@@ -60,9 +60,9 @@ const HOST_TO_ICON: Record<string, string> = {
   'api.moonshot.cn': 'kimi',
   'open.bigmodel.cn': 'zhipu-color',
   'dashscope.aliyuncs.com': 'qwen-color',
-  // 阿里云百炼两套订阅套餐各有专属域名，同属千问/百炼系 → 同一个彩色标
-  'coding.dashscope.aliyuncs.com': 'qwen-color',
-  'token-plan.cn-beijing.maas.aliyuncs.com': 'qwen-color',
+  // 阿里云百炼两套订阅套餐各有专属域名，使用百炼官方标（与 ai-model-form 0.3.16 一致）
+  'coding.dashscope.aliyuncs.com': 'bailian-color',
+  'token-plan.cn-beijing.maas.aliyuncs.com': 'bailian-color',
   'api.cohere.com': 'cohere-color',
   'api.groq.com': 'groq',
   'api.together.xyz': 'together-color',
@@ -159,7 +159,10 @@ export function providerIconName(baseURL: string | undefined | null): string {
     if (url.port === '11434') return 'ollama'
     return ''
   }
-  return HOST_TO_ICON[host] ?? ''
+  if (HOST_TO_ICON[host]) return HOST_TO_ICON[host]
+  // 百炼 Token Plan 团队版 host 是 {WorkspaceId}.cn-beijing.maas.aliyuncs.com
+  if (host.endsWith('.maas.aliyuncs.com')) return 'bailian-color'
+  return ''
 }
 
 /**
@@ -206,4 +209,62 @@ export function providerLogoUrl(icon: string | undefined | null, theme: Provider
 /** 一步到位：baseURL + 主题 → 图片地址（认不出返回空串）。 */
 export function providerLogoUrlForBaseURL(baseURL: string | undefined | null, theme: ProviderTheme = 'light'): string {
   return providerLogoUrl(providerIconName(baseURL), theme)
+}
+
+// ===== 模型家族图标 =====
+// 模型名里的家族前缀 → @lobehub/icons-static-png 图标名（或内联 Agnes）。
+// 按词边界大小写不敏感匹配，允许名称带厂商前缀/后缀，例如
+// “Pro/deepseek-v3”“deepseek-v4.1-flash-1214(百炼 Token Plan)”。
+// 顺序有讲究：更长 / 更具体的规则排在前面。
+const TOKEN_START = '(?:^|[^a-z0-9])'
+const MODEL_ICON_RULES: Array<[RegExp, string]> = [
+  [new RegExp(`${TOKEN_START}deepseek`, 'i'), 'deepseek-color'],
+  [new RegExp(`${TOKEN_START}(?:qwen|qwq)`, 'i'), 'qwen-color'],
+  [new RegExp(`${TOKEN_START}(?:tencent-hy|hunyuan|hy)`, 'i'), 'hunyuan-color'],
+  [new RegExp(`${TOKEN_START}(?:minimax|abab)`, 'i'), 'minimax-color'],
+  [new RegExp(`${TOKEN_START}(?:chatglm|glm)`, 'i'), 'chatglm-color'],
+  [new RegExp(`${TOKEN_START}(?:moonshot|kimi)`, 'i'), 'kimi-color'],
+  [new RegExp(`${TOKEN_START}(?:seedream|seedance|doubao|seed)`, 'i'), 'doubao-color'],
+  [new RegExp(`${TOKEN_START}(?:ernie|wenxin)`, 'i'), 'wenxin-color'],
+  [new RegExp(`${TOKEN_START}yi(?=$|[^a-z0-9])`, 'i'), 'yi-color'],
+  [new RegExp(`${TOKEN_START}mimo`, 'i'), 'xiaomimimo'],
+  [new RegExp(`${TOKEN_START}(?:llama|meta-)`, 'i'), 'meta-color'],
+  [new RegExp(`${TOKEN_START}mistral`, 'i'), 'mistral-color'],
+  [new RegExp(`${TOKEN_START}gemini`, 'i'), 'gemini-color'],
+  [new RegExp(`${TOKEN_START}claude`, 'i'), 'claude-color'],
+  [new RegExp(`${TOKEN_START}(?:gpt|chatgpt|codex)`, 'i'), 'openai'],
+  [new RegExp(`${TOKEN_START}o[134](?=$|[^a-z0-9])`, 'i'), 'openai'],
+  [new RegExp(`${TOKEN_START}grok`, 'i'), 'grok'],
+  [new RegExp(`${TOKEN_START}(?:stepfun|step(?=$|[^a-z0-9]))`, 'i'), 'stepfun-color'],
+  [new RegExp(`${TOKEN_START}spark`, 'i'), 'spark-color'],
+  [new RegExp(`${TOKEN_START}internlm`, 'i'), 'internlm-color'],
+  [new RegExp(`${TOKEN_START}baichuan`, 'i'), 'baichuan-color'],
+]
+
+/** 模型名 + 接口地址 → 模型家族图标名；认不出返回空串。 */
+export function modelIconName(
+  modelName: string | undefined | null,
+  baseURL?: string | undefined | null
+): string {
+  if (typeof modelName !== 'string' || !modelName.trim()) return ''
+  const name = modelName.trim().toLowerCase()
+  if (/agnes/.test(name)) {
+    // Agnes 国际版 / 国内版共用同一模型名，需按 endpoint 区分
+    const icon = providerIconName(baseURL)
+    if (icon === 'agnes-cn' || icon === 'agnes') return icon
+    return /agnes-ai\.cn/i.test(String(baseURL || '')) ? 'agnes-cn' : 'agnes'
+  }
+  for (const [pattern, icon] of MODEL_ICON_RULES) {
+    if (pattern.test(name)) return icon
+  }
+  return ''
+}
+
+/** 一步到位：模型名 + baseURL + 主题 → 模型家族图标地址（认不出返回空串）。 */
+export function modelLogoUrlForModel(
+  modelName: string | undefined | null,
+  baseURL: string | undefined | null,
+  theme: ProviderTheme = 'light'
+): string {
+  return providerLogoUrl(modelIconName(modelName, baseURL), theme)
 }

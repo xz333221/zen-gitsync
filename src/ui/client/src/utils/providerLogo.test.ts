@@ -14,7 +14,14 @@
 //
 import { describe, test, expect } from 'vitest'
 
-import { providerIconName, providerLogoUrl, providerLogoUrlForBaseURL, providerNameForBaseURL } from './providerLogo'
+import {
+  modelIconName,
+  modelLogoUrlForModel,
+  providerIconName,
+  providerLogoUrl,
+  providerLogoUrlForBaseURL,
+  providerNameForBaseURL,
+} from './providerLogo'
 
 describe('providerIconName', () => {
   test('按域名认服务商，与 ai-model-form 表单里的名单一致', () => {
@@ -27,9 +34,12 @@ describe('providerIconName', () => {
     expect(providerIconName('https://amr-link.open-design.ai/v1')).toBe('opendesign')
     // 百度千帆 Token Plan：同域下专属路径，按域名认出来即可
     expect(providerIconName('https://qianfan.baidubce.com/v2/tokenplan/personal')).toBe('baidu-color')
-    // 阿里云百炼两套订阅套餐：Token Plan（token-plan 子域）/ Coding Plan（coding 子域）
-    expect(providerIconName('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')).toBe('qwen-color')
-    expect(providerIconName('https://coding.dashscope.aliyuncs.com/v1')).toBe('qwen-color')
+    // 阿里云百炼：按量 dashscope 仍是 Qwen 标；两套订阅套餐用百炼官方标
+    expect(providerIconName('https://dashscope.aliyuncs.com/compatible-mode/v1')).toBe('qwen-color')
+    expect(providerIconName('https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')).toBe('bailian-color')
+    expect(providerIconName('https://coding.dashscope.aliyuncs.com/v1')).toBe('bailian-color')
+    // 百炼 Token Plan 团队版：{WorkspaceId}.cn-beijing.maas.aliyuncs.com
+    expect(providerIconName('https://ws123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')).toBe('bailian-color')
     // Agnes 两套：国际版 apihub 子域 / 国内版 .cn 域名
     expect(providerIconName('https://apihub.agnes-ai.com/v1')).toBe('agnes')
     expect(providerIconName('https://api.agnes-ai.cn/v1')).toBe('agnes-cn')
@@ -108,6 +118,45 @@ describe('providerLogoUrlForBaseURL', () => {
       '/dark/commandcode.png'
     )
     expect(providerLogoUrlForBaseURL('https://example.com/v1', 'dark')).toBe('')
+  })
+})
+
+describe('modelIconName / modelLogoUrlForModel', () => {
+  test('按模型名认模型家族，支持前后缀与中文套餐说明', () => {
+    expect(modelIconName('deepseek-v4.1-flash-1214(百炼 Token Plan)')).toBe('deepseek-color')
+    expect(modelIconName('Pro/deepseek-v3')).toBe('deepseek-color')
+    expect(modelIconName('Qwen4-Max')).toBe('qwen-color')
+    expect(modelIconName('WorkBuddy · Hy4.1 flash')).toBe('hunyuan-color')
+    expect(modelIconName('MiniMax-M4')).toBe('minimax-color')
+    expect(modelIconName('glm-4.6')).toBe('chatglm-color')
+    expect(modelIconName('kimi-k2')).toBe('kimi-color')
+    expect(modelIconName('doubao-seed-1.6')).toBe('doubao-color')
+    expect(modelIconName('claude-sonnet-4')).toBe('claude-color')
+    expect(modelIconName('gpt-5')).toBe('openai')
+    expect(modelIconName('o3-mini')).toBe('openai')
+    expect(modelIconName('gemini-2.5-pro')).toBe('gemini-color')
+    expect(modelIconName('grok-4')).toBe('grok')
+  })
+
+  test('Agnes 共用模型名时按接口地址区分国际版 / 国内版', () => {
+    expect(modelIconName('Agnes-1', 'https://apihub.agnes-ai.com/v1')).toBe('agnes')
+    expect(modelIconName('Agnes-1', 'https://api.agnes-ai.cn/v1')).toBe('agnes-cn')
+    expect(modelIconName('Agnes-1')).toBe('agnes')
+  })
+
+  test('认不出的模型名返回空串，不硬凑字母图标', () => {
+    expect(modelIconName('my-private-model')).toBe('')
+    expect(modelIconName('')).toBe('')
+    expect(modelIconName(undefined)).toBe('')
+    expect(modelLogoUrlForModel('my-private-model', 'https://example.com/v1', 'light')).toBe('')
+  })
+
+  test('模型家族图标地址跟供应商图标共用同一套主题规则', () => {
+    expect(modelLogoUrlForModel('deepseek-v4.1', 'https://api.deepseek.com/v1', 'light')).toContain(
+      '/dark/deepseek-color.png'
+    )
+    expect(modelLogoUrlForModel('gpt-5', 'https://api.openai.com/v1', 'light')).toContain('/light/openai.png')
+    expect(modelLogoUrlForModel('gpt-5', 'https://api.openai.com/v1', 'dark')).toContain('/dark/openai.png')
   })
 })
 

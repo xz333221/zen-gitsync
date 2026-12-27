@@ -44,7 +44,7 @@ import { resolveAgentPresets, type AgentPresetPrompt } from '@/utils/agentPreset
 import { subscribeScheduleEvents } from '@/utils/scheduleApi'
 import { subscribeAgentSessionEvents } from '@/utils/agentSessionEvents'
 import { agentEngineName, isExternalAgentEngine, type AgentEngineId } from '@/utils/agentEngine'
-import { providerLogoUrlForBaseURL, providerNameForBaseURL } from '@/utils/providerLogo'
+import { modelLogoUrlForModel, providerLogoUrlForBaseURL, providerNameForBaseURL } from '@/utils/providerLogo'
 import { useNarrowPane } from '@/composables/useNarrowPane'
 import { useConvListCollapse } from '@/composables/useConvListCollapse'
 import MarketplacePanel from '@/components/MarketplacePanel.vue'
@@ -250,20 +250,24 @@ const externalGatewayReady = computed(() =>
 const modelPickerReady = computed(() => isGaiEngine.value || externalGatewayReady.value)
 const externalModelOptions = computed(() => {
   const seen = new Set<string>()
-  const out: { id: string; value: string; label: string; provider: string; logo: string }[] = []
+  const out: { id: string; value: string; label: string; provider: string; logo: string; familyLogo: string }[] = []
   const models = configStore.models || []
   for (let index = 0; index < models.length; index += 1) {
     const m: any = models[index]
     const value = String(m?.model || '').trim()
     if (!value || seen.has(value)) continue
     seen.add(value)
+    const label = String(m?.name || value)
     out.push({
       // 与后端 aiModelStore 的 stringIdOf 同一口径：连通性检测结果按这个 key 缓存
       id: String(m?.id || '').trim() || `${String(m?.baseURL || '').trim()}|${value}|${index}`,
       value,
-      label: String(m?.name || value),
+      label,
       provider: providerNameForBaseURL(m?.baseURL),
       logo: providerLogoUrlForBaseURL(m?.baseURL, chatTheme.value),
+      familyLogo:
+        modelLogoUrlForModel(label, m?.baseURL, chatTheme.value)
+        || modelLogoUrlForModel(value, m?.baseURL, chatTheme.value),
     })
   }
   return out
@@ -310,6 +314,16 @@ function onExternalModelSelect(value: string) {
 /** 下拉选中值 → 供应商 logo（#label 插槽只拿得到 label / value，拿不到整条选项） */
 function modelOptionLogo(value: unknown): string {
   return externalModelOptions.value.find(o => o.value === value)?.logo || ''
+}
+function modelOptionFamilyLogo(value: unknown): string {
+  return externalModelOptions.value.find(o => o.value === value)?.familyLogo || ''
+}
+function hideBrokenModelImage(e: Event) {
+  const el = e.target as HTMLElement | null
+  if (!el) return
+  const badge = el.closest('.agent-model-badge') as HTMLElement | null
+  if (badge) badge.style.display = 'none'
+  else el.style.display = 'none'
 }
 
 // ── 下拉选项的连通性 / 延迟 ────────────────────────────────
@@ -1066,8 +1080,13 @@ defineExpose({
         >
           <template #label="{ label, value }">
             <span class="agent-model-option agent-model-option--selected">
-              <img v-if="modelOptionLogo(value)" class="agent-model-logo" :src="modelOptionLogo(value)" alt="" />
-              <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(label || '?').slice(0, 1).toUpperCase() }}</span>
+              <span class="agent-model-icon">
+                <img v-if="modelOptionLogo(value)" class="agent-model-logo" :src="modelOptionLogo(value)" alt="" @error="hideBrokenModelImage" />
+                <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(label || '?').slice(0, 1).toUpperCase() }}</span>
+                <span v-if="modelOptionFamilyLogo(value)" class="agent-model-badge" aria-hidden="true">
+                  <img class="agent-model-badge-logo" :src="modelOptionFamilyLogo(value)" alt="" @error="hideBrokenModelImage" />
+                </span>
+              </span>
               <span class="agent-model-label">{{ label }}</span>
             </span>
           </template>
@@ -1078,8 +1097,13 @@ defineExpose({
             :value="opt.value"
           >
             <span class="agent-model-option">
-              <img v-if="opt.logo" class="agent-model-logo" :src="opt.logo" alt="" />
-              <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(opt.label || '?').slice(0, 1).toUpperCase() }}</span>
+              <span class="agent-model-icon">
+                <img v-if="opt.logo" class="agent-model-logo" :src="opt.logo" alt="" @error="hideBrokenModelImage" />
+                <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(opt.label || '?').slice(0, 1).toUpperCase() }}</span>
+                <span v-if="opt.familyLogo" class="agent-model-badge" aria-hidden="true">
+                  <img class="agent-model-badge-logo" :src="opt.familyLogo" alt="" @error="hideBrokenModelImage" />
+                </span>
+              </span>
               <span class="agent-model-label">{{ opt.label }}</span>
               <span class="agent-model-status" :title="modelHealthView(opt.id).title">
                 <span class="agent-model-status-dot" :class="modelHealthView(opt.id).dotClass" />
@@ -1390,7 +1414,7 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
 }
 
 .agent-model-select {
-  width: 150px;
+  width: 162px;
   flex: none;
   margin-left: 2px;
 }
@@ -1407,12 +1431,42 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
 .agent-model-option--selected {
   width: auto;
 }
+.agent-model-icon {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 .agent-model-logo {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   flex: none;
   border-radius: 3px;
   object-fit: contain;
+}
+/* 模型家族角标：右下角，背景色描边与主图标分隔 */
+.agent-model-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--bg-container);
+  box-shadow: 0 0 0 1.5px var(--bg-container);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.agent-model-badge-logo {
+  width: 9px;
+  height: 9px;
+  object-fit: contain;
+  border-radius: 50%;
 }
 /* 供应商图标缺省（认不出的服务商 / 图片加载失败）时占住同一格，避免文字比别的行靠左 */
 .agent-model-logo--fallback {
@@ -1421,7 +1475,7 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   justify-content: center;
   box-sizing: border-box;
   border: 1px solid var(--border-color);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   color: var(--text-meta);

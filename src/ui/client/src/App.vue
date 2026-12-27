@@ -84,7 +84,7 @@ import { useTaskNotifier } from '@/composables/useTaskNotifier'
 import { notificationPermission, requestNotificationPermission } from '@/utils/taskNotify'
 import { useServerLifecycle } from '@/composables/useServerLifecycle'
 import { useAppRole } from '@/composables/useAppRole'
-import { providerLogoUrlForBaseURL } from '@/utils/providerLogo'
+import { modelLogoUrlForModel, providerLogoUrlForBaseURL } from '@/utils/providerLogo'
 import { buildMindmapAiNote } from '@/utils/mindmapAiNote'
 import { resolveViewAfterDirectoryLoad } from '@/utils/initialView'
 
@@ -518,11 +518,21 @@ const { theme: resolvedTheme } = useThemeObserver()
 const defaultModelLogo = computed(() =>
   providerLogoUrlForBaseURL(defaultModel.value?.baseURL, resolvedTheme.value)
 )
+// 右下角模型家族小标：先按显示名认，认不出再按真实模型名认
+const defaultModelFamilyLogo = computed(() => {
+  const m = defaultModel.value
+  if (!m) return ''
+  return modelLogoUrlForModel(m.name, m.baseURL, resolvedTheme.value)
+    || modelLogoUrlForModel(m.model, m.baseURL, resolvedTheme.value)
+})
 
-// CDN 上认不出的服务商（图 404）就把 img 藏掉，别留个破图图标
+// CDN 上认不出的服务商 / 模型家族（图 404）就把对应图标藏掉，别留个破图图标
 function hideBrokenLogo(e: Event) {
-  const el = e.target as HTMLImageElement | null
-  if (el) el.style.display = 'none'
+  const el = e.target as HTMLElement | null
+  if (!el) return
+  const badge = el.closest('.footer-model-hint__badge') as HTMLElement | null
+  if (badge) badge.style.display = 'none'
+  else el.style.display = 'none'
 }
 
 // ── header 系统监控指示器辅助函数 ───────────────────────────────────────
@@ -1169,16 +1179,28 @@ function stopVResize() {
       :aria-label="`${$t('@F13B4:默认模型')}: ${defaultModelName}`"
       @click="() => openUserSettingsDialog('ai-models')"
     >
-      <img
-        v-if="defaultModelLogo"
-        :key="defaultModelLogo"
-        class="footer-model-hint__logo"
-        :src="defaultModelLogo"
-        alt=""
-        width="14"
-        height="14"
-        @error="hideBrokenLogo"
-      />
+      <span v-if="defaultModelLogo" class="footer-model-hint__icon">
+        <img
+          :key="defaultModelLogo"
+          class="footer-model-hint__logo"
+          :src="defaultModelLogo"
+          alt=""
+          width="16"
+          height="16"
+          @error="hideBrokenLogo"
+        />
+        <span v-if="defaultModelFamilyLogo" class="footer-model-hint__badge" aria-hidden="true">
+          <img
+            :key="defaultModelFamilyLogo"
+            class="footer-model-hint__badge-logo"
+            :src="defaultModelFamilyLogo"
+            alt=""
+            width="9"
+            height="9"
+            @error="hideBrokenLogo"
+          />
+        </span>
+      </span>
       <span class="footer-model-hint__label">{{ $t('@F13B4:默认模型') }}</span>
       <span class="footer-model-hint__name">{{ defaultModelName }}</span>
     </button>
@@ -2145,17 +2167,53 @@ h1 {
   box-shadow: var(--focus-ring-soft);
 }
 
-.footer-model-hint__logo {
-  width: 14px;
-  height: 14px;
+.footer-model-hint__icon {
+  position: relative;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.footer-model-hint__logo {
+  width: 16px;
+  height: 16px;
   object-fit: contain;
   border-radius: 3px;
   opacity: 0.9;
   transition: opacity var(--transition-base) var(--ease-custom);
 }
 
-.footer-model-hint:hover .footer-model-hint__logo {
+/* 模型家族角标：右下角，底栏背景色描边与主图标分隔 */
+.footer-model-hint__badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bg-footer);
+  box-shadow: 0 0 0 1.5px var(--bg-footer);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  opacity: 0.95;
+  transition: opacity var(--transition-base) var(--ease-custom);
+}
+
+.footer-model-hint__badge-logo {
+  width: 8px;
+  height: 8px;
+  object-fit: contain;
+  border-radius: 50%;
+  display: block;
+}
+
+.footer-model-hint:hover .footer-model-hint__logo,
+.footer-model-hint:hover .footer-model-hint__badge {
   opacity: 1;
 }
 
