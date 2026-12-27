@@ -54,6 +54,7 @@ import {
   createToolCallTracker,
   EXECUTOR_LAUNCHERS,
   EXECUTOR_HANDLERS,
+  isBenignCliStderr,
 } from './taskRunner.js';
 
 /**
@@ -262,6 +263,9 @@ export async function runExternalTurn({
       if (trimmed.startsWith('[claude-code:unrecognized_model]')) return;
       // codex 的 stdin 提示也是 stderr 噪音（每次执行打一行），不是回复内容
       if (trimmed === 'Reading prompt from stdin...') return;
+      // 各家 CLI 的已知无害噪音（如 codex 收尾时的 failed to record rollout items，
+      // 见 taskRunner.isBenignCliStderr）：混进正文会被误读成任务失败
+      if (isBenignCliStderr(trimmed)) return;
       // 非 JSON 行：原样贴出来（CLI 的告警 / 老版本输出都是这种）
       appendText(trimmed + '\n');
       return;

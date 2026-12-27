@@ -305,6 +305,35 @@ test('非 JSON 行（CLI 的告警）原样贴出来，不当成事件丢掉', a
   assert.equal(c.of('error').length, 0, '告警不该被判成失败');
 });
 
+test('codex 收尾的 "failed to record rollout items" 是无害噪音，不混进回复正文', async () => {
+  const session = baseSession();
+  const c = collector();
+  const child = new EventEmitter();
+  child.pid = 1; child.exitCode = null;
+  child.stdout = new Readable({ read() {} });
+  child.stderr = new Readable({ read() {} });
+  child.kill = () => {};
+  setImmediate(() => {
+    child.stdout.push(`${JSON.stringify({ type: 'item.completed', item: { id: 'i1', type: 'agent_message', text: '改完了' } })}\n`);
+    // 2026-12-27 实测：codex 在 Windows 上每轮收尾必打这一行（openai/codex#19475）
+    child.stderr.push('2026-12-27T09:34:53.698757Z ERROR codex_core::session: failed to record rollout items: thread 01a2b69e-5156-7f62-8770-2bc2ecbfd189 not found\n');
+    child.stderr.push('some other warning\n');
+    child.stdout.push(null);
+    child.stderr.push(null);
+    child.exitCode = 0;
+    child.emit('close', 0);
+  });
+  await runExternalTurn({
+    session, engine: 'codex', userMessage: 'hi', cwd: 'D:/ws',
+    send: c.send,
+    launchers: { codex: async () => ({ pid: 1, child }) },
+  });
+  const text = c.of('content').map(e => e.delta).join('');
+  assert.ok(!text.includes('failed to record rollout items'), '已知无害噪音不该出现在正文里');
+  assert.match(text, /改完了/);
+  assert.match(text, /some other warning/, '别的 stderr 噪音照常贴出来');
+});
+
 test('跨数据块被切断的 NDJSON 行要能拼回来', async () => {
   const session = baseSession();
   const c = collector();

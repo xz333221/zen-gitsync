@@ -302,6 +302,20 @@ export const EXECUTOR_LAUNCHERS = {
   dsh: launchDshHeadless,
 };
 
+/**
+ * 已知的「无害 stderr 噪音」——CLI 打到 stderr、但和本轮结果无关的行。
+ * 这类行以前会原样贴进回复正文，用户看到 ERROR 字样会以为任务失败 / 结果没回来。
+ *
+ * 目前唯一一条（2026-12-27 实测 codex-cli 0.180.0，上游 issue openai/codex#19475 / #19532）：
+ *   ERROR codex_core::session: failed to record rollout items: thread <uuid> not found
+ * codex 在 Windows 上每轮收尾时必打：关停之后还在给已移除的线程补记事件 → ThreadNotFound。
+ * 此时回答与工具调用都已完整输出，纯日志噪音（官方 issue 里确认不影响结果，PR 也把
+ * 这条降级了）。runExternalTurn（对话）与 runSingleSubtask（工作台）两条链路共用这一份判断。
+ */
+export function isBenignCliStderr(line) {
+  return /codex_core::session: failed to record rollout items: thread [0-9a-fA-F-]+ not found/i.test(String(line || ''));
+}
+
 /** 执行器 → NDJSON 事件处理器工厂。 */
 export const EXECUTOR_HANDLERS = {
   claude: createClaudeEventHandler,
@@ -3090,6 +3104,8 @@ export async function runSingleSubtask(task, sub, repoPath, branch, options) {
       const trimmed = line.trim();
       if (!trimmed) return;
       if (channel === 'stderr' || !trimmed.startsWith('{')) {
+        // 已知无害噪音：不贴进输出、也不当失败原因（见 isBenignCliStderr）
+        if (isBenignCliStderr(trimmed)) return;
         // 非 JSON 行：原样塞进 output（兼容老版本 claude / CLI 的错误信息）
         if (channel === 'stderr') lastStderrLine = trimmed;
         appendOutput(trimmed + '\n');

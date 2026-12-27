@@ -44,7 +44,7 @@ process.env.HOME = sandbox;
 delete process.env.HOMEDRIVE;
 delete process.env.HOMEPATH;
 
-const { createCodexEventHandler } = await import(
+const { createCodexEventHandler, isBenignCliStderr } = await import(
   pathToFileURL(path.join(projectRoot, 'src/ui/server/routes/workbench/taskRunner.js')).href
 );
 
@@ -170,4 +170,16 @@ test('codex 事件：未知 item 类型 / 缺字段事件不抛错也不产生�
   assert.deepEqual(sink.thinking, []);
   assert.equal(job.claudeSessionId, undefined);
   assert.equal(job.agentError, undefined);
+});
+
+test('isBenignCliStderr：只认 codex 收尾的 rollout 噪音，别的报错照常贴出来', () => {
+  // 2026-12-27 实测 codex-cli 0.180.0（openai/codex#19475）：每轮收尾必打这行
+  assert.equal(
+    isBenignCliStderr('2026-12-27T09:34:53.698757Z ERROR codex_core::session: failed to record rollout items: thread 01a2b69e-5156-7f62-8770-2bc2ecbfd189 not found'),
+    true
+  );
+  assert.equal(isBenignCliStderr('ERROR codex_core::session: failed to record rollout items: thread abc-def not found'), true);
+  assert.equal(isBenignCliStderr('failed to record rollout items: disk full'), false);
+  assert.equal(isBenignCliStderr('Error: something else broke'), false);
+  assert.equal(isBenignCliStderr(''), false);
 });
