@@ -571,17 +571,38 @@
               {{ $t('@42BB9:默认模型调用失败时，会自动依次尝试其余已配置模型（最多 3 个）') }}
             </p>
 
-            <!-- 自建本地网关说明：想用本机 Agent（WorkBuddy / Trae 等）的模型时的接法。
-                 只说明通用机制（OpenAI 兼容端点），不内置任何第三方账号登录/代理实现。 -->
+            <!-- 本机 WorkBuddy 本地桥接的详细接入指南（折叠块，随本机环境预置）。
+                 账号令牌仍由 DSH 的 WorkBuddy 连接器保管；这里只展示本机回环地址、
+                 已保存的模型名、启动脚本和排障入口，不把任何真实令牌写进前端。 -->
             <details class="model-gateway-help">
-              <summary>{{ $t('@42BB9:想用本机 Agent（WorkBuddy / Trae 等）的模型？可用本地网关接入') }}</summary>
+              <summary>{{ $t('@42BB9:WorkBuddy 免费模型怎么接？本机已配置好，点开看详细步骤') }}</summary>
               <div class="model-gateway-body">
-                <p>{{ $t('@42BB9:本工具只支持 OpenAI 兼容的 /chat/completions 接口。可以先在本机运行一个网关（如 CLIProxyAPI、wtq-pool 等），把已登录 Agent 的额度包装成本地 OpenAI 兼容端点，再点上方「添加模型」接入：') }}</p>
+                <p>{{ $t('@42BB9:本机已配置好 WorkBuddy 国内版的限免模型 Hy4.1 flash（hy4.1-flash）：Zen GitSync 通过本地回环桥接调用它，不需要把 WorkBuddy 账号密码或真实登录令牌填进 Zen GitSync。') }}</p>
+                <div class="model-gateway-ready">
+                  <span class="model-gateway-ready-badge">{{ $t('@42BB9:本机已预置') }}</span>
+                  <span>{{ $t('@42BB9:已保存模型') }} <code>WorkBuddy · Hy4.1 flash (免费)</code> · <code>hy4.1-flash</code> · <code>http://127.0.0.1:39320/v1</code></span>
+                </div>
+
+                <h4>{{ $t('@42BB9:日常使用') }}</h4>
                 <ol>
-                  <li>{{ $t('@42BB9:接口地址填网关地址，例如 http://127.0.0.1:端口/v1；模型名填网关列出的模型名；API Key 按网关要求填写（有的本地网关随便填即可）。') }}</li>
-                  <li>{{ $t('@42BB9:保存后点「全部检测」，通过后就能像普通模型一样设为默认或被各功能使用。') }}</li>
+                  <li>{{ $t('@42BB9:模型卡片显示「已连接」即可直接使用；如显示不可用，先启动本机桥接：双击运行') }} <code>%USERPROFILE%\.zen-gitsync\workbuddy-bridge\start-bridge.cmd</code>{{ $t('@42BB9:（也可在终端运行同一目录下的 bridge.mjs）。') }}</li>
+                  <li>{{ $t('@42BB9:桥接只监听本机回环地址 127.0.0.1:39320。用浏览器打开') }} <code>http://127.0.0.1:39320/health</code>{{ $t('@42BB9:，返回') }} <code>{"ok":true}</code> {{ $t('@42BB9:即表示桥接正常。') }}</li>
+                  <li>{{ $t('@42BB9:回到本页点「全部检测」或该模型卡片上的测试按钮，显示「已连接」即可使用；需要作为主力模型时，点卡片上的星标「设为默认」。') }}</li>
                 </ol>
-                <p class="model-gateway-note">{{ $t('@42BB9:注意：网关必须暴露 /chat/completions；这里配置的模型只供内置 g ai 使用，外部 CLI 引擎（Claude Code / Codex 等）走各自的模型配置；第三方 Agent 账号经网关调用需遵守对应平台条款。') }}</p>
+
+                <h4>{{ $t('@42BB9:手动添加或重装时填写') }}</h4>
+                <ol>
+                  <li>{{ $t('@42BB9:点上方「添加模型」→「自定义模型」，接口地址填') }} <code>http://127.0.0.1:39320/v1</code>{{ $t('@42BB9:，模型名填') }} <code>hy4.1-flash</code>{{ $t('@42BB9:，显示名称可填') }} <code>WorkBuddy · Hy4.1 flash (免费)</code>{{ $t('@42BB9:。') }}</li>
+                  <li>{{ $t('@42BB9:API Key 填本地桥接密钥：打开') }} <code>%USERPROFILE%\.zen-gitsync\workbuddy-bridge\config.json</code>{{ $t('@42BB9:，复制其中的') }} <code>apiKey</code> {{ $t('@42BB9:字段。它只是随机生成的本机访问密钥，不是 WorkBuddy 的登录令牌。') }}</li>
+                  <li>{{ $t('@42BB9:保存后点「全部检测」。接口支持流式回复与函数工具调用，已实测普通对话、流式输出和 tool_calls。') }}</li>
+                </ol>
+
+                <h4>{{ $t('@42BB9:工作原理与排障') }}</h4>
+                <ul>
+                  <li>{{ $t('@42BB9:链路：Zen GitSync → 本机 OpenAI 兼容桥接（127.0.0.1:39320）→ WorkBuddy 国内版网关。桥接复用 DSH Desktop 中 WorkBuddy 连接器的登录态和协议转换，并与连接器共享令牌续期；因此需要保持 DSH 中已安装并登录 WorkBuddy 连接器。') }}</li>
+                  <li>{{ $t('@42BB9:只开放当前限免的 hy4.1-flash；倍率、额度和活动期限以 WorkBuddy 上游为准。若检测失败：先看桥接日志') }} <code>%USERPROFILE%\.zen-gitsync\workbuddy-bridge\bridge.log</code>{{ $t('@42BB9:，再到 DSH → 插件 → workbuddy连接器 → 国内版检查登录状态，重新登录后重开桥接即可。') }}</li>
+                  <li>{{ $t('@42BB9:这里配置的模型供内置 g ai 及模型中心功能使用，外部 CLI 引擎（Claude Code / Codex 等）仍走各自的模型配置。本地桥接没有开机自启；电脑重启后运行一次上面的 start-bridge.cmd。请勿把本地密钥或回环接口暴露到公网，并遵守 WorkBuddy 服务条款。') }}</li>
+                </ul>
               </div>
             </details>
           </div>
@@ -3103,12 +3124,59 @@ async function openSystemConfigFile() {
   margin: 0;
 }
 
-.model-gateway-body ol {
+.model-gateway-body ol,
+.model-gateway-body ul {
   margin: 0;
   padding-left: 18px;
   display: flex;
   flex-direction: column;
   gap: 4px;
+}
+
+.model-gateway-body ul {
+  list-style: disc;
+}
+
+.model-gateway-body h4 {
+  margin: 6px 0 0;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.model-gateway-body code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--el-fill-color-darker);
+  color: var(--el-text-color-primary);
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.model-gateway-ready {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--el-color-success-light-7);
+  border-radius: 6px;
+  background: var(--el-color-success-light-9);
+  color: var(--el-text-color-regular);
+}
+
+.model-gateway-ready-badge {
+  flex: none;
+  margin-right: 2px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--el-color-success);
+  color: #fff;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1.7;
 }
 
 .model-gateway-note {
