@@ -170,7 +170,7 @@ const configState = vi.hoisted(() => ({
   // AgentView 的 inputModelName（输入框工具条「默认模型」）读 configStore.models；
   // 桩里缺这个字段时挂载即炸（TypeError: reading 'find'），整文件 20 例全红。
   // 真实 store 初始值就是空数组（ref<ModelInfo[]>([])），形状保持一致。
-  models: [] as { name?: string; model?: string; isDefault?: boolean; baseURL?: string }[],
+  models: [] as { id?: string; name?: string; model?: string; isDefault?: boolean; baseURL?: string }[],
   // 模型中心网关可用性（模型选择器 / 模型标签是否走外部引擎选中模型）
   modelHubAvailable: false,
   agentPresetPrompts: [] as { id: string; label: string; prompt: string }[],
@@ -852,5 +852,57 @@ describe('AgentView g ai 模型选择', () => {
     expect(opts.length).toBe(2)
     expect(opts[0].text()).toContain('阿里云百炼 Token Plan')
     expect(opts[1].text()).toContain('Agnes AI')
+  })
+
+  it('下拉选项展示连通状态与延迟：复用后端缓存，未测/过期的自动补测', async () => {
+    const now = Date.now()
+    configState.models = [
+      { id: 'model-a', name: 'Model A', model: 'model-a', isDefault: true, baseURL: 'https://a.example/v1' },
+      { id: 'model-b', name: 'Model B', model: 'model-b', isDefault: false, baseURL: 'https://b.example/v1' },
+      { id: 'model-c', name: 'Model C', model: 'model-c', isDefault: false, baseURL: 'https://c.example/v1' },
+    ]
+    const calls: string[] = []
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method || 'GET'} ${url}`)
+      let payload: unknown = {}
+      if (String(url).endsWith('/models/status')) {
+        payload = {
+          ok: true,
+          statuses: {
+            'model-a': { ok: true, latencyMs: 860, message: '连接成功', testedAt: now },
+            'model-c': { ok: false, latencyMs: 520, message: 'HTTP 401: unauthorized', testedAt: now },
+          },
+        }
+      } else if (String(url).endsWith('/models/model-b/test')) {
+        payload = { ok: true, latencyMs: 1234, message: '连接成功' }
+      }
+      return new Response(JSON.stringify(payload), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+    const originalFetch = globalThis.fetch
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const w = mountView()
+      await nextTick()
+      w.findComponent({ name: 'ElSelect' }).vm.$emit('visible-change', true)
+      for (let i = 0; i < 4; i += 1) {
+        await new Promise(r => setTimeout(r, 0))
+        await nextTick()
+      }
+      const opts = w.findAllComponents({ name: 'ElOption' })
+      expect(opts[0].text()).toContain('已连通')
+      expect(opts[0].text()).toContain('860ms')
+      expect(opts[1].text()).toContain('已连通')
+      expect(opts[1].text()).toContain('1.2s')
+      expect(opts[2].text()).toContain('未连通')
+      expect(opts[2].text()).toContain('520ms')
+
+      expect(calls).toContain('GET /api/ai-model/models/status')
+      expect(calls).toContain('POST /api/ai-model/models/model-b/test')
+      // 缓存里还新鲜的模型不重复测
+      expect(calls.some(c => c.includes('/model-a/test'))).toBe(false)
+      expect(calls.some(c => c.includes('/model-c/test'))).toBe(false)
+    } finally {
+      vi.stubGlobal('fetch', originalFetch)
+    }
   })
 })

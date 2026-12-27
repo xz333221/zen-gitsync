@@ -250,12 +250,16 @@ const externalGatewayReady = computed(() =>
 const modelPickerReady = computed(() => isGaiEngine.value || externalGatewayReady.value)
 const externalModelOptions = computed(() => {
   const seen = new Set<string>()
-  const out: { value: string; label: string; provider: string; logo: string }[] = []
-  for (const m of configStore.models || []) {
+  const out: { id: string; value: string; label: string; provider: string; logo: string }[] = []
+  const models = configStore.models || []
+  for (let index = 0; index < models.length; index += 1) {
+    const m: any = models[index]
     const value = String(m?.model || '').trim()
     if (!value || seen.has(value)) continue
     seen.add(value)
     out.push({
+      // 与后端 aiModelStore 的 stringIdOf 同一口径：连通性检测结果按这个 key 缓存
+      id: String(m?.id || '').trim() || `${String(m?.baseURL || '').trim()}|${value}|${index}`,
       value,
       label: String(m?.name || value),
       provider: providerNameForBaseURL(m?.baseURL),
@@ -306,6 +310,144 @@ function onExternalModelSelect(value: string) {
 /** 下拉选中值 → 供应商 logo（#label 插槽只拿得到 label / value，拿不到整条选项） */
 function modelOptionLogo(value: unknown): string {
   return externalModelOptions.value.find(o => o.value === value)?.logo || ''
+}
+
+// ── 下拉选项的连通性 / 延迟 ────────────────────────────────
+// 设置 → AI 模型配置（SavedModelList）测过之后，后端按模型 id 缓存最近一次结果；
+// 打开下拉时先读缓存，未检测或超过 5 分钟的再按需补测（限并发，避免打爆限流），
+// 结果逐条回填到选项上。
+type ModelHealthStatus = {
+  ok: boolean
+  latencyMs: number | null
+  message?: string
+  testedAt?: number
+}
+const MODEL_HEALTH_FRESH_MS = 5 * 60 * 1000
+const MODEL_HEALTH_CONCURRENCY = 4
+const modelHealth = ref<Record<string, ModelHealthStatus>>({})
+const modelProbing = ref<Record<string, boolean>>({})
+const modelHealthProbes = new Map<string, Promise<void>>()
+
+function normalizeModelHealth(raw: any): ModelHealthStatus | null {
+  if (!raw || typeof raw !== 'object') return null
+  const latency = Number(raw.latencyMs)
+  const testedAt = Number(raw.testedAt)
+  return {
+    ok: Boolean(raw.ok),
+    latencyMs: raw.latencyMs != null && Number.isFinite(latency) ? latency : null,
+    message: typeof raw.message === 'string' ? raw.message : '',
+    testedAt: Number.isFinite(testedAt) ? testedAt : undefined,
+  }
+}
+
+function setModelHealth(key: string, status: ModelHealthStatus) {
+  const prev = modelHealth.value[key]
+  // 并发测试时别让更旧的结果盖掉更新的那条
+  if (prev?.testedAt && status.testedAt && prev.testedAt > status.testedAt) return
+  modelHealth.value = { ...modelHealth.value, [key]: status }
+}
+
+function isModelHealthFresh(status?: ModelHealthStatus): boolean {
+  if (!status?.testedAt) return false
+  return Date.now() - status.testedAt < MODEL_HEALTH_FRESH_MS
+}
+
+function formatModelLatency(ms: number | null | undefined): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return ''
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`
+}
+
+function modelHealthView(id: string) {
+  if (modelProbing.value[id]) {
+    return { text: $t('@AGENT:检测中'), latency: '', dotClass: 'agent-model-status-dot--probing', title: $t('@AGENT:检测中') }
+  }
+  const status = modelHealth.value[id]
+  if (!status) {
+    return { text: $t('@AGENT:未检测'), latency: '', dotClass: '', title: $t('@AGENT:未检测') }
+  }
+  const verdict = status.ok ? $t('@AGENT:已连通') : $t('@AGENT:未连通')
+  const latency = formatModelLatency(status.latencyMs)
+  const titleParts = [verdict]
+  if (latency) titleParts.push(latency)
+  if (!status.ok && status.message) titleParts.push(status.message)
+  return {
+    text: verdict,
+    latency,
+    dotClass: status.ok ? 'agent-model-status-dot--ok' : 'agent-model-status-dot--fail',
+    title: titleParts.join(' · '),
+  }
+}
+
+function probeModelHealth(key: string): Promise<void> {
+  const existing = modelHealthProbes.get(key)
+  if (existing) return existing
+  modelProbing.value = { ...modelProbing.value, [key]: true }
+  const task = (async () => {
+    try {
+      const res = await fetch(`/api/ai-model/models/${encodeURIComponent(key)}/test`, { method: 'POST' })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data) {
+        setModelHealth(key, { ok: false, latencyMs: null, message: '检测失败', testedAt: Date.now() })
+        return
+      }
+      const status = normalizeModelHealth(data)
+      if (status) setModelHealth(key, status)
+    } catch (err) {
+      setModelHealth(key, {
+        ok: false,
+        latencyMs: null,
+        message: (err as any)?.message || '检测失败',
+        testedAt: Date.now(),
+      })
+    } finally {
+      modelHealthProbes.delete(key)
+      const next = { ...modelProbing.value }
+      delete next[key]
+      modelProbing.value = next
+    }
+  })()
+  modelHealthProbes.set(key, task)
+  return task
+}
+
+async function refreshModelHealth() {
+  const seen = new Set<string>()
+  const targets: string[] = []
+  for (const opt of externalModelOptions.value) {
+    if (seen.has(opt.value)) continue
+    seen.add(opt.value)
+    targets.push(opt.id)
+  }
+  if (!targets.length) return
+  try {
+    const res = await fetch('/api/ai-model/models/status')
+    if (res.ok) {
+      const data = await res.json().catch(() => null)
+      const statuses = data && typeof data.statuses === 'object' && data.statuses ? data.statuses : {}
+      for (const [key, raw] of Object.entries(statuses)) {
+        const status = normalizeModelHealth(raw)
+        if (status) setModelHealth(key, status)
+      }
+    }
+  } catch {
+    // 取不到缓存就按未检测处理，继续走补测
+  }
+  const pending = targets.filter(key => !modelHealthProbes.has(key) && !isModelHealthFresh(modelHealth.value[key]))
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < pending.length) {
+      const key = pending[cursor]
+      cursor += 1
+      await probeModelHealth(key)
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(MODEL_HEALTH_CONCURRENCY, pending.length) }, () => worker())
+  )
+}
+
+function onModelDropdownVisible(visible: boolean) {
+  if (visible) void refreshModelHealth()
 }
 /** 发送时带给服务端的 model 字段（选不了模型时不带，保持旧请求体） */
 const sendModelOption = computed(() => (
@@ -920,6 +1062,7 @@ defineExpose({
           :title="$t('@AGENT:选择模型')"
           :aria-label="$t('@AGENT:选择模型')"
           @update:model-value="onExternalModelSelect"
+          @visible-change="onModelDropdownVisible"
         >
           <template #label="{ label, value }">
             <span class="agent-model-option agent-model-option--selected">
@@ -938,6 +1081,11 @@ defineExpose({
               <img v-if="opt.logo" class="agent-model-logo" :src="opt.logo" alt="" />
               <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(opt.label || '?').slice(0, 1).toUpperCase() }}</span>
               <span class="agent-model-label">{{ opt.label }}</span>
+              <span class="agent-model-status" :title="modelHealthView(opt.id).title">
+                <span class="agent-model-status-dot" :class="modelHealthView(opt.id).dotClass" />
+                {{ modelHealthView(opt.id).text }}
+                <span v-if="modelHealthView(opt.id).latency" class="agent-model-latency">{{ modelHealthView(opt.id).latency }}</span>
+              </span>
               <span v-if="opt.provider" class="agent-model-provider">{{ opt.provider }}</span>
             </span>
           </el-option>
@@ -1283,6 +1431,35 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.agent-model-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+  white-space: nowrap;
+  flex: none;
+}
+.agent-model-status-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--el-text-color-placeholder, #c0c4cc);
+}
+.agent-model-status-dot--ok {
+  background: var(--el-color-success, #67c23a);
+}
+.agent-model-status-dot--fail {
+  background: var(--el-color-danger, #f56c6c);
+}
+.agent-model-status-dot--probing {
+  background: var(--el-color-warning, #e6a23c);
+}
+.agent-model-latency {
+  font-variant-numeric: tabular-nums;
 }
 .agent-model-provider {
   margin-left: auto;

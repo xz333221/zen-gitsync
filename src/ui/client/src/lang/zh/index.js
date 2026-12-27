@@ -2866,6 +2866,11 @@ export default {
   // 外部引擎模型选择（模型中心网关可用时）
   '@AGENT:外部引擎使用的模型': '外部引擎使用的模型',
   '@AGENT:选择模型': '选择模型',
+  // 模型下拉里的连通性 / 延迟
+  '@AGENT:已连通': '已连通',
+  '@AGENT:未连通': '未连通',
+  '@AGENT:检测中': '检测中…',
+  '@AGENT:未检测': '未检测',
   // @AGENT: file path: utils/agentSessionExport.ts, components/CopySessionButton.vue (追加: 复制会话)
   '@AGENT:复制会话': '复制会话',
   '@AGENT:复制本会话的对话内容（默认精简：仅对话正文）': '复制本会话的对话内容（默认精简：仅对话正文）',

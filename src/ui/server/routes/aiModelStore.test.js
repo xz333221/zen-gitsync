@@ -289,3 +289,47 @@ test('新增校验 + 空列表第一条自动成为默认', async () => {
     server.close()
   }
 })
+
+test('连通性状态缓存：按字符串 id 测试/取回，数字 id 兼容，模型配置变更后作废', async () => {
+  const upstream = await startUpstream()
+  const configManager = makeConfigManager([
+    {
+      id: 'model-a', name: 'Model A', baseURL: `http://127.0.0.1:${upstream.port}/v1`,
+      model: 'a', apiKey: 'sk-1234567890abcdef', isDefault: true,
+    },
+  ])
+  const { server, base } = await startApp(configManager)
+  try {
+    const before = await (await fetch(`${base}/api/ai-model/models/status`)).json()
+    assert.deepEqual(before.statuses, {})
+
+    // 对话页模型下拉按 config.json 字符串 id 触发测试（不再是包中间件要求的数字 id）
+    const tested = await (await fetch(`${base}/api/ai-model/models/model-a/test`, { method: 'POST' })).json()
+    assert.equal(tested.ok, true)
+    assert.equal(typeof tested.latencyMs, 'number')
+    assert.equal(typeof tested.id, 'number')
+    assert.equal(upstream.seenAuth.at(-1), 'Bearer sk-1234567890abcdef')
+
+    const after = await (await fetch(`${base}/api/ai-model/models/status`)).json()
+    assert.equal(after.ok, true)
+    assert.equal(after.statuses['model-a'].ok, true)
+    assert.equal(after.statuses['model-a'].latencyMs, tested.latencyMs)
+    assert.equal(typeof after.statuses['model-a'].testedAt, 'number')
+    assert.equal(after.statuses['model-a'].fingerprint, undefined, '指纹只用于内部作废，不下发')
+
+    // 包中间件用的数字 id 仍可测试并刷新同一条缓存
+    const byNumeric = await (await fetch(`${base}/api/ai-model/models/${tested.id}/test`, { method: 'POST' })).json()
+    assert.equal(byNumeric.ok, true)
+    assert.equal((await (await fetch(`${base}/api/ai-model/models/status`)).json()).statuses['model-a'].ok, true)
+
+    // 改 endpoint / model / key 后旧结果作废，避免展示错模型的状态
+    configManager.raw.models[0].model = 'a-2'
+    const stale = await (await fetch(`${base}/api/ai-model/models/status`)).json()
+    assert.deepEqual(stale.statuses, {})
+
+    const missing = await fetch(`${base}/api/ai-model/models/nope/test`, { method: 'POST' })
+    assert.equal(missing.status, 404)
+  } finally {
+    server.close(); upstream.server.close()
+  }
+})

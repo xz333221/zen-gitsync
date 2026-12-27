@@ -2864,6 +2864,11 @@ export default {
   // External engine model picker (when model hub gateway is available)
   '@AGENT:外部引擎使用的模型': 'Model used by external engine',
   '@AGENT:选择模型': 'Select model',
+  // Connectivity / latency in the model dropdown
+  '@AGENT:已连通': 'Connected',
+  '@AGENT:未连通': 'Unreachable',
+  '@AGENT:检测中': 'Testing…',
+  '@AGENT:未检测': 'Not tested',
   // @AGENT: file path: utils/agentSessionExport.ts, components/CopySessionButton.vue (追加: 复制会话)
   '@AGENT:复制会话': 'Copy conversation',
   '@AGENT:复制本会话的对话内容（默认精简：仅对话正文）': 'Copy this conversation as Markdown (default: messages only)',

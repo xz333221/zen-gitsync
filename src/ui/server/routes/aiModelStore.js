@@ -288,6 +288,26 @@ async function probeModel(options) {
   return { ...result, latencyMs: Date.now() - started };
 }
 
+/** 模型连通性指纹：endpoint / model / key 任一变更后，旧的测试结果立即作废。 */
+function modelFingerprint(model) {
+  return hashId(`${text(model?.baseURL)}\u0000${text(model?.model)}\u0000${text(model?.apiKey)}`);
+}
+
+function rememberProbe(model, result) {
+  return {
+    ok: Boolean(result?.ok),
+    latencyMs: Number.isFinite(result?.latencyMs) ? result.latencyMs : null,
+    message: typeof result?.message === 'string' ? result.message : '',
+    testedAt: Date.now(),
+    fingerprint: modelFingerprint(model),
+  };
+}
+
+function publicProbeStatus(hit) {
+  if (!hit) return null;
+  return { ok: hit.ok, latencyMs: hit.latencyMs, message: hit.message, testedAt: hit.testedAt };
+}
+
 async function probeModelOnce({ endpoint, modelName, apiKey, timeoutMs = TEST_TIMEOUT_MS }) {
   let req;
   try {
@@ -358,11 +378,23 @@ async function probeModelOnce({ endpoint, modelName, apiKey, timeoutMs = TEST_TI
  */
 export function createAiModelConfigRouter({ configManager = config } = {}) {
   const router = express.Router();
+  /** 最近一次连通性测试结果：按 config.json 字符串模型 id 缓存，供对话页模型下拉复用 */
+  const probeStatus = new Map();
 
   /** 读原始配置 + 当前生效模型列表（内置默认模型不落盘，必须走 resolveModels） */
   async function loadModels() {
     const raw = await configManager.readRawConfigFile();
     return { raw, models: resolveModels(raw) };
+  }
+
+  /** 按数字 id（包中间件口径）或字符串 id（config.json 口径）定位模型 */
+  function resolveModelRef(models, rawId) {
+    const { byNumeric, numericIds } = buildIdIndex(models);
+    const raw = text(rawId);
+    let idx = byNumeric.get(Number(raw));
+    if (idx === undefined) idx = models.findIndex((m, i) => stringIdOf(m, i) === raw);
+    if (idx === undefined || idx < 0) return null;
+    return { model: models[idx], numericId: numericIds[idx], stringId: stringIdOf(models[idx], idx) };
   }
 
   /** 写回模型列表；默认模型切换补一行日志，方便事后追溯"谁把默认换了" */
@@ -410,6 +442,21 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
   router.get('/ai-model/models/saved', wrap(async (_req, res) => {
     const { models } = await loadModels();
     res.json({ models: listPublic(models) });
+  }));
+
+  // 最近一次连通性检测结果（按 config.json 字符串模型 id 索引）。
+  // SavedModelList 的检测结果只留在页面内存里，对话页模型下拉打开时从这里取，
+  // 未检测/已过期的再按需补测；模型配置改过则视为过期。
+  router.get('/ai-model/models/status', wrap(async (_req, res) => {
+    const { models } = await loadModels();
+    const statuses = {};
+    models.forEach((m, idx) => {
+      const id = stringIdOf(m, idx);
+      const hit = probeStatus.get(id);
+      if (!hit || hit.fingerprint !== modelFingerprint(m)) return;
+      statuses[id] = publicProbeStatus(hit);
+    });
+    res.json({ ok: true, statuses });
   }));
 
   // 复用已保存供应商的凭据：按 endpoint 取回该供应商当前保存的 API Key。
@@ -613,19 +660,18 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
     });
   }));
 
-  // 已保存模型连通性测试
+  // 已保存模型连通性测试（同时接受数字 id 与 config.json 字符串 id）
   router.post('/ai-model/models/:id/test', wrap(async (req, res) => {
     const { models } = await loadModels();
-    const numericId = Number(req.params.id);
-    const idx = buildIdIndex(models).byNumeric.get(numericId);
-    if (idx === undefined) return res.status(404).json({ ok: false, message: '模型不存在' });
-    const m = models[idx];
+    const ref = resolveModelRef(models, req.params.id);
+    if (!ref) return res.status(404).json({ ok: false, message: '模型不存在' });
     const result = await probeModel({
-      endpoint: text(m?.baseURL),
-      modelName: text(m?.model),
-      apiKey: text(m?.apiKey),
+      endpoint: text(ref.model?.baseURL),
+      modelName: text(ref.model?.model),
+      apiKey: text(ref.model?.apiKey),
     });
-    res.json({ id: numericId, ...result });
+    probeStatus.set(ref.stringId, rememberProbe(ref.model, result));
+    res.json({ id: ref.numericId, ...result });
   }));
 
   // 额度 / 余额（复用包的 queryModelQuota，支持 DeepSeek/OpenRouter/Moonshot/智谱/MiniMax/Kimi/OpenCode/火山套餐）
