@@ -78,6 +78,53 @@ test('claude:stream-json → content / thinking / tool_call_start / tool_result 
 
   // 续聊标识搬运：claude 的 session_id → session.engineSessionId
   assert.equal(session.engineSessionId, 'claude-sess-1');
+  // 思考过程落盘：历史记录带 reasoning_content，刷新后能还原思考块
+  const assistant = session.messages.find(m => m.role === 'assistant');
+  assert.equal(assistant.reasoning_content, '先看看');
+});
+
+test('落盘：假 handler 的思考 + 正文 + 工具调用，reasoning_content 正确', async () => {
+  const session = baseSession();
+  const c = collector();
+  const handlers = {
+    fake: (_job, appendText, appendThinking, tracker) => {
+      appendThinking('先想');
+      appendThinking('再想');
+      appendText('好了');
+      tracker.record({ id: 't1', name: 'Read', input: { path: 'a' }, status: 'completed', output: 'ok' });
+      tracker.flush();
+    },
+  };
+  await runExternalTurn({
+    session, engine: 'fake', userMessage: 'hi', cwd: 'D:/ws',
+    send: c.send,
+    launchers: { fake: async () => ({ pid: 1, child: fakeChild([]) }) },
+    handlers,
+  });
+
+  const assistant = session.messages.find(m => m.role === 'assistant');
+  assert.equal(assistant.content, '好了');
+  assert.equal(assistant.reasoning_content, '先想再想');
+  assert.equal(assistant.tool_calls[0].id, 't1');
+  assert.equal(c.of('thinking').map(e => e.delta).join(''), '先想再想');
+});
+
+test('落盘：没有思考内容时不写 reasoning_content 字段（保持老记录兼容）', async () => {
+  const session = baseSession();
+  const c = collector();
+  const handlers = {
+    fake: (_job, appendText) => { appendText('只回答'); },
+  };
+  await runExternalTurn({
+    session, engine: 'fake', userMessage: 'hi', cwd: 'D:/ws',
+    send: c.send,
+    launchers: { fake: async () => ({ pid: 1, child: fakeChild([]) }) },
+    handlers,
+  });
+
+  const assistant = session.messages.find(m => m.role === 'assistant');
+  assert.equal(assistant.content, '只回答');
+  assert.equal('reasoning_content' in assistant, false);
 });
 
 test('claude:result 事件的 usage 映射成 job.usage 并随返回值返回', async () => {
@@ -398,7 +445,13 @@ test('中止：用户点停止 → 杀掉子进程树并标 [已停止]', async 
   child.stdout = new Readable({ read() {} });
   child.stderr = new Readable({ read() {} });
   child.kill = () => { child.exitCode = 143; child.emit('close', 143); };
-  setImmediate(() => { child.stdout.push(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: '写了一半' }] } }) + '\n'); ac.abort(); });
+  setImmediate(() => {
+    child.stdout.push(JSON.stringify({ type: 'assistant', message: { content: [
+      { type: 'thinking', thinking: '想到一半' },
+      { type: 'text', text: '写了一半' },
+    ] } }) + '\n');
+    ac.abort();
+  });
 
   await runExternalTurn({
     session, engine: 'claude', userMessage: 'hi', cwd: 'D:/ws',
@@ -411,6 +464,10 @@ test('中止：用户点停止 → 杀掉子进程树并标 [已停止]', async 
 
   assert.equal(killed, true, '中止必须杀掉子进程（否则界面停了、机器上还在跑）');
   assert.match(c.of('done')[0].content, /已停止/);
+  // 中止时已累计的思考与正文同样落盘
+  const assistant = session.messages.find(m => m.role === 'assistant');
+  assert.equal(assistant.content, '写了一半');
+  assert.equal(assistant.reasoning_content, '想到一半');
 });
 
 // ── 模型中心网关 env 传递 ────────────────────────────────────────────────

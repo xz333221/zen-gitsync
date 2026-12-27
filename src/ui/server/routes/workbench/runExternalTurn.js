@@ -194,6 +194,14 @@ export async function runExternalTurn({
     send({ type: 'content', delta: t });
   };
 
+  // 思考过程与正文同口径累计：SSE 实时推一份，落盘用累计文本（reasoning_content）。
+  let thinking = '';
+  const appendThinking = (t) => {
+    if (typeof t !== 'string' || !t) return;
+    thinking = thinking.length > MAX_ACCUM ? thinking : thinking + t;
+    send({ type: 'thinking', delta: t });
+  };
+
   // 工具调用：tracker 的增量回调直接映射成前端已有的两种事件。
   // 外部 CLI 都给不出"命令执行中的增量输出"（那是 g ai 服务端执行才有的），
   // 所以不发 tool_output —— 前端的 toolCall.result 从空开始、tool_result 时一次填满。
@@ -228,10 +236,8 @@ export async function runExternalTurn({
     }
   });
 
-  const handleEvent = makeHandler(job, appendText, (t) => {
-    // 思考过程：与正文分开推，前端有独立可折叠区域
-    send({ type: 'thinking', delta: t });
-  }, tracker);
+  // 思考过程：与正文分开推，前端有独立可折叠区域
+  const handleEvent = makeHandler(job, appendText, appendThinking, tracker);
 
   // NDJSON 分行：最后一段可能不完整，留给下一批（与 taskRunner 同一套做法）
   const lineBuf = { stdout: '', stderr: '' };
@@ -297,6 +303,8 @@ export async function runExternalTurn({
   // 前端 convertSessionToMessages 的合并逻辑不用改就能渲染历史。
   const calls = Array.isArray(job.toolCalls) ? job.toolCalls : [];
   const assistantMsg = { role: 'assistant', content: text };
+  // 有思考才写字段：空的不写，保持旧会话记录形状不变（前端按 reasoning_content 还原气泡）
+  if (thinking) assistantMsg.reasoning_content = thinking;
   if (calls.length > 0) {
     assistantMsg.tool_calls = calls.map(c => ({
       id: c.id,
