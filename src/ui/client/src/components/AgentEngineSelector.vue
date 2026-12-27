@@ -33,6 +33,9 @@
           <img v-if="currentPeerView?.img" :src="currentPeerView.img" alt="" />
           <template v-else>{{ currentPeerView?.text || '🌐' }}</template>
         </span>
+        <span v-else-if="hasCustomAvatar" class="agent-engine__icon agent-engine__gai-avatar">
+          <img :src="agentAvatar" alt="" />
+        </span>
         <svg-icon v-else :icon-class="BUILTIN_ENGINE_ICON" class="agent-engine__icon" />
         <span class="agent-engine__name">{{ engineName }}</span>
         <el-icon class="agent-engine__caret"><ArrowDown /></el-icon>
@@ -50,6 +53,9 @@
                 :executor="opt.id as TaskExecutorId"
                 class="agent-engine__item-icon"
               />
+              <span v-else-if="hasCustomAvatar" class="agent-engine__item-icon agent-engine__gai-avatar">
+                <img :src="agentAvatar" alt="" />
+              </span>
               <svg-icon v-else :icon-class="BUILTIN_ENGINE_ICON" class="agent-engine__item-icon" />
               <span class="agent-engine__item-name">{{ opt.name }}</span>
               <el-icon v-if="engine === opt.id" class="agent-engine__item-check"><Check /></el-icon>
@@ -105,6 +111,7 @@ import {
   type AgentEngineId,
 } from '@/utils/agentEngine'
 import { usePeers } from '@/composables/usePeers'
+import { useAgentIdentity } from '@/composables/useAgentIdentity'
 import { resolveAvatar } from '@/utils/peerAvatar'
 import type { TaskExecutorId } from '@/utils/taskExecutor'
 import SvgIcon from '@/components/SvgIcon/index.vue'
@@ -124,6 +131,8 @@ const { availability: executorAvailability } = useTaskExecutorSelection()
 
 // 跨机器 g ai：对端清单来自 /api/peer-settings（与「跨机器」设置同一份，模块级缓存）
 const peers = usePeers()
+// 本机 g ai 身份：设了自定义头像就替代内置的终端图标（与欢迎页 / 气泡 / 顶栏按钮同一份）
+const { avatar: agentAvatar, hasCustomAvatar } = useAgentIdentity()
 
 /** 直接把 peers.json 的 avatar 值（builtin:xxx / data:image / emoji）折成模板能画的形状 */
 function peerView(value?: string): { img: string; text: string } | null {
@@ -243,6 +252,26 @@ function onCommand(id: AgentEngineId) {
     height: 100%;
     object-fit: cover;
     border-radius: 3px;
+  }
+}
+
+/* 本机 g ai 的自定义头像：与跨机器对端头像同一个 1em 盒子，圆形裁切 */
+.agent-engine__gai-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.15em;
+  height: 1.15em;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1;
+
+  img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
   }
 }
 

@@ -249,6 +249,7 @@ import {
   MESSAGE_META_CONFIG,
 } from '@/utils/agentConversations'
 import { useAssistantIdentity } from '@/composables/useAssistantIdentity'
+import { useAgentIdentity } from '@/composables/useAgentIdentity'
 import { usePeerAvatars } from '@/composables/usePeers'
 import AgentEngineSelector from '@/components/AgentEngineSelector.vue'
 import CopySessionButton from '@/components/CopySessionButton.vue'
@@ -360,8 +361,10 @@ function onEngineSelect(id: AgentEngineId) {
 
 // 对端头像表：跨机器提问的会话用那台对端自己的头像做图标（见 usePeerAvatars）
 const peerAvatars = usePeerAvatars()
+// 本机 g ai 头像：g ai 引擎的会话图标用用户设的头像，没设回落产品图标
+const { avatar: localAgentAvatar } = useAgentIdentity()
 const conversationItems = computed(() =>
-  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, [], peerAvatars)
+  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, [], peerAvatars, localAgentAvatar.value)
 )
 const conversationLabels = agentConversationLabels()
 const questionLabels = agentQuestionLabels()

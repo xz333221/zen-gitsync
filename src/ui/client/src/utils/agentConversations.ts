@@ -97,12 +97,14 @@ const PEER_TITLE_PREFIX = '〔跨机器提问'
  *   · 飞书消息 → 飞书图标
  *   · 跨机器提问 → 那台对端自己的头像（「跨机器」里设的动物图 / 上传图 / emoji），
  *     拿不到（对端离线、老会话）就回落成通用跨机器图标
- *   · 其余会话 → 按绑定的引擎出品牌标（g ai 用内置标，外部执行器用各自产品标，
- *     title 是产品名；认不出的 engine 回落 undefined = 组件库默认气泡）
+ *   · 其余会话 → 按绑定的引擎出品牌标（外部执行器用各自产品标；g ai 优先用用户
+ *     在「跨机器」设置里设的本机头像，没设回落内置标；title 是产品名；认不出的
+ *     engine 回落 undefined = 组件库默认气泡）
  */
 export function conversationIconOf(
   session: AgentSessionLike,
-  peerAvatars: Record<string, string> = {}
+  peerAvatars: Record<string, string> = {},
+  gaiAvatar = ''
 ): ConversationItemIcon | undefined {
   const title = String(session.title || '')
   if (title.startsWith(FEISHU_TITLE_PREFIX)) {
@@ -125,7 +127,7 @@ export function conversationIconOf(
     return { text: '🌐', title: tip }
   }
   const engine = session.engine || 'gai'
-  if (engine === 'gai') return { src: gAiIcon, title: BUILTIN_ENGINE_NAME }
+  if (engine === 'gai') return { src: gaiAvatar || gAiIcon, title: BUILTIN_ENGINE_NAME }
   if (isTaskExecutorId(engine)) {
     return { src: EXECUTOR_ICON_SRC[engine], title: taskExecutorName(engine) }
   }
@@ -138,11 +140,12 @@ export function buildConversationItems(
   isSessionGenerating: (sessionId: string) => boolean,
   search?: ConversationSearchView | null,
   fileSpaces: FileSpaceOption[] = [],
-  peerAvatars: Record<string, string> = {}
+  peerAvatars: Record<string, string> = {},
+  gaiAvatar = ''
 ): ConversationItem[] {
   const items: ConversationItem[] = sessions.map(s => {
     const fileSpace = fileSpaceDisplayFor(s.fileSpace, fileSpaces)
-    const icon = conversationIconOf(s, peerAvatars)
+    const icon = conversationIconOf(s, peerAvatars, gaiAvatar)
     return {
       id: s.sessionId,
       title: s.title || $t('@AGENT:无标题'),

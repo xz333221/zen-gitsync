@@ -485,6 +485,29 @@ describe('buildConversationItems · 条目图标', () => {
     expect('icon' in items[0]).toBe(true)
   })
 
+  test('g ai 会话设了自定义头像 → 用自定义头像替代内置图标；外部引擎不受影响', () => {
+    const custom = 'data:image/png;base64,AAAA'
+    const gai = buildConversationItems(
+      [{ sessionId: 'w2', title: '普通对话', engine: 'gai', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false,
+      null,
+      [],
+      {},
+      custom
+    )
+    expect(gai[0].icon).toEqual({ src: custom, title: BUILTIN_ENGINE_NAME })
+
+    const claude = buildConversationItems(
+      [{ sessionId: 'c2', title: 'Claude 会话', engine: 'claude', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
+      () => false,
+      null,
+      [],
+      {},
+      custom
+    )
+    expect(claude[0].icon).toEqual({ src: EXECUTOR_ICON_SRC.claude, title: 'Claude Code' })
+  })
+
   test('外部引擎会话 → 各自的品牌标，title 是产品名（不走 i18n）', () => {
     const claude = buildConversationItems(
       [{ sessionId: 'c1', title: 'Claude 会话', engine: 'claude', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],

@@ -36,6 +36,7 @@ import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { useSessionDrafts } from '@/composables/useSessionDrafts'
 import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
+import { useAgentIdentity } from '@/composables/useAgentIdentity'
 import { useAssistantIdentity } from '@/composables/useAssistantIdentity'
 import { usePeerAvatars } from '@/composables/usePeers'
 import { useAgentFileSpaces, agentFileSpaceLabels } from '@/utils/agentFileSpaces'
@@ -350,8 +351,10 @@ function onFileSpaceChange(value: string) {
 // ── 会话列表数据（喂给组件库的 ConversationList，映射逻辑与文件空间面板共用） ──
 // 对端头像表：跨机器提问的会话用那台对端自己的头像做图标（见 usePeerAvatars）
 const peerAvatars = usePeerAvatars()
+// 本机 g ai 头像：g ai 引擎的会话图标用用户在「跨机器」设置里设的头像，没设回落产品图标
+const { avatar: localAgentAvatar } = useAgentIdentity()
 const conversationItems = computed(() =>
-  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value, peerAvatars)
+  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value, peerAvatars, localAgentAvatar.value)
 )
 const conversationLabels = agentConversationLabels()
 
