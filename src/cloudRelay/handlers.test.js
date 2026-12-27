@@ -265,3 +265,49 @@ test('abort：中止进行中的 chat 并调用本机 /api/agent/abort', async (
   assert.equal(result.sessionId, 'ag-abort001');
   assert.deepEqual(localAbortBody, { sessionId: 'ag-abort001' });
 });
+
+test('chat：engine / model 原样透传给本机 /api/agent/chat', async () => {
+  let capturedBody = null;
+  const { handlers } = makeHandlers({
+    fetchFn: async (url, opts) => {
+      capturedBody = JSON.parse(opts.body);
+      return sseResponse([
+        { type: 'meta', sessionId: 'ag-eng00001', isNew: true, title: '你好' },
+        { type: 'content', delta: '好' },
+        { type: 'done', content: '好' },
+      ]);
+    },
+  });
+  await handlers.chat(
+    { projectPath: 'D:/ws/demo', text: '你好', engine: 'claude', model: 'deepseek-v3' },
+    { sendStream: () => {} },
+  );
+  assert.equal(capturedBody.engine, 'claude');
+  assert.equal(capturedBody.model, 'deepseek-v3');
+});
+
+test('agent.options：返回引擎清单与本机模型列表（只挑安全字段）', async () => {
+  const { handlers } = makeHandlers({
+    fetchFn: async (url) => {
+      if (String(url).endsWith('/api/config/getConfig')) {
+        return new Response(JSON.stringify({
+          models: [
+            { model: 'deepseek-v3', name: 'DeepSeek V3', baseURL: 'https://x/v1', apiKey: 'sk-secret', isDefault: true },
+            { model: 'qwen-max', name: '', baseURL: 'https://y/v1' },
+            { model: '', name: '无效项', baseURL: 'https://z/v1' },
+            { model: 'no-base', name: '没有 baseURL', baseURL: '' },
+          ],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('not found', { status: 404 });
+    },
+  });
+  const opts = await handlers['agent.options']({});
+  assert.ok(Array.isArray(opts.engines) && opts.engines.length >= 2);
+  assert.equal(opts.engines[0].id, 'gai');
+  assert.deepEqual(opts.models, [
+    { model: 'deepseek-v3', name: 'DeepSeek V3', isDefault: true },
+    { model: 'qwen-max', name: 'qwen-max', isDefault: false },
+  ]);
+  assert.ok(!JSON.stringify(opts).includes('sk-secret'));
+});

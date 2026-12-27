@@ -24,6 +24,23 @@ import { RelayRequestError } from './client.js';
 
 const USER_VISIBLE_ROLES = new Set(['user', 'assistant']);
 
+// 智能体引擎清单（模型中心「我的 AI」的引擎选择器数据源）。
+// 与前端 utils/taskExecutor.ts 的 TASK_EXECUTOR_OPTIONS 同口径：g ai 内置排第一，
+// 其余是外部 CLI，id 就是 /api/agent/chat 的 engine 字段取值。
+// 未安装的引擎在这里不预先剔除（本机工具探测只有前端有），选了之后由本机 /api/agent/chat 报错透传。
+export const AGENT_ENGINE_OPTIONS = [
+  { id: 'gai', name: 'g ai' },
+  { id: 'claude', name: 'Claude Code' },
+  { id: 'opencode', name: 'OpenCode' },
+  { id: 'codex', name: 'Codex' },
+  { id: 'codebuddy', name: 'CodeBuddy Code' },
+  { id: 'pi', name: 'Pi Agent' },
+  { id: 'codearts', name: 'CodeArts 码道' },
+  { id: 'qoder', name: 'Qoder' },
+  { id: 'mcode', name: 'MiniMax Code' },
+  { id: 'dsh', name: 'DeepSeek Harness' },
+];
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -182,6 +199,34 @@ export function createRelayHandlers({
     return { ts: Date.now() };
   }
 
+  // 模型中心「我的 AI」的引擎 / 模型选择器数据源：
+  //   · engines —— 引擎清单（内置 g ai + 外部 CLI，见 AGENT_ENGINE_OPTIONS）
+  //   · models  —— 本机 config.json 里配置好的模型（环回读 /api/config/getConfig）
+  // 只挑网页需要的字段，apiKey / baseURL 这些本机配置不出机器。
+  async function agentOptions() {
+    const port = Number(getLocalPort()) || 0;
+    if (!port) throw new RelayRequestError('本机 g ui 服务未就绪', 503, 'local_service_unavailable');
+    let models = [];
+    try {
+      const resp = await fetchFn(`http://127.0.0.1:${port}/api/config/getConfig`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (resp.ok) {
+        const cfg = await resp.json().catch(() => null);
+        models = (Array.isArray(cfg?.models) ? cfg.models : [])
+          .filter((m) => m && String(m.model || '').trim() && String(m.baseURL || '').trim())
+          .map((m) => ({
+            model: String(m.model).trim(),
+            name: String(m.name || m.model).trim(),
+            isDefault: Boolean(m.isDefault),
+          }));
+      }
+    } catch {
+      /* 读不到本机配置时只返回引擎清单，模型列表留空由网页提示 */
+    }
+    return { engines: AGENT_ENGINE_OPTIONS.map((e) => ({ ...e })), models };
+  }
+
   async function projectsList() {
     const list = await listProjects();
     const rows = (Array.isArray(list) ? list : [])
@@ -279,6 +324,10 @@ export function createRelayHandlers({
     if (!text) throw new RelayRequestError('消息内容不能为空', 400, 'empty_message');
     const sessionIdInput = params.sessionId ? String(params.sessionId).trim() : '';
     const projectPath = params.projectPath ? String(params.projectPath).trim() : '';
+    // 网页端（模型中心 /my）选定的引擎与模型：原样转给本机 /api/agent/chat。
+    // engine 只在新建会话时生效（已有会话的引擎由服务端锁定，中途换会被 ENGINE_LOCKED 拦下）。
+    const requestedEngine = typeof params.engine === 'string' ? params.engine.trim() : '';
+    const requestedModel = typeof params.model === 'string' ? params.model.trim() : '';
     if (sessionIdInput) {
       try {
         await sessionStore.read(sessionIdInput);
@@ -344,6 +393,8 @@ export function createRelayHandlers({
             userMessage: text,
             ...(sessionIdInput ? { sessionId: sessionIdInput } : {}),
             ...(projectPath ? { projectPath } : {}),
+            ...(requestedEngine ? { engine: requestedEngine } : {}),
+            ...(requestedModel ? { model: requestedModel } : {}),
             cloudRelay: true,
             locale: 'zh',
           }),
@@ -514,6 +565,7 @@ export function createRelayHandlers({
 
   return {
     ping,
+    'agent.options': agentOptions,
     'projects.list': projectsList,
     'sessions.list': sessionsList,
     'sessions.get': sessionsGet,
