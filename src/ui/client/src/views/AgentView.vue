@@ -1477,7 +1477,9 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
    库把元信息行（用时 / tokens / 时间）渲染在气泡**下方**那行操作栏里。操作栏左侧的
    复制 / 重新生成按钮平时 opacity:0，若三项都挂右边会像掉队的一小段字（用户 2026-10-09
    截图指出）—— 所以只把**用时项**绝对定位到气泡本体右上角（与「g ai」那一行同排）；
-   token 用量和对话结束时间留在 footer 的 inline flex 流里，紧挨操作按钮右侧（时间项另配 hoverItems，悬停才淡入）。
+   token 用量和对话结束时间留在 footer 的 inline flex 流里，紧挨操作按钮右侧。
+ 整行三项目前都是「悬停才淡入」（MESSAGE_META_CONFIG 的 visibility:'hover'，2026-12-27 起），
+ 库给行挂 is-meta-hover、非悬停时 .acu-message-meta opacity:0，钉在头部的用时会跟着整行一起隐。
    库的 MessageMetaConfig 没有单项定位能力、也没有插槽，只能盖样式。
 
    定位基准必须**钉住宽度**：库只给 max-width，这一列是 shrink-to-fit 的 —— 内容一短

@@ -232,17 +232,19 @@ export const MESSAGE_RAIL_CONFIG: MessageRailConfig = { enable: true }
  * 那个数 —— 流式期间由库按消息的 createdAt 实时跳，跑完用服务端给的 durationMs 定格
  * （见 useAgentChat 的 turn_done 分支）。
  *
- * 三个刻意的选择：
- *   · `visibility: 'always'` —— 库默认跟操作栏一样"悬停才淡入"。可我们要的正是
- *     "等得心焦时抬眼就能看到"，藏起来等于没有；触摸设备上库本来也会退化成常显。
+ * 刻意的选择：
+ *   · `visibility: 'hover'` —— 整行元信息（用时 / token 用量 / 结束时间）跟操作栏一样
+ *     "悬停才淡入"：平时不占视线，鼠标移到这条消息上（或键盘聚焦）才出现。
+ *     2026-12-27 用户指出"对话下边的消耗一直显示着、不是 hover 才显示" —— 之前是
+ *     'always' 常显 + 只有 time 单列 hoverItems，tokens 挂在那里太抢眼，改回整行 hover。
+ *     触摸设备（@media (hover: none)）上库会退化成常显，没有 hover 动作也看得到。
  *   · `items: ['duration', 'tokens', 'time']` —— 用时 + token 用量 + 对话结束时间。
  *     tokens 只读 provider 报回来的真实 usage（由服务端本轮累计并写入 turnTimings /
  *     turn_done，见 useAgentChat 的 meta.usage 映射）；没有 usage 的轮次库自己不渲染
  *     该项，不会留占位符。time 项只对 assistant 显示（showForUser 默认 false），
  *     取的是**对话结束时刻**（库取 message.finishedAt，没有才退回 createdAt）。
- *   · `hoverItems: ['time']` —— 结束时间属于回看类信息，常驻太抢眼；
- *     单独的悬停项只在鼠标移到这条消息上（或键盘聚焦）时才淡入，
- *     用时 / token 这两个要一直盯着的指标不受影响、仍然常显。
+ *   · 不再单配 hoverItems —— visibility:'hover' 已经把整行（含 tokens / time）都按
+ *     悬停管住了，再列单项是重复；用时项钉在头部是**位置**，显隐同样跟着整行走。
  *   · **位置：用时钉在气泡头部，token 用量 + 时间留在气泡下方操作栏那一行** ——
  *     操作栏左侧是复制/重新生成按钮，meta 行紧跟其右；只把 `.acu-meta-item.is-duration`
  *     绝对定位到气泡本体右上角（用户 2026-10-09 定的头部钉位），其余两项回到 footer
@@ -258,8 +260,7 @@ export const MESSAGE_RAIL_CONFIG: MessageRailConfig = { enable: true }
 export const MESSAGE_META_CONFIG: MessageMetaConfig = {
   enable: true,
   items: ['duration', 'tokens', 'time'],
-  visibility: 'always',
-  hoverItems: ['time'],
+  visibility: 'hover',
 }
 
 /**
