@@ -49,7 +49,7 @@
 import { spawn, execFile } from 'child_process';
 import { logger } from './shared.js';
 import { engineLabel } from './agentEngines.js';
-import { buildExternalEngineEnv, resolveExternalModel } from './executorGateway.js';
+import { buildExternalEngineGateway } from './executorGateway.js';
 import {
   createToolCallTracker,
   EXECUTOR_LAUNCHERS,
@@ -150,29 +150,40 @@ export async function runExternalTurn({
   // 所以统一走 prompt 前缀 —— 一份实现喂五家，且不碰用户的仓库。
   const prompt = `${promptPrefix ? `${promptPrefix}\n\n---\n\n` : ''}${userMessage || ''}${attachBlock}`;
 
-  // 模型中心网关：claude + 网关可用时注入 ANTHROPIC_* env，dsh 注入 DEEPSEEK_*
-  // （见 executorGateway.js）。其它引擎 / 网关不可用 / 没传配置 → 空对象 → 保持老的三参数
-  // launcher 调用。
+  // 模型中心网关：已接入的引擎（claude / dsh / opencode / codex / codebuddy / pi）由
+  // executorGateway 统一生成网关描述（env + 模型名 + hub 地址 + key），交给 launcher
+  // 按各自的 CLI 约定落地；网关不可用 / 没传配置 / 未接入的引擎 → null → 保持老三参数调用。
+  const gateway = rawConfig ? buildExternalEngineGateway({ engine, rawConfig, model }) : null;
   const envOverlay = env && typeof env === 'object' && Object.keys(env).length > 0
     ? env
-    : (rawConfig ? buildExternalEngineEnv({ engine, rawConfig, model }) : {});
-  const hasGatewayEnv = Object.keys(envOverlay).length > 0;
-
-  // dsh 的模型名不在 env 里（headless 会读过期默认模型 deepseek-flash，hub 不认），
-  // 由 launcher 写 --patch overlay 指定；这里把解析后的 hub 模型名（m.model）交过去。
-  let gatewayModelName = '';
-  if (hasGatewayEnv && rawConfig) {
-    const resolved = resolveExternalModel(rawConfig, model);
-    gatewayModelName = typeof resolved?.model === 'string' ? resolved.model.trim() : '';
+    : (gateway ? gateway.env : {});
+  const images = (Array.isArray(filePaths) ? filePaths : [])
+    .filter(p => typeof p === 'string' && /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(p.trim()))
+    .map(p => p.trim());
+  let launchOptions = null;
+  if (gateway) {
+    launchOptions = {
+      env: envOverlay,
+      model: gateway.model,
+      provider: gateway.provider,
+      apiBase: gateway.apiBase,
+      apiKey: gateway.apiKey,
+      ...(images.length > 0 ? { images } : {}),
+    };
+  } else if (Object.keys(envOverlay).length > 0) {
+    // 兼容直接注入 env 的旧调用（没走 gateway 描述，也没有模型名/hub 地址）
+    launchOptions = {
+      env: envOverlay,
+      ...(images.length > 0 ? { images } : {}),
+    };
+  } else if (images.length > 0) {
+    launchOptions = { images };
   }
 
   let child;
   try {
-    const launchOpts = hasGatewayEnv
-      ? { env: envOverlay, ...(gatewayModelName ? { model: gatewayModelName } : {}) }
-      : null;
-    const launched = launchOpts
-      ? await launch(cwd, prompt, session.engineSessionId || '', launchOpts)
+    const launched = launchOptions
+      ? await launch(cwd, prompt, session.engineSessionId || '', launchOptions)
       : await launch(cwd, prompt, session.engineSessionId || '');
     child = launched?.child;
     if (!child) throw new Error('launcher 未返回子进程');
@@ -245,6 +256,12 @@ export async function runExternalTurn({
     const trimmed = line.trim();
     if (!trimmed) return;
     if (channel === 'stderr' || !trimmed.startsWith('{')) {
+      // Claude Code 2.1.x 对不在自家目录里的自选模型（如模型中心的 deepseek-*）
+      // 会往 stderr 打一行 [claude-code:unrecognized_model] {...} 告警。它不是
+      // 回复内容，直接混进正文会让每条消息开头多一截 JSON 噪音，这里丢掉。
+      if (trimmed.startsWith('[claude-code:unrecognized_model]')) return;
+      // codex 的 stdin 提示也是 stderr 噪音（每次执行打一行），不是回复内容
+      if (trimmed === 'Reading prompt from stdin...') return;
       // 非 JSON 行：原样贴出来（CLI 的告警 / 老版本输出都是这种）
       appendText(trimmed + '\n');
       return;

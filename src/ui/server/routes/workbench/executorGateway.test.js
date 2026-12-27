@@ -8,6 +8,10 @@ import {
   nodeSupportsUseSystemCa,
   appendNodeOption,
   buildExternalEngineEnv,
+  buildExternalEngineGateway,
+  buildOpencodeHubConfig,
+  resolveHubBaseUrl,
+  resolveHubApiBase,
   applyExternalEngineEnv,
 } from './executorGateway.js';
 
@@ -71,7 +75,7 @@ test('buildExternalEngineEnv:未指定模型时回落默认模型', () => {
   assert.equal(env.ANTHROPIC_MODEL, 'beta-model');
 });
 
-test('buildExternalEngineEnv:无网关 / 非 claude 引擎 → 空对象', () => {
+test('buildExternalEngineEnv:无网关 / 未接入的引擎 → 空对象', () => {
   assert.deepEqual(buildExternalEngineEnv({
     engine: 'claude',
     rawConfig: { ...RAW_CONFIG, modelHub: { enabled: false, url: 'https://hub.example', apiKey: '' } },
@@ -83,11 +87,62 @@ test('buildExternalEngineEnv:无网关 / 非 claude 引擎 → 空对象', () =>
     model: 'alpha-model',
   }), {});
   assert.deepEqual(buildExternalEngineEnv({
-    engine: 'opencode',
+    engine: 'qoder',
     rawConfig: RAW_CONFIG,
     model: 'alpha-model',
   }), {});
   assert.deepEqual(buildExternalEngineEnv({ engine: 'claude', rawConfig: null }), {});
+});
+
+test('resolveHubBaseUrl / resolveHubApiBase：优先 localUrl，OpenAI 面补 /v1', () => {
+  const withLocal = {
+    modelHub: { url: 'https://hub.example', localUrl: 'http://127.0.0.1:8790/', apiKey: 'ak' },
+  };
+  assert.equal(resolveHubBaseUrl(withLocal), 'http://127.0.0.1:8790');
+  assert.equal(resolveHubApiBase(withLocal), 'http://127.0.0.1:8790/v1');
+  assert.equal(resolveHubBaseUrl(RAW_CONFIG), 'https://hub.example');
+  assert.equal(resolveHubApiBase(RAW_CONFIG), 'https://hub.example/v1');
+
+  const env = buildExternalEngineEnv({ engine: 'claude', rawConfig: withLocal, model: 'alpha-model' });
+  assert.equal(env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:8790');
+});
+
+test('buildExternalEngineGateway：opencode 注入带附件能力的自定义 provider 配置', () => {
+  const gateway = buildExternalEngineGateway({
+    engine: 'opencode',
+    rawConfig: {
+      modelHub: { url: 'https://hub.example', localUrl: 'http://127.0.0.1:8790', apiKey: 'ak_test' },
+      models: [{ name: 'Alpha', model: 'alpha-model' }],
+    },
+    model: 'alpha-model',
+  });
+  assert.equal(gateway.model, 'alpha-model');
+  assert.equal(gateway.apiBase, 'http://127.0.0.1:8790/v1');
+  const cfg = JSON.parse(gateway.env.OPENCODE_CONFIG_CONTENT);
+  const model = cfg.provider.hub.models['alpha-model'];
+  assert.equal(model.attachment, true);
+  assert.deepEqual(model.modalities.input, ['text', 'image']);
+  assert.equal(cfg.provider.hub.options.baseURL, 'http://127.0.0.1:8790/v1');
+  assert.equal(cfg.model, 'hub/alpha-model');
+  assert.deepEqual(buildOpencodeHubConfig({ apiBase: 'x', apiKey: 'k', modelName: 'm' }).model, 'hub/m');
+});
+
+test('buildExternalEngineGateway：codebuddy / codex / pi 各自的 env', () => {
+  const cb = buildExternalEngineGateway({ engine: 'codebuddy', rawConfig: RAW_CONFIG, model: 'alpha-model' });
+  assert.equal(cb.env.CODEBUDDY_BASE_URL, 'https://hub.example/v1');
+  assert.equal(cb.env.CODEBUDDY_API_KEY, 'ak_test');
+  assert.equal(cb.env.CODEBUDDY_MODEL, undefined);
+
+  const codex = buildExternalEngineGateway({ engine: 'codex', rawConfig: RAW_CONFIG, model: 'alpha-model' });
+  assert.equal(codex.env.ZEN_GITSYNC_HUB_API_KEY, 'ak_test');
+  assert.equal(codex.apiBase, 'https://hub.example/v1');
+
+  const pi = buildExternalEngineGateway({ engine: 'pi', rawConfig: RAW_CONFIG, model: 'alpha-model' });
+  assert.deepEqual(pi.env, {});
+  assert.equal(pi.model, 'alpha-model');
+  assert.equal(pi.apiBase, 'https://hub.example/v1');
+
+  assert.equal(buildExternalEngineGateway({ engine: 'qoder', rawConfig: RAW_CONFIG, model: 'alpha-model' }), null);
 });
 
 test('applyExternalEngineEnv:注入 token 时删掉继承的 ANTHROPIC_API_KEY，且不修改原对象', () => {

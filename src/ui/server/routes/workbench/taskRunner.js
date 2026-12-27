@@ -83,7 +83,7 @@ import { MEMORY_DIR } from '../../../../paths.js';
 import { projectIndexFile } from '../../../../memory/store.js';
 import { ensureWorktree } from './worktreeOps.js';
 import { createCheckpoint } from './checkpointOps.js';
-import { applyExternalEngineEnv, buildExternalEngineEnv, resolveExternalModel } from './executorGateway.js';
+import { applyExternalEngineEnv, buildExternalEngineGateway, HUB_PROVIDER_ID } from './executorGateway.js';
 
 // ── 运行环境上下文的提供者 ────────────────────────────────────────────────
 // 为什么用注入而不是在这里直接读：拼这份上下文要「最近目录」（在 configManager 上），
@@ -349,11 +349,11 @@ function resolveOpencodeExe() {
  * 不存在的 C:\tmp\xxx，SystemPrompt 阶段直接抛
  * "FileSystem.realPath ... ENOENT"。删掉让它老老实实走 process.cwd()。
  */
-function buildOpencodeEnv() {
-  const env = { ...process.env, LANG: 'zh_CN.UTF-8' };
+function buildOpencodeEnv(overlay) {
+  const env = { ...process.env };
   delete env.PWD;
   delete env.OLDPWD;
-  return env;
+  return applyExternalEngineEnv({ ...env, LANG: 'zh_CN.UTF-8' }, overlay || {});
 }
 
 /**
@@ -365,29 +365,44 @@ function buildOpencodeEnv() {
  *   - --auto          自动批准未被显式拒绝的权限（对应 claude 的 bypassPermissions 档位）
  *   - --thinking      输出 reasoning 事件（对应 claude 的 thinking 块）
  *   - --session <id>  续接历史会话（对应 claude 的 --resume）
- *   - 不传 -m：模型跟随 opencode 自身配置的默认值（用户在 opencode 里配了什么就用什么）
+ *   - 未接模型中心时不传 -m：模型跟随 opencode 自身配置的默认值
+ *   - 接了模型中心时带 -m hub/<model>（provider 配置见 executorGateway 的
+ *     OPENCODE_CONFIG_CONTENT）；图片附件用 -f 直接挂到消息上
  *   - prompt 从 stdin 喂入：opencode run 无位置参数时读 stdin，顺带避开命令行长度上限
  */
-export function launchOpencodeRun(cwd, promptText, resumeSessionId) {
+export function buildOpencodeArgs(resumeSessionId, options = {}) {
+  const args = ['run', '--format', 'json', '--auto', '--thinking'];
+  if (resumeSessionId) {
+    args.push('--session', String(resumeSessionId));
+  }
+  const model = typeof options.model === 'string' ? options.model.trim() : '';
+  if (model) {
+    args.push('-m', `${HUB_PROVIDER_ID}/${model}`);
+  }
+  for (const file of Array.isArray(options.images) ? options.images : []) {
+    if (typeof file === 'string' && file.trim()) args.push('-f', file.trim());
+  }
+  return args;
+}
+
+export function launchOpencodeRun(cwd, promptText, resumeSessionId, options = {}) {
   return new Promise((resolve, reject) => {
-    const args = ['run', '--format', 'json', '--auto', '--thinking'];
-    if (resumeSessionId) {
-      args.push('--session', String(resumeSessionId));
-    }
+    const args = buildOpencodeArgs(resumeSessionId, options || {});
+    const env = buildOpencodeEnv(options && options.env);
     let child;
     if (process.platform === 'win32') {
       child = spawn(resolveOpencodeExe(), args, {
         cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        env: buildOpencodeEnv()
+        env
       });
     } else {
       child = spawn('opencode', args, {
         cwd,
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: buildOpencodeEnv()
+        env
       });
     }
     attachPromptStdin(child, promptText, resolve, reject);
@@ -452,31 +467,62 @@ function resolveCodexExe() {
  * 会被当正文贴进输出面板（实测一次执行能刷出上百行）；压到 error 档即可清干净，
  * 真正的报错走 stdout 的 JSON 事件流（error / turn.failed），信息不丢。
  */
-function buildCodexEnv() {
-  return { ...process.env, LANG: 'zh_CN.UTF-8', RUST_LOG: 'error' };
+function buildCodexEnv(overlay) {
+  return applyExternalEngineEnv({ ...process.env, LANG: 'zh_CN.UTF-8', RUST_LOG: 'error' }, overlay || {});
+}
+
+/**
+ * codex exec 的 spawn argv（导出供单测）。
+ * 接模型中心时用 -c 覆盖 model_provider（wire_api 只能是 responses；hub 提供 /v1/responses），
+ * API key 通过 env_key 指向 ZEN_GITSYNC_HUB_API_KEY，不出现在命令行里。
+ * 图片附件用 -i 挂到初始 prompt（view_image 对自定义模型可能不可用，-i 更稳）。
+ */
+export function buildCodexArgs(resumeSessionId, options = {}) {
+  const flags = ['--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox'];
+  const model = typeof options.model === 'string' ? options.model.trim() : '';
+  const apiBase = typeof options.apiBase === 'string' ? options.apiBase.trim().replace(/\/+$/, '') : '';
+  const extra = [];
+  if (model) {
+    extra.push('-m', model);
+    if (apiBase) {
+      extra.push(
+        '-c', `model_provider=${HUB_PROVIDER_ID}`,
+        '-c', `model_providers.${HUB_PROVIDER_ID}.name="AI Model Hub"`,
+        '-c', `model_providers.${HUB_PROVIDER_ID}.base_url=${JSON.stringify(apiBase)}`,
+        '-c', `model_providers.${HUB_PROVIDER_ID}.wire_api="responses"`,
+        '-c', `model_providers.${HUB_PROVIDER_ID}.env_key="ZEN_GITSYNC_HUB_API_KEY"`,
+        '-c', `model_providers.${HUB_PROVIDER_ID}.requires_openai_auth=false`
+      );
+    }
+  }
+  for (const file of Array.isArray(options.images) ? options.images : []) {
+    if (typeof file === 'string' && file.trim()) extra.push('-i', file.trim());
+  }
+  if (resumeSessionId) {
+    return ['exec', 'resume', ...flags, ...extra, String(resumeSessionId), '-'];
+  }
+  return ['exec', ...flags, ...extra, '-'];
 }
 
 /** spawn codex exec 跑一个 prompt，返回 { pid, child }（参数口径见上方注释）。 */
-export function launchCodexExec(cwd, promptText, resumeSessionId) {
+export function launchCodexExec(cwd, promptText, resumeSessionId, options = {}) {
   return new Promise((resolve, reject) => {
-    const flags = ['--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox'];
-    const args = resumeSessionId
-      ? ['exec', 'resume', ...flags, String(resumeSessionId), '-']
-      : ['exec', ...flags, '-'];
+    const args = buildCodexArgs(resumeSessionId, options || {});
+    const env = buildCodexEnv(options && options.env);
     let child;
     if (process.platform === 'win32') {
       child = spawn(resolveCodexExe(), args, {
         cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        env: buildCodexEnv()
+        env
       });
     } else {
       child = spawn('codex', args, {
         cwd,
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: buildCodexEnv()
+        env
       });
     }
     attachPromptStdin(child, promptText, resolve, reject);
@@ -627,7 +673,7 @@ const CODEBUDDY_DESKTOP_ENV_KEYS = Object.freeze([
  *     或 CODEBUDDY_FORCE_LITE_WB_BUNDLE 都会直接认证失败，2026-10-12 实测）。
  * （导出仅为回归测试可见：taskRunner.codebuddy.test.js 钉住剥/留两侧的边界）
  */
-export function buildCodebuddyEnv() {
+export function buildCodebuddyEnv(overlay) {
   const env = { ...process.env };
   const keep = new Set(CODEBUDDY_ENV_KEEP);
   for (const key of Object.keys(env)) {
@@ -640,7 +686,7 @@ export function buildCodebuddyEnv() {
   env.LANG = 'zh_CN.UTF-8';
   env.DISABLE_AUTOUPDATER = '1';
   env.CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS = '1';
-  return env;
+  return applyExternalEngineEnv(env, overlay || {});
 }
 
 /**
@@ -650,7 +696,7 @@ export function buildCodebuddyEnv() {
  * 口径见上方大注释。`--port 0` 是实测出来的必须项：CLI 自带引擎服务器占固定端口
  * 62443，与 WorkBuddy 桌面版冲突，0 让 OS 选空闲端口（并发任务互不打架）。
  */
-export function buildCodebuddyArgs(resumeSessionId) {
+export function buildCodebuddyArgs(resumeSessionId, options = {}) {
   const args = [];
   if (resumeSessionId) {
     args.push('--resume', String(resumeSessionId));
@@ -661,14 +707,19 @@ export function buildCodebuddyArgs(resumeSessionId) {
     '-y',
     '--port', '0'
   );
+  const model = typeof options.model === 'string' ? options.model.trim() : '';
+  if (model) {
+    args.push('--model', model);
+  }
   return args;
 }
 
 /** spawn codebuddy 跑一个 prompt（非交互），返回 { pid, child }（参数口径见上方注释）。 */
-export async function launchCodebuddyPrint(cwd, promptText, resumeSessionId) {
-  const args = buildCodebuddyArgs(resumeSessionId);
+export async function launchCodebuddyPrint(cwd, promptText, resumeSessionId, options = {}) {
+  const args = buildCodebuddyArgs(resumeSessionId, options || {});
   const { exe, prefixArgs } = resolveCodebuddyExe();
   const spawnArgs = [...prefixArgs, ...args];
+  const env = buildCodebuddyEnv(options && options.env);
   return new Promise((resolve, reject) => {
     let child;
     if (process.platform === 'win32') {
@@ -676,14 +727,14 @@ export async function launchCodebuddyPrint(cwd, promptText, resumeSessionId) {
         cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        env: buildCodebuddyEnv()
+        env
       });
     } else {
       child = spawn(exe, spawnArgs, {
         cwd,
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: buildCodebuddyEnv()
+        env
       });
     }
     attachPromptStdin(child, promptText, resolve, reject);
@@ -867,7 +918,7 @@ function resolvePiExe() {
  *     暴露父会话的过期元数据。pi 自己会给子进程设新值，剥掉不会缺东西。
  * （导出仅为回归测试可见：taskRunner.pi.test.js）
  */
-export function buildPiEnv() {
+export function buildPiEnv(overlay) {
   const env = { ...process.env };
   for (const key of ['PI_SESSION_ID', 'PI_SESSION_FILE', 'PI_CODING_AGENT', 'AI_AGENT']) {
     delete env[key];
@@ -875,7 +926,7 @@ export function buildPiEnv() {
   env.LANG = 'zh_CN.UTF-8';
   env.PI_SKIP_VERSION_CHECK = '1';
   env.PI_TELEMETRY = '0';
-  return env;
+  return applyExternalEngineEnv(env, overlay || {});
 }
 
 /**
@@ -885,10 +936,14 @@ export function buildPiEnv() {
  * 口径见上方大注释。`-a` 信任项目本地配置；`--session` 只在有续接 id 时传
  * （别传空串——空串会被当成"打开空 id"）。
  */
-export function buildPiArgs(resumeSessionId) {
+export function buildPiArgs(resumeSessionId, options = {}) {
   const args = [];
   if (resumeSessionId) {
     args.push('--session', String(resumeSessionId));
+  }
+  const model = typeof options.model === 'string' ? options.model.trim() : '';
+  if (model) {
+    args.push('--provider', HUB_PROVIDER_ID, '--model', model);
   }
   args.push(
     '--mode', 'json',
@@ -897,11 +952,79 @@ export function buildPiArgs(resumeSessionId) {
   return args;
 }
 
+/**
+ * pi 的 models.json 内容（模型中心自定义 provider）。
+ * input 必须声明 text+image：否则 pi 的 read 工具读图时不会把图片作为附件发给模型。
+ */
+export function buildPiModelsConfig({ apiBase, apiKey, modelName }) {
+  const model = String(modelName || '').trim();
+  return {
+    providers: {
+      [HUB_PROVIDER_ID]: {
+        name: 'AI Model Hub',
+        baseUrl: String(apiBase || '').trim(),
+        apiKey: String(apiKey || '').trim(),
+        api: 'openai-completions',
+        authHeader: true,
+        models: [
+          {
+            type: 'chat',
+            id: model,
+            name: model,
+            reasoning: true,
+            input: ['text', 'image'],
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+            contextWindow: 128000,
+            maxTokens: 16384,
+          },
+        ],
+      },
+    },
+  };
+}
+
+const piHubAgentDirCache = new Map(); // `${apiBase}\0${modelName}` -> 绝对目录
+
+/**
+ * 为模型中心准备一个隔离的 pi agent 目录（只放 models.json，不碰用户 ~/.pi）。
+ * 目录名按 apiBase + model 哈希：不同模型各自一份 models.json，并发会话不会互相覆盖；
+ * 同一模型换 key 只重写文件、目录不变（pi 的 --session 续聊文件还在）。
+ */
+function ensurePiHubAgentDir({ apiBase, apiKey, modelName }) {
+  const base = String(apiBase || '').trim();
+  const model = String(modelName || '').trim();
+  if (!base || !model) return '';
+  const key = `${base}\0${model}`;
+  let dir = piHubAgentDirCache.get(key);
+  if (!dir) {
+    const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 12);
+    dir = path.join(os.tmpdir(), `zen-pi-hub-${hash}`);
+    piHubAgentDirCache.set(key, dir);
+  }
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'models.json');
+    const body = JSON.stringify(buildPiModelsConfig({ apiBase: base, apiKey, modelName: model }), null, 2) + '\n';
+    let needWrite = true;
+    try { needWrite = fs.readFileSync(file, 'utf8') !== body; } catch { /* 不存在则写 */ }
+    if (needWrite) fs.writeFileSync(file, body, { encoding: 'utf8' });
+    return dir;
+  } catch {
+    return '';
+  }
+}
+
 /** spawn pi 跑一个 prompt（非交互），返回 { pid, child }（参数口径见上方注释）。 */
-export async function launchPiPrint(cwd, promptText, resumeSessionId) {
-  const args = buildPiArgs(resumeSessionId);
+export async function launchPiPrint(cwd, promptText, resumeSessionId, options = {}) {
+  const args = buildPiArgs(resumeSessionId, options || {});
   const { exe, prefixArgs } = resolvePiExe();
   const spawnArgs = [...prefixArgs, ...args];
+  const env = buildPiEnv(options && options.env);
+  const model = options && typeof options.model === 'string' ? options.model.trim() : '';
+  if (model && options.apiBase && options.apiKey) {
+    const dir = ensurePiHubAgentDir({ apiBase: options.apiBase, apiKey: options.apiKey, modelName: model });
+    if (dir) env.PI_CODING_AGENT_DIR = dir;
+  }
   return new Promise((resolve, reject) => {
     let child;
     if (process.platform === 'win32') {
@@ -909,14 +1032,14 @@ export async function launchPiPrint(cwd, promptText, resumeSessionId) {
         cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        env: buildPiEnv()
+        env
       });
     } else {
       child = spawn(exe, spawnArgs, {
         cwd,
         detached: true,
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: buildPiEnv()
+        env
       });
     }
     attachPromptStdin(child, promptText, resolve, reject);
@@ -2585,6 +2708,9 @@ export function createCodexEventHandler(job, appendOutput, appendThinking, toolC
         return;
       case 'error':
         // 非致命告警：原样贴出来让用户看得见，但不置 agentError —— 那会把告警变成任务失败
+        // 例外：走模型中心自定义模型时 codex 必报 "Model metadata ... not found" 的
+        // 降级告警（每次开头一坨噪音），与回复正文无关，丢弃。
+        if (item.severity === 'warning' && /Model metadata for .+ not found/i.test(String(item.message || ''))) return;
         if (item.message) appendOutput(`\n> [codex] ${item.message}\n`);
         return;
       case 'command_execution': {
@@ -2875,17 +3001,21 @@ export async function runSingleSubtask(task, sub, repoPath, branch, options) {
     // 已经长得该收了）。查无此人理论上不可能 —— normalizeTaskExecutor 刚夹过一遍。
     const launcher = EXECUTOR_LAUNCHERS[executor] || launchClaudeInNewWindow;
     // 模型中心网关：工作台任务没有指定模型时用默认模型（resolveExternalModel 回落）。
-    // claude 注入 ANTHROPIC_*；dsh 注入 DEEPSEEK_* 并把模型名交给 launcher 写 --patch。
-    // 其它执行器或网关不可用时保持老的三参数调用。
+    // 已接入的引擎（claude / dsh / opencode / codex / codebuddy / pi）统一由
+    // buildExternalEngineGateway 生成 env + 模型等启动参数；未接入或网关不可用时
+    // 保持老的三参数调用。
     let launcherOptions;
-    if ((executor === 'claude' || executor === 'dsh') && typeof executorGatewayProvider === 'function') {
+    if (typeof executorGatewayProvider === 'function') {
       try {
         const rawConfig = await executorGatewayProvider();
-        const resolved = resolveExternalModel(rawConfig, opts.model);
-        const modelName = typeof resolved?.model === 'string' ? resolved.model.trim() : '';
-        const env = buildExternalEngineEnv({ engine: executor, rawConfig, model: resolved });
-        if (Object.keys(env).length > 0) {
-          launcherOptions = { env, ...(modelName ? { model: modelName } : {}) };
+        const gateway = buildExternalEngineGateway({ engine: executor, rawConfig, model: opts.model });
+        if (gateway) {
+          launcherOptions = {
+            env: gateway.env,
+            model: gateway.model,
+            apiBase: gateway.apiBase,
+            apiKey: gateway.apiKey,
+          };
         }
       } catch (err) {
         logger.warn(`[workbench] 解析外部引擎网关配置失败，按旧环境启动(${executor}): ${err?.message || err}`);

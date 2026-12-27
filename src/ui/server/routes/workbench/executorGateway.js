@@ -19,6 +19,11 @@
 // 模型中心，并跑任意一个已同步进 config.models 的模型。
 // dsh（DeepSeek Harness）同理：llm-deepseek 适配器走同一套 Messages 协议，注入
 // DEEPSEEK_BASE_URL / DEEPSEEK_API_KEY 即可（模型名另由 launcher 的 --patch 指定）。
+// opencode / codebuddy / pi / codex 走模型中心的 OpenAI 兼容面 /v1：
+//   - opencode：OPENCODE_CONFIG_CONTENT 注入自定义 provider + 模型目录（声明 attachment）
+//   - codebuddy：CODEBUDDY_BASE_URL / CODEBUDDY_API_KEY + --model
+//   - pi：launcher 在隔离的 agent 目录写 models.json + --provider/--model
+//   - codex：-c 覆盖 model_provider + /v1/responses（hub 侧提供 Responses 兼容层）
 //
 // 三条硬约束：
 //   1. **不写用户的 ~/.claude 配置**（与 executorModels.js 同一条红线）——
@@ -34,6 +39,9 @@
 
 import { resolveModels } from '../../../../config.js';
 
+/** 在模型中心注册的自定义 provider id（各 CLI 的模型引用都写成 hub/<model>）。 */
+export const HUB_PROVIDER_ID = 'hub';
+
 /** 模型中心网关是否可用：只看 url 与 apiKey（不看 enabled，理由见文件头）。 */
 export function isModelHubAvailable(rawConfig) {
   const hub = rawConfig?.modelHub;
@@ -41,6 +49,29 @@ export function isModelHubAvailable(rawConfig) {
   const url = typeof hub.url === 'string' ? hub.url.trim() : '';
   const apiKey = typeof hub.apiKey === 'string' ? hub.apiKey.trim() : '';
   return Boolean(url && apiKey);
+}
+
+/**
+ * 模型中心对外的根地址：优先 modelHub.localUrl（本机回环 http://127.0.0.1:8790），
+ * 否则用公网 modelHub.url。本机用回环有两个原因：
+ *   1. codebuddy / codex 等自带的 CA 清单可能不认新根证书，走 https 会报
+ *      unable to get local issuer certificate；
+ *   2. 同一台机器上少绕一圈公网转发。回环只对外部 CLI 注入的 env/argv 生效，
+ *      不改变 g ai 内置链路读的 modelHub.url。
+ */
+export function resolveHubBaseUrl(rawConfig) {
+  const hub = rawConfig?.modelHub;
+  if (!hub || typeof hub !== 'object') return '';
+  const localUrl = typeof hub.localUrl === 'string' ? hub.localUrl.trim() : '';
+  const url = typeof hub.url === 'string' ? hub.url.trim() : '';
+  return (localUrl || url).replace(/\/+$/, '');
+}
+
+/** OpenAI 风格客户端（opencode / codebuddy / pi / codex）要带 /v1 的 baseURL。 */
+export function resolveHubApiBase(rawConfig) {
+  const base = resolveHubBaseUrl(rawConfig);
+  if (!base) return '';
+  return /\/v1$/i.test(base) ? base : `${base}/v1`;
 }
 
 function pickDefaultModel(models) {
@@ -118,12 +149,10 @@ export function appendNodeOption(current, option) {
  * 接新引擎只在这里加一项（并同步补单测）。
  */
 const EXTERNAL_ENGINE_ENV_BUILDERS = {
-  claude({ hub, modelName }) {
-    const baseUrl = String(hub.url || '').trim();
-    const apiKey = String(hub.apiKey || '').trim();
-    if (!baseUrl || !apiKey || !modelName) return {};
+  claude({ hubUrl, apiKey, modelName }) {
+    if (!hubUrl || !apiKey || !modelName) return {};
     return {
-      ANTHROPIC_BASE_URL: baseUrl,
+      ANTHROPIC_BASE_URL: hubUrl,
       ANTHROPIC_AUTH_TOKEN: apiKey,
       ANTHROPIC_MODEL: modelName,
       ANTHROPIC_SMALL_FAST_MODEL: modelName,
@@ -145,12 +174,10 @@ const EXTERNAL_ENGINE_ENV_BUILDERS = {
   //   - 私有 CA（如 https://ai.flowdash.cn 的私有证书链）Node 默认不信任，会报
   //     UNABLE_TO_GET_ISSUER_CERT_LOCALLY；node >= 22.15 支持 --use-system-ca，
   //     借 NODE_OPTIONS 传给 dsh 进程。只在真的注入网关时追加，且保留用户已有项。
-  dsh({ hub, modelName }) {
-    const baseUrl = String(hub.url || '').trim();
-    const apiKey = String(hub.apiKey || '').trim();
-    if (!baseUrl || !apiKey || !modelName) return {};
+  dsh({ hubUrl, apiKey, modelName }) {
+    if (!hubUrl || !apiKey || !modelName) return {};
     const env = {
-      DEEPSEEK_BASE_URL: baseUrl,
+      DEEPSEEK_BASE_URL: hubUrl,
       DEEPSEEK_API_KEY: apiKey,
     };
     if (nodeSupportsUseSystemCa()) {
@@ -158,9 +185,65 @@ const EXTERNAL_ENGINE_ENV_BUILDERS = {
     }
     return env;
   },
-  // 其它引擎（opencode / codex / codebuddy / pi / ...）暂原样不动，返回空对象；
-  // 后续接入时在对应引擎的 builder 里返回它自己的环境变量即可。
+  // opencode：用 OPENCODE_CONFIG_CONTENT 注入一份完整配置（自定义 provider + 模型目录）。
+  // 模型条目的 attachment 必须写 true（否则 read 工具会回「当前模型不支持图片输入」），
+  // modalities 也声明 text+image，与内置 g ai / dsh 同一口径。
+  opencode({ apiBase, apiKey, modelName }) {
+    if (!apiBase || !apiKey || !modelName) return {};
+    return {
+      OPENCODE_CONFIG_CONTENT: JSON.stringify(buildOpencodeHubConfig({ apiBase, apiKey, modelName })),
+    };
+  },
+  // codebuddy：headless 认证支持 CODEBUDDY_BASE_URL + CODEBUDDY_API_KEY；
+  // 模型名由 launcher 的 --model 指定（实测支持任意 hub 模型名）。
+  codebuddy({ apiBase, apiKey, modelName }) {
+    if (!apiBase || !apiKey || !modelName) return {};
+    return {
+      CODEBUDDY_BASE_URL: apiBase,
+      CODEBUDDY_API_KEY: apiKey,
+    };
+  },
+  // codex：provider 配置由 launcher 用 -c 覆盖；这里只把 API key 放进 env，
+  // 让 config 里的 env_key 能读到（key 不进命令行，避免出现在进程参数里）。
+  codex({ apiKey, modelName }) {
+    if (!apiKey || !modelName) return {};
+    return { ZEN_GITSYNC_HUB_API_KEY: apiKey };
+  },
+  // pi：provider 配置来自 launcher 生成的 models.json（agent dir 隔离），env 本身无需追加
+  pi({ apiKey, modelName }) {
+    if (!apiKey || !modelName) return {};
+    return {};
+  },
 };
+
+/**
+ * opencode 的自定义 provider 配置（写进 OPENCODE_CONFIG_CONTENT env，不落盘）。
+ * 导出供单测断言模型能力声明（attachment / modalities）。
+ */
+export function buildOpencodeHubConfig({ apiBase, apiKey, modelName }) {
+  const model = String(modelName || '').trim();
+  return {
+    $schema: 'https://opencode.ai/config.json',
+    model: `${HUB_PROVIDER_ID}/${model}`,
+    provider: {
+      [HUB_PROVIDER_ID]: {
+        npm: '@ai-sdk/openai-compatible',
+        name: 'AI Model Hub',
+        options: { baseURL: String(apiBase || '').trim(), apiKey: String(apiKey || '').trim() },
+        models: {
+          [model]: {
+            name: model,
+            attachment: true,
+            reasoning: true,
+            tool_call: true,
+            modalities: { input: ['text', 'image'], output: ['text'] },
+            limit: { context: 128000, output: 16384 },
+          },
+        },
+      },
+    },
+  };
+}
 
 /**
  * 构建要叠加到 spawn env 上的对象。
@@ -173,15 +256,41 @@ const EXTERNAL_ENGINE_ENV_BUILDERS = {
  * @returns {Record<string,string>}
  */
 export function buildExternalEngineEnv({ engine, rawConfig, model } = {}) {
+  const gateway = buildExternalEngineGateway({ engine, rawConfig, model });
+  return gateway ? gateway.env : {};
+}
+
+/**
+ * 外部引擎接模型中心所需的完整启动描述。
+ *
+ * 不只是 env：pi 需要把 hub 地址/key/模型写进隔离目录下的 models.json，codex 需要把
+ * base_url 放进 -c 覆盖参数，所以统一返回 { engine, env, model, hubUrl, apiBase,
+ * apiKey, provider }；调用方（runExternalTurn / workbench）把它当 launcher 的第 4 个
+ * 参数传下去。网关不可用 / 引擎尚未接入时返回 null（保持老三参数调用）。
+ */
+export function buildExternalEngineGateway({ engine, rawConfig, model } = {}) {
   const builder = Object.prototype.hasOwnProperty.call(EXTERNAL_ENGINE_ENV_BUILDERS, engine)
     ? EXTERNAL_ENGINE_ENV_BUILDERS[engine]
     : null;
-  if (!builder) return {};
-  if (!isModelHubAvailable(rawConfig)) return {};
+  if (!builder) return null;
+  if (!isModelHubAvailable(rawConfig)) return null;
   const resolved = resolveExternalModel(rawConfig, model);
   const modelName = typeof resolved?.model === 'string' ? resolved.model.trim() : '';
-  if (!modelName) return {};
-  return builder({ hub: rawConfig.modelHub, modelName });
+  if (!modelName) return null;
+  const hubUrl = resolveHubBaseUrl(rawConfig);
+  const apiBase = resolveHubApiBase(rawConfig);
+  const apiKey = String(rawConfig.modelHub.apiKey || '').trim();
+  if (!hubUrl || !apiBase || !apiKey) return null;
+  const env = builder({ hubUrl, apiBase, apiKey, modelName });
+  return {
+    engine,
+    provider: HUB_PROVIDER_ID,
+    model: modelName,
+    hubUrl,
+    apiBase,
+    apiKey,
+    env: env && typeof env === 'object' ? env : {},
+  };
 }
 
 /**

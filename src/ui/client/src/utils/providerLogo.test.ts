@@ -87,9 +87,11 @@ describe('providerLogoUrl', () => {
     expect(decodeURIComponent(light)).toContain('#26251E')
   })
 
-  test('Agnes：国际版用官方蓝色标，国内版按主题出黑色 / 反色', () => {
-    expect(providerLogoUrl('agnes', 'dark')).toBe('https://www.agnes-ai.com/images/logo-icon.png')
-    expect(providerLogoUrl('agnes', 'light')).toBe('https://www.agnes-ai.com/images/logo-icon.png')
+  test('Agnes：国际版用内联蓝色标（官网图在本机不可达），国内版按主题出黑色 / 反色', () => {
+    const darkAgnes = providerLogoUrl('agnes', 'dark')
+    const lightAgnes = providerLogoUrl('agnes', 'light')
+    expect(darkAgnes.startsWith('data:image/png;base64,')).toBe(true)
+    expect(lightAgnes).toBe(darkAgnes)
 
     // 国内版黑标：浅色主题原图、深色主题反色版，两张都是内联 PNG 且内容不同
     const dark = providerLogoUrl('agnes-cn', 'dark')
@@ -110,9 +112,14 @@ describe('providerLogoUrlForBaseURL', () => {
 })
 
 describe('providerIconName 的本机端点', () => {
-  test('WorkBuddy 本地桥没有官方标 → 留空，不当成 Ollama', () => {
-    expect(providerIconName('http://127.0.0.1:39320/v1')).toBe('')
+  test('WorkBuddy 本地桥用官方 workbuddy-color 标，不误套成 Ollama', () => {
+    expect(providerIconName('http://127.0.0.1:39320/v1')).toBe('workbuddy-color')
+    expect(providerIconName('http://localhost:39320/v1')).toBe('workbuddy-color')
+    expect(providerLogoUrlForBaseURL('http://127.0.0.1:39320/v1', 'light')).toContain(
+      '/dark/workbuddy-color.png'
+    )
     expect(providerIconName('http://localhost:11434/v1')).toBe('ollama')
+    expect(providerIconName('http://127.0.0.1:8080/v1')).toBe('')
   })
 })
 

@@ -1286,10 +1286,26 @@ export function defaultModelHubConfig() {
   return {
     enabled: false,
     url: DEFAULT_MODEL_HUB_URL,
+    // 可选的本机回环地址（如 http://127.0.0.1:8790）：外部 CLI 引擎走它可绕开
+    // TLS 根证书兼容问题并少绕公网转发；留空时外部引擎沿用 url。
+    localUrl: '',
     apiKey: '',
     lastSyncAt: '',
     lastSyncResult: '',
   };
+}
+
+function normalizeOptionalModelHubUrl(raw) {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return '';
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return '';
+  try {
+    const url = new URL(text);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
 }
 
 /** 把磁盘上 / 调用方给的对象归一成固定形状，脏字段丢掉。非法地址回落默认。 */
@@ -1300,6 +1316,7 @@ export function normalizeModelHubConfig(value) {
   return {
     enabled: value.enabled === true,
     url: normalizeModelHubUrl(value.url) || base.url,
+    localUrl: normalizeOptionalModelHubUrl(value.localUrl),
     apiKey: str(value.apiKey, 512),
     lastSyncAt: str(value.lastSyncAt, 64),
     lastSyncResult: str(value.lastSyncResult, 500),

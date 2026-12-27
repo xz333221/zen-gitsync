@@ -724,6 +724,7 @@ test('loadConfig / saveConfig: modelHub 默认值、规范化、保留未知字�
   assert.deepEqual(cfg.modelHub, {
     enabled: false,
     url: 'https://ai.flowdash.cn',
+    localUrl: '',
     apiKey: '',
     lastSyncAt: '',
     lastSyncResult: '',
@@ -745,6 +746,7 @@ test('loadConfig / saveConfig: modelHub 默认值、规范化、保留未知字�
   assert.deepEqual(raw.modelHub, {
     enabled: true,
     url: 'https://ai.flowdash.cn/foo',
+    localUrl: '',
     apiKey: 'ak_secret',
     lastSyncAt: '2026-12-26T00:00:00.000Z',
     lastSyncResult: '同步成功',
@@ -760,4 +762,6 @@ test('loadConfig / saveConfig: modelHub 默认值、规范化、保留未知字�
   assert.equal(configMod.normalizeModelHubUrl('ftp://x.example'), null)
   assert.deepEqual(configMod.normalizeModelHubConfig('bad'), configMod.defaultModelHubConfig())
   assert.equal(configMod.normalizeModelHubConfig({ url: 'ftp://x.example' }).url, 'https://ai.flowdash.cn')
+  assert.equal(configMod.normalizeModelHubConfig({ localUrl: 'http://127.0.0.1:8790/' }).localUrl, 'http://127.0.0.1:8790')
+  assert.equal(configMod.normalizeModelHubConfig({ localUrl: 'ftp://x.example' }).localUrl, '')
 })

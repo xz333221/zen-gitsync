@@ -924,6 +924,7 @@ defineExpose({
           <template #label="{ label, value }">
             <span class="agent-model-option agent-model-option--selected">
               <img v-if="modelOptionLogo(value)" class="agent-model-logo" :src="modelOptionLogo(value)" alt="" />
+              <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(label || '?').slice(0, 1).toUpperCase() }}</span>
               <span class="agent-model-label">{{ label }}</span>
             </span>
           </template>
@@ -935,6 +936,7 @@ defineExpose({
           >
             <span class="agent-model-option">
               <img v-if="opt.logo" class="agent-model-logo" :src="opt.logo" alt="" />
+              <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(opt.label || '?').slice(0, 1).toUpperCase() }}</span>
               <span class="agent-model-label">{{ opt.label }}</span>
               <span v-if="opt.provider" class="agent-model-provider">{{ opt.provider }}</span>
             </span>
@@ -1263,6 +1265,18 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   flex: none;
   border-radius: 3px;
   object-fit: contain;
+}
+/* 供应商图标缺省（认不出的服务商 / 图片加载失败）时占住同一格，避免文字比别的行靠左 */
+.agent-model-logo--fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 1px solid var(--border-color);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text-meta);
 }
 .agent-model-label {
   min-width: 0;
