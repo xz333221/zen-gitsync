@@ -2175,6 +2175,9 @@ export default {
   '@WORKBENCH:暂无内容可复制': 'Nothing to copy',
   // ── Execution log manager ──
   '@WORKBENCH:任务执行器': 'Task Executor',
+  '@WORKBENCH:模型': 'Model',
+  '@WORKBENCH:默认模型': 'Default model',
+  '@WORKBENCH:本次派发使用的模型（不选则用模型中心默认模型）': 'Model for this dispatch (defaults to the model hub default when unset)',
   '@WORKBENCH:本次派发使用的执行器（与执行按钮的临时切换共用）': "Executor for this dispatch (shared with the run button's quick switch)",
   '@WORKBENCH:执行日志': 'Execution Logs',
   '@WORKBENCH:清空执行': 'Clear Execution',

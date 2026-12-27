@@ -217,6 +217,8 @@ export async function runDispatchTask({ dispatch, payload, defaults, onDispatche
       executor: defaults.forceExecutor
         ? defaults.executor
         : (payload.executor || defaults.executor),
+      // 模型：工具显式给了才透传（非空字符串），没给 = 不传，由派发器按默认模型处理
+      model: typeof payload.model === 'string' && payload.model.trim() ? payload.model.trim() : undefined,
     });
 
     const project = result.target?.name || result.target?.path?.split(/[\\/]/).filter(Boolean).pop() || '';

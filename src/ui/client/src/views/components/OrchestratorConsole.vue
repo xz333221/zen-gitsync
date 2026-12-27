@@ -29,7 +29,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { $t } from '@/lang/static'
-import { Send as Promotion, Expand, PanelLeftClose as Fold, RotateCw as Refresh, ArrowDown, ArrowRight, MapPin as LocationInformation, TriangleAlert as Warning } from 'kubai-icons-vue/line'
+import { Send as Promotion, Expand, PanelLeftClose as Fold, RotateCw as Refresh, ArrowDown, ArrowRight, Check, MapPin as LocationInformation, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import type {
   Attachment,
   ProgressReport,
@@ -54,6 +54,7 @@ import TaskExecutorPicker from '@/components/TaskExecutorPicker.vue'
 import { useWorkbenchAttachments, type AttachmentTarget } from '@/composables/useWorkbenchAttachments'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import { useThemeObserver } from '@/composables/useThemeObserver'
+import { useConfigStore } from '@/stores/configStore'
 import { APP_MARKDOWN_THEME } from '@/utils/markdownTheme'
 import type { TaskExecutorId } from '@/utils/taskExecutor'
 
@@ -128,6 +129,8 @@ const emit = defineEmits<{
     useDefaultPrompt: boolean
     /** 本次派发用的执行器（claude | opencode），覆盖设置里的默认值 */
     executor: TaskExecutorId
+    /** 本次派发用的模型（模型中心 m.model）；空串 = 不指定，由服务端回落默认模型 */
+    model: string
     /**
      * 本次派发是否把图片先转成文字描述。
      *
@@ -158,6 +161,40 @@ const useDefaultPrompt = ref(true)
 // 与工作台执行按钮、看板卡片「执行」共用同一份选择（config.json 的 ui.lastTaskExecutor），
 // 任何一处切了另外两处立刻跟手 —— 连"换个端口重开还在"也一起做到了（见 composable 头注释）。
 const { active: selectedExecutor, hasAnyExecutor } = useTaskExecutorSelection()
+
+// ── 模型（模型中心可用时）───────────────────────────────────────────────
+// 只有接了模型中心才出现（modelHubAvailable）：没有网关时各个 CLI 自己管模型，
+// 这里选什么都没人接。值用 m.model（与 config.models 同一口径），显示 m.name || m.model。
+// 不选（空串）= 不传 model，服务端回落默认模型 —— 与改造前行为完全一致。
+const configStore = useConfigStore()
+const modelOptions = computed(() => {
+  const seen = new Set<string>()
+  const out: { value: string; label: string }[] = []
+  for (const m of (configStore.models || []) as any[]) {
+    const value = String(m?.model || '').trim()
+    if (!value || seen.has(value)) continue
+    seen.add(value)
+    out.push({ value, label: String(m?.name || value) })
+  }
+  return out
+})
+const showModelPicker = computed(() =>
+  configStore.modelHubAvailable === true && modelOptions.value.length > 0
+)
+const selectedModel = ref('')
+const selectedModelLabel = computed(() => {
+  if (!selectedModel.value) return $t('@WORKBENCH:默认模型')
+  return modelOptions.value.find(o => o.value === selectedModel.value)?.label || selectedModel.value
+})
+// 模型列表刷新后原先选的那条可能已经不在了 → 回到默认，不把一个不存在的值带进 payload
+watch(modelOptions, (opts) => {
+  if (selectedModel.value && !opts.some(o => o.value === selectedModel.value)) {
+    selectedModel.value = ''
+  }
+})
+function chooseModel(value: string) {
+  selectedModel.value = typeof value === 'string' ? value : ''
+}
 
 // ── 附件 ────────────────────────────────────────────────────────────────
 // 派发这一刻任务还不存在，没有 task/sub 可挂 → 先落服务端的暂存区
@@ -305,6 +342,7 @@ function send() {
     projectPath: props.selectedProject ? props.selectedProject.path : '',
     useDefaultPrompt: useDefaultPrompt.value,
     executor: selectedExecutor.value,
+    model: selectedModel.value,
     imageText: imageTextOn.value,
   })
   // ⚠️ 这里**不清空** draft。
@@ -1162,6 +1200,38 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
           <TaskExecutorPicker
             :title="$t('@WORKBENCH:本次派发使用的执行器（与执行按钮的临时切换共用）')"
           />
+          <!-- 模型：只有模型中心网关可用时才出现（没有网关各 CLI 自己管模型）。
+               样式与旁边的执行器 pill 同一套刻度；第一项「默认模型」= 空值 = 服务端默认 -->
+          <template v-if="showModelPicker">
+            <span class="oc__foot-label">{{ $t('@WORKBENCH:模型') }}</span>
+            <el-dropdown trigger="click" class="oc__model" @command="chooseModel">
+              <button
+                type="button"
+                class="oc__model-btn"
+                :title="$t('@WORKBENCH:本次派发使用的模型（不选则用模型中心默认模型）')"
+                :aria-label="$t('@WORKBENCH:模型')"
+              >
+                <span class="oc__model-name">{{ selectedModelLabel }}</span>
+                <el-icon class="oc__model-caret"><ArrowDown /></el-icon>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="">
+                    <span class="oc__model-item">
+                      <span class="oc__model-item-name">{{ $t('@WORKBENCH:默认模型') }}</span>
+                      <el-icon v-if="!selectedModel" class="oc__model-check"><Check /></el-icon>
+                    </span>
+                  </el-dropdown-item>
+                  <el-dropdown-item v-for="opt in modelOptions" :key="opt.value" :command="opt.value">
+                    <span class="oc__model-item">
+                      <span class="oc__model-item-name">{{ opt.label }}</span>
+                      <el-icon v-if="selectedModel === opt.value" class="oc__model-check"><Check /></el-icon>
+                    </span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </template>
           <button type="button" class="oc__send" :disabled="!canSend" @click="send">
             <el-icon class="oc__send-icon"><Promotion /></el-icon>
             <span>{{ dispatching ? $t('@WORKBENCH:派发中…') : $t('@WORKBENCH:派发') }}</span>
@@ -1973,6 +2043,46 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   border-color: var(--input-border-hover);
 }
 .oc__dispatch :deep(.tep__btn:focus-visible) { box-shadow: var(--focus-ring-soft); }
+/* 模型下拉：与旁边执行器 pill 同一套刻度（26px 高 / 同边框同底色），不另起卡片容器 */
+.oc__model { vertical-align: middle; }
+.oc__model-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  max-width: 120px;
+  padding: 0 9px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-md);
+  background: var(--input-bg);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-family: inherit;
+  cursor: pointer;
+  transition: color var(--transition-fast) var(--ease-custom),
+              border-color var(--transition-fast) var(--ease-custom);
+}
+.oc__model-btn:hover,
+.oc__model-btn:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--input-border-hover);
+}
+.oc__model-btn:focus-visible { outline: none; box-shadow: var(--focus-ring-soft); }
+.oc__model-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.oc__model-caret { font-size: var(--font-size-xs); opacity: 0.7; flex-shrink: 0; }
+.oc__model-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 132px;
+}
+.oc__model-item-name { flex: 1; }
+.oc__model-check { color: var(--color-primary); font-size: var(--font-size-sm); }
 /* 派发是这一栏的主动作：28px 高，和附件 / 执行器控件同一视觉档，
    但用主色渐变与阴影把「提交」和「配置」区分开。 */
 .oc__send {
@@ -2021,6 +2131,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   .oc__dispatch { display: contents; }
   .oc__send { order: 2; margin-left: auto; margin-right: 48px; }
   .oc__foot-label,
+  .oc__model,
   .oc__dispatch :deep(.tep) { order: 3; }
   .oc__options { order: 4; }
 }

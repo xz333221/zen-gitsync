@@ -99,3 +99,23 @@ describe('useOrchestrator → 工作台角标', () => {
     expect(store.runningCount).toBe(0)
   })
 })
+
+describe('useOrchestrator.dispatch → model 透传', () => {
+  beforeEach(() => {
+    createTestPinia()
+    vi.unstubAllGlobals()
+  })
+
+  test('选了模型：请求体带 model；空串 / 未传：请求体不带这个键', async () => {
+    const fetchMock = stubFetch({ success: true, task: { id: 't1' }, ran: false })
+    const orch = useOrchestrator()
+
+    await orch.dispatch({ text: '用指定模型', model: 'gpt-one' })
+    const body1 = JSON.parse(String(fetchMock.mock.calls[0][1].body))
+    expect(body1.model).toBe('gpt-one')
+
+    await orch.dispatch({ text: '默认模型', model: '' })
+    const body2 = JSON.parse(String(fetchMock.mock.calls[2][1].body))
+    expect(Object.prototype.hasOwnProperty.call(body2, 'model')).toBe(false)
+  })
+})

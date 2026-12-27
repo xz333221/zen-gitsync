@@ -460,6 +460,10 @@ export const TOOL_DEFINITIONS = [
             type: 'boolean',
             description: '默认 true = 附加编排台配置的预设提示词（全局 + 落点项目级）；false = 这条任务不带。',
           },
+          model: {
+            type: 'string',
+            description: '模型中心配置的模型名；不传用默认模型。只在模型中心可用时生效，',
+          },
         },
         required: ['text'],
       },
@@ -1550,6 +1554,9 @@ async function toolDispatchTask(args, ctx) {
   }
   if (typeof args.executor === 'string' && args.executor.trim()) {
     payload.executor = args.executor.trim()
+  }
+  if (typeof args.model === 'string' && args.model.trim()) {
+    payload.model = args.model.trim()
   }
   // 只有显式 false 才改变默认：省略 = 跟随控制台的默认行为
   if (args.auto_run === false) payload.autoRun = false

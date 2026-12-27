@@ -482,6 +482,8 @@ export function registerWorkbenchRoutes({
     res.json({ success: true, message: '已开始执行任务' });
     runSingleSubtask(task, virtualSub, repoPath, '', {
       executor,
+      // 任务自己的模型（派发时写下来的模型中心 m.model）；没指定 = 不传，回落默认模型
+      model: typeof task.model === 'string' && task.model.trim() ? task.model.trim() : undefined,
       // worktree 三态:任务拨到开 = true,拨到关 = false,没拨过 = 'auto'
       // (auto 由 taskRunner 兜底:git 仓库进 worktree,不是就静默退回主工作区)
       // 全局总开关(worktreeIsolation,默认开)关掉时一律 false —— 任务开关失效
@@ -841,6 +843,8 @@ export function registerWorkbenchRoutes({
     runSingleSubtask(task, virtualSub, repoPath, '', {
       resumeSessionId: prevJob.claudeSessionId,
       executor: normalizeTaskExecutor(prevJob.agent),
+      // 续接沿用同一任务的模型（与执行任务那条路同口径）；没指定则回落默认模型
+      model: typeof task.model === 'string' && task.model.trim() ? task.model.trim() : undefined,
       worktree: taskWorktreeOn
     })
       .catch(err => {
@@ -2132,7 +2136,7 @@ export function registerWorkbenchRoutes({
 
   /**
    * 派发一条指令。
-   * body: { text, projectPath?, autoRun?, useDefaultPrompt?, executor?, imageText?, attachments? }
+   * body: { text, projectPath?, autoRun?, useDefaultPrompt?, executor?, model?, imageText?, attachments? }
    *   - projectPath 缺省 -> 交给 targetResolver 判断落到哪个项目（显式指定 > 指令里点名
    *     > 主 Agent 判断 > 应用当前项目）。用户不必先选项目，落点会如实记进指令流水
    *   - autoRun 默认 true；false = 只建任务不执行
@@ -2150,6 +2154,7 @@ export function registerWorkbenchRoutes({
       autoRun: req.body?.autoRun,
       useDefaultPrompt: req.body?.useDefaultPrompt,
       executor: req.body?.executor,
+      model: req.body?.model,
       imageText: req.body?.imageText,
       attachments: req.body?.attachments,
       // 外部引擎经 MCP 派发时带上来源会话 id → 任务跑完 dispatchWatch 唤醒该会话汇报

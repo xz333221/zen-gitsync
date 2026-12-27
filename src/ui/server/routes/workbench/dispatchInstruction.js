@@ -101,6 +101,8 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
    * @param {boolean} [payload.autoRun]          默认 true；false = 只建任务不执行
    * @param {boolean} [payload.useDefaultPrompt] 默认 true；false = 本次不附加预设提示词
    * @param {string} [payload.executor]          claude | opencode | codex | codebuddy | pi | codearts | qoder | mcode | dsh；缺省走配置默认
+   * @param {string} [payload.model]             模型中心里配置的模型名（m.model）；不传 / 空 =
+   *        不写这个字段，执行时回落默认模型。传了但不在已配置模型列表里也当没指定。
    * @param {boolean} [payload.imageText]        本次派发是否把图片先转成文字描述。
    *        不传 = 不记（执行时按执行器兜底：codearts 开、别家关，见 taskRunner 的
    *        shouldDescribeImages）。显式传 true/false 会记在任务上，重跑沿用。
@@ -190,6 +192,22 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
     // 两份实现分叉的表现是"不报错，只是其中一条路建出来的任务丢了附件"。
     const attachments = await claimStagedAttachments(payload.attachments, taskId, now);
 
+    // 模型：只认模型中心已配置列表里的 m.model。非法 / 空一律当没指定 ——
+    // 不落盘、不报错（调用方写错了模型名不该让整条任务派不出去），执行时回落默认模型。
+    // 取值必须走 resolveModels（内置默认模型不落盘，直读 raw.models 会误判为未配置）。
+    let model = '';
+    const requestedModel = typeof payload.model === 'string' ? payload.model.trim() : '';
+    if (requestedModel && configManager && typeof configManager.readRawConfigFile === 'function') {
+      try {
+        const rawConfig = await configManager.readRawConfigFile();
+        const hit = resolveModels(rawConfig).find(m => m && m.model === requestedModel);
+        if (hit) model = requestedModel;
+        else logger.warn(`[workbench] 派发指定的模型不在模型中心配置列表中，按默认模型处理: ${requestedModel}`);
+      } catch (err) {
+        logger.warn('[workbench] 派发时校验模型失败，按默认模型处理:', err?.message || err);
+      }
+    }
+
     const task = {
       id: taskId,
       // 标题取指令首行并截断：看板卡片只占一行，整段指令塞进标题会把卡片撑爆
@@ -216,6 +234,8 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
     if (typeof payload.imageText === 'boolean') {
       task.imageText = payload.imageText;
     }
+    // 模型：没指定就不写字段（= 执行时回落默认模型），不写空字符串
+    if (model) task.model = model;
     tasks.push(task);
     await writeJson(TASKS_FILE, { tasks });
 
@@ -253,14 +273,17 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
       };
       // 派发入口可以显式指定执行器；不传则按优先级链 / 全局默认解析（resolveExecutor）
       executor = await resolveExecutor(payload.executor, configManager, { probe: executorProbe });
-      launch(task, virtualSub, targetPath, '', {
+      const launchOpts = {
         executor,
         // worktree 三态与 POST /tasks/:id/run 同口径:auto = git 仓库自动进隔离;
         // 全局总开关(worktreeIsolation,默认开)关掉时一律 false —— 任务开关失效
         worktree: (await worktreeIsolationEnabled(configManager))
           ? (task.worktree === false ? false : (task.worktree === true ? true : 'auto'))
           : false,
-      }).catch(err => {
+      };
+      // 只指定了模型才带这个键 —— 没指定时保持改造前 opts 的形状，不多挂一个 undefined
+      if (task.model) launchOpts.model = task.model;
+      launch(task, virtualSub, targetPath, '', launchOpts).catch(err => {
         publish('task:error', { taskId: task.id, error: err.message });
       });
       // 唤醒登记：调用方（外部引擎经 MCP workbench_dispatch）带了来源会话 id 时，

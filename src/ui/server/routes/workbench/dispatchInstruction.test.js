@@ -166,6 +166,41 @@ test('autoRun=true：交给执行入口，执行器按参数 > 配置默认解�
   assert.equal(noCfgResult.executor, 'claude', '配置读不出来时回落 claude，而不是派发失败');
 });
 
+test('model：合法模型写进 task 并进 launch opts；不传 / 非法值不写字段', async () => {
+  const models = [{ id: 'm1', name: 'Model One', model: 'gpt-one', baseURL: 'https://x', apiKey: 'k' }];
+  const { dispatchInstruction } = makeDispatcher({
+    configManager: { readRawConfigFile: async () => ({ models }) },
+  });
+
+  // 合法模型：写进 task.model，launch opts 也带上
+  const withModel = await dispatchInstruction({ text: '指定模型', autoRun: true, executor: 'opencode', model: 'gpt-one' });
+  assert.equal(withModel.task.model, 'gpt-one');
+  {
+    const [, , , , opts] = launched[launched.length - 1];
+    assert.equal(opts.model, 'gpt-one');
+    assert.equal(opts.executor, 'opencode');
+  }
+  const saved = (await readTasks()).find(t => t.id === withModel.task.id);
+  assert.equal(saved.model, 'gpt-one');
+
+  // 不传：不写字段（不是空串），opts 里也不带 model 键
+  const without = await dispatchInstruction({ text: '不指定模型', autoRun: true });
+  assert.equal(Object.prototype.hasOwnProperty.call(without.task, 'model'), false);
+  const [, , , , noOpts] = launched[launched.length - 1];
+  assert.equal(Object.prototype.hasOwnProperty.call(noOpts, 'model'), false);
+
+  // 空串：同样当没指定
+  const empty = await dispatchInstruction({ text: '空模型', autoRun: false, model: '   ' });
+  assert.equal(Object.prototype.hasOwnProperty.call(empty.task, 'model'), false);
+
+  // 非法值：不落盘、不报错，launch 也退回未指定
+  const bad = await dispatchInstruction({ text: '非法模型', autoRun: true, model: 'not-configured' });
+  assert.equal(bad.ran, true);
+  assert.equal(Object.prototype.hasOwnProperty.call(bad.task, 'model'), false);
+  const [, , , , badOpts] = launched[launched.length - 1];
+  assert.equal(Object.prototype.hasOwnProperty.call(badOpts, 'model'), false);
+});
+
 test('worktree 全局总开关关闭：派发执行不进隔离（auto 任务也直接落主工作区）', async () => {
   // 总开关在 config.json 的 worktreeIsolation（默认开）；关闭后任务上的三态开关失效
   const { dispatchInstruction } = makeDispatcher({

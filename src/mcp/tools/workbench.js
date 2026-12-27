@@ -290,6 +290,7 @@ export const workbenchTools = [
         text: { type: 'string', description: '要派给那个项目的 agent 的完整指令' },
         project_path: { type: 'string', description: '派到哪个项目目录(必须是已登记项目),不传则用控制台的默认目标' },
         executor: { type: 'string', description: '可选,显式指定执行器(claude / opencode / codex / codebuddy / pi / codearts / qoder / mcode / dsh);不传则按设置里的派发优先级链挑已安装的,再回落默认执行器' },
+        model: { type: 'string', description: '可选,模型中心配置的模型名;不传用默认模型' },
         auto_run: { type: 'boolean', description: '是否建完就立刻执行,默认跟随控制台设置' },
         use_default_prompt: { type: 'boolean', description: '是否拼上项目预设提示词,默认跟随控制台设置' },
         session_id: { type: 'string', description: '可选:来源会话 id(在 zen-gitsync 智能体会话里调用时传入;提示词里会给)。任务跑完会把结果通知回这条会话并唤醒它汇报' },
@@ -308,6 +309,7 @@ export const workbenchTools = [
       const body = { text };
       if (asString(args?.project_path)) body.projectPath = asString(args.project_path);
       if (asString(args?.executor)) body.executor = asString(args.executor);
+      if (asString(args?.model)) body.model = asString(args.model);
       // 与 tools.js 的 toolDispatchTask 同一口径:只有显式 false 才改变默认
       if (args?.auto_run === false) body.autoRun = false;
       if (args?.use_default_prompt === false) body.useDefaultPrompt = false;

@@ -404,6 +404,18 @@ test('dispatch_task schema 要求 text，并声明三条可选口径', async () 
   assert.ok(definition.function.parameters.properties.project_path)
   assert.ok(definition.function.parameters.properties.auto_run)
   assert.ok(definition.function.parameters.properties.use_default_prompt)
+  assert.ok(definition.function.parameters.properties.model)
+})
+
+test('dispatch_task 透传 model（有值才带，空白不带）', async () => {
+  const seen = []
+  const withDispatch = { ...ctx, dispatchTask: async payload => { seen.push(payload); return '已派发' } }
+
+  await executeTool('dispatch_task', { text: '用指定模型', model: ' gpt-one ' }, withDispatch)
+  assert.deepEqual(seen[0], { text: '用指定模型', model: 'gpt-one' })
+
+  await executeTool('dispatch_task', { text: '空白模型', model: '   ' }, withDispatch)
+  assert.deepEqual(seen[1], { text: '空白模型' })
 })
 
 test('dispatch_task 把参数映射成派发 payload：省略 = 保持服务端默认', async () => {
