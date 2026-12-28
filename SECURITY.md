@@ -32,3 +32,10 @@ So: **anything that lets another web page, or another host on the network, reach
 API without authentication is a vulnerability** and we want to hear about it. A local
 process running as the same user reading its own files, or someone who already has
 access to the machine, is out of scope.
+
+## Acknowledgements
+
+- **F1Security Team HLML (@HLMLSAMDO)** — reported that `Origin: null` was accepted by
+  the origin guard, so a sandboxed iframe on any web site could reach `exec_interactive`
+  (CWE-346 / CWE-1385 / CWE-78). Fixed in v2.21.14: `null` is refused by default and a
+  Host check was added against DNS rebinding.
