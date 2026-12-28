@@ -260,7 +260,7 @@ $ ZEN_HOST=0.0.0.0 g ui          # macOS / Linux
 $ $env:ZEN_HOST="0.0.0.0"; g ui  # PowerShell
 ```
 
-收敛到回环之后，剩下的主要入口是本机浏览器里的恶意页面 —— 跨站 fetch 和 DNS rebinding 都能打到这些接口。所以所有 `/api` 请求都做 Origin 校验：`localhost` / `127.0.0.1` / `[::1]` 的任意端口放行，`file://` 页面（`Origin: null`）放行，其他来源一律 403。要额外放开的来源用 `ZEN_ALLOWED_ORIGINS` 配。
+收敛到回环之后，剩下的主要入口是本机浏览器里的恶意页面 —— 跨站 fetch 和 DNS rebinding 都能打到这些接口。所以所有 `/api` 请求都做 Origin 校验：`localhost` / `127.0.0.1` / `[::1]` 的任意端口放行，其他来源一律 403 —— 包括 `Origin: null`（任意站点的 sandboxed iframe 都会带它，不只是 `file://` 页面；确实要放行就显式配 `ZEN_ALLOWED_ORIGINS=null`）。另外还校验 `Host` 头，恶意域名解析到 `127.0.0.1` 的 DNS rebinding 请求（同源 GET 不带 Origin）同样会被 403。要额外放开的来源用 `ZEN_ALLOWED_ORIGINS` 配。
 
 **端口不打架。** `g ui` 默认在 `[4000, 6000)` 里随机挑一个起点，撞了就顺序往下扫，多开几个实例互不干扰；想钉死用 `PORT`。
 

@@ -111,7 +111,7 @@ $ set ZEN_HOST=0.0.0.0 && g ui   # Windows cmd
 $ $env:ZEN_HOST="0.0.0.0"; g ui  # PowerShell
 ```
 
-With `ZEN_HOST` set, the address is added to the Origin whitelist automatically. All `/api` requests are Origin-checked: no `Origin` header (curl / CLI / same-origin GET), loopback origins on any port, and `file://` pages pass; any other origin gets `403`. Extra origins can be allowed with `ZEN_ALLOWED_ORIGINS` (comma-separated full origins, scheme and port included):
+With `ZEN_HOST` set, the address is added to the Origin whitelist automatically. All `/api` requests are Origin-checked: no `Origin` header (curl / CLI / same-origin GET) and loopback origins on any port pass; any other origin gets `403`. `Origin: null` is refused by default — every web site can send it from a sandboxed `<iframe sandbox>` (it is not only `file://` pages). If you do call the server from a `file://` page and accept that risk, add `null` to `ZEN_ALLOWED_ORIGINS` to get the old behaviour back. Requests are also Host-checked: loopback host names, addresses declared in `ZEN_HOST`, and host names declared in `ZEN_ALLOWED_ORIGINS` pass; any other `Host` (e.g. a DNS-rebinding domain that resolves to `127.0.0.1`) gets `403`. Extra origins can be allowed with `ZEN_ALLOWED_ORIGINS` (comma-separated full origins, scheme and port included):
 
 ```shell
 $ ZEN_ALLOWED_ORIGINS="https://zen.example.com,http://10.0.0.5:8080" g ui
@@ -881,10 +881,18 @@ $ $env:ZEN_HOST="0.0.0.0"; g ui  # PowerShell
 
 | 请求来源 | 结果 |
 |---|---|
-| 无 `Origin` 头（curl / CLI / 同源 GET） | 放行 |
+| 无 `Origin` 头（curl / CLI / 同源 GET） | 放行（Host 仍要过下面的 Host 校验） |
 | `localhost` / `127.0.0.1` / `[::1]` 的任意端口 | 放行（开发期前后端端口不同） |
-| `file://` 页面（`Origin: null`） | 放行 |
+| `Origin: null`（`file://` 页面，**以及任意站点的 sandboxed iframe**） | 403（默认拒绝） |
 | 其他任何来源 | 403 |
+
+另外还会校验 `Host` 头（挡 DNS rebinding：恶意域名解析到 `127.0.0.1` 后，同源 GET 不带 Origin，只能靠 Host 识破）：回环主机名、`ZEN_HOST` 里声明的地址、`ZEN_ALLOWED_ORIGINS` 里声明过的来源的 hostname 放行，其余 `Host` 一律 403。
+
+确实需要 `file://` 页面访问时，用 `ZEN_ALLOWED_ORIGINS=null` 显式恢复旧的放行行为（同时也会重新打开“任意站点 sandboxed iframe 都能打进来”的口子，请自行衡量）：
+
+```shell
+$ ZEN_ALLOWED_ORIGINS="null" g ui
+```
 
 需要放开额外来源时用 `ZEN_ALLOWED_ORIGINS`（逗号分隔的完整 origin，含协议与端口）：
 

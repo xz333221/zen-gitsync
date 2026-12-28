@@ -54,10 +54,14 @@ export function createOriginChecker({ extraOrigins = [], extraHosts = [] } = {})
   return function isOriginAllowed(origin) {
     // 没有 Origin 头：curl / CLI / 非浏览器客户端 / 部分同源 GET。
     // 这类请求不可能是跨站攻击（浏览器跨站一定带 Origin），放行。
+    // （DNS rebinding 的 GET 也不带 Origin —— 那一路由下面的 Host 守卫兜住。）
     if (!origin) return true
     if (exact.has(origin)) return true
-    // file:// 页面发起的请求，Origin 字面量就是 'null'
-    if (origin === 'null') return true
+    // Origin: 'null' 默认拒绝。它不只是 file:// 页面：任意站点的
+    // <iframe sandbox>（不带 allow-same-origin）发起的请求，Origin 字面量也是 'null'。
+    // 放行 null 等于让任何网页都能连上本机无认证的全权限服务（命令执行）。
+    // 确实需要 file:// 页面访问时用 ZEN_ALLOWED_ORIGINS=null 显式恢复旧行为。
+    if (origin === 'null') return false
 
     try {
       const u = new URL(origin)
@@ -120,19 +124,84 @@ export function createOriginCheckerFromEnv() {
 }
 
 /**
- * Express 中间件：拒绝非本机来源的跨站请求。
+ * 构造 Host 判定函数：挡 DNS rebinding。
+ *
+ * Origin 守卫挡的是「带着外部 Origin 打进来的请求」。但 DNS rebinding 是攻击者域名
+ * 解析到 127.0.0.1 之后，浏览器把它当成同源 —— GET 请求根本不带 Origin 头，Origin
+ * 守卫看不到任何异常。这类请求唯一的破绽就是 Host 头：仍然写着攻击者的域名。
+ *
+ * 只放行：回环主机名（localhost / 127.0.0.1 / [::1]，任意端口）、本机网卡地址
+ * （ZEN_HOST 绑通配地址时）、ZEN_HOST 里声明的主机、以及 ZEN_ALLOWED_ORIGINS 里
+ * 声明过的来源的 hostname —— 会在这两处声明的人本来就已经配好了来源白名单。
+ *
+ * @param {object} [opts]
+ * @param {string[]} [opts.extraHosts] 额外放行的 hostname（允许其上任意端口）
+ * @returns {(hostHeader: string|undefined) => boolean}
+ */
+export function createHostChecker({ extraHosts = [] } = {}) {
+  const hosts = new Set(extraHosts.map((h) => String(h).toLowerCase()))
+
+  return function isHostAllowed(hostHeader) {
+    // 没有 Host 头（HTTP/1.0、非浏览器客户端）：不构成 rebinding 场景，放行
+    if (!hostHeader) return true
+    let hostname
+    try {
+      // 用 URL 解析而不是手拆字符串：会自己处理 IPv6 方括号、端口、以及
+      // `localhost@evil.com` 这类拿主机名打掩护的写法（解析出的 hostname 是 evil.com）
+      hostname = new URL(`http://${hostHeader}`).hostname.toLowerCase()
+    } catch {
+      return false
+    }
+    return hostname !== '' && (LOCAL_HOSTNAMES.has(hostname) || hosts.has(hostname))
+  }
+}
+
+/** 从环境变量读取配置，构造 Host 判定函数 */
+export function createHostCheckerFromEnv() {
+  const zenHosts = parseExtraOrigins(process.env.ZEN_HOST)
+  const extraHosts = zenHosts.some((h) => WILDCARD_HOSTS.has(h))
+    ? [...zenHosts, ...collectLocalInterfaceHosts()]
+    : zenHosts
+
+  // ZEN_ALLOWED_ORIGINS 里声明的来源（自定义域名 / 反代场景）hostname 一并放行
+  const fromAllowedOrigins = []
+  for (const origin of parseExtraOrigins(process.env.ZEN_ALLOWED_ORIGINS)) {
+    try {
+      fromAllowedOrigins.push(new URL(origin).hostname)
+    } catch {
+      // 不是合法 origin 的条目本来就进不了 Origin 白名单，这里也不放行
+    }
+  }
+
+  return createHostChecker({ extraHosts: [...extraHosts, ...fromAllowedOrigins] })
+}
+
+/**
+ * Express 中间件：拒绝非本机来源的跨站请求，以及 Host 可疑的请求（DNS rebinding）。
  */
 export function createOriginGuard() {
   const isOriginAllowed = createOriginCheckerFromEnv()
+  const isHostAllowed = createHostCheckerFromEnv()
 
   return function originGuard(req, res, next) {
     const origin = req.get('origin')
-    if (isOriginAllowed(origin)) return next()
+    if (!isOriginAllowed(origin)) {
+      logger.warn(`[origin-guard] 拒绝跨站请求: ${req.method} ${req.path} origin=${origin}`)
+      return res.status(403).json({
+        success: false,
+        error: '跨站请求被拒绝（Origin 不在允许列表中）'
+      })
+    }
 
-    logger.warn(`[origin-guard] 拒绝跨站请求: ${req.method} ${req.path} origin=${origin}`)
-    res.status(403).json({
-      success: false,
-      error: '跨站请求被拒绝（Origin 不在允许列表中）'
-    })
+    const host = req.get('host')
+    if (!isHostAllowed(host)) {
+      logger.warn(`[origin-guard] 拒绝可疑 Host（疑似 DNS rebinding）: ${req.method} ${req.path} host=${host}`)
+      return res.status(403).json({
+        success: false,
+        error: '请求被拒绝（Host 不在允许列表中）'
+      })
+    }
+
+    return next()
   }
 }

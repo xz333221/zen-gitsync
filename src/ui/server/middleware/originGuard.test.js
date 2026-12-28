@@ -20,7 +20,7 @@
 //   2. 外部来源必须拒绝 —— 服务无认证层，漏一个就是全权限。
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createOriginChecker, createOriginCheckerFromEnv } from './originGuard.js'
+import { createOriginChecker, createOriginCheckerFromEnv, createHostChecker, createHostCheckerFromEnv } from './originGuard.js'
 
 /** 跑一次中间件，返回 { allowed, status } */
 function runGuard(origin, envPatch = {}) {
@@ -70,8 +70,14 @@ test('外部来源一律拒绝(挡跨站 fetch 与 DNS rebinding)', () => {
   }
 })
 
-test('file:// 场景的 null origin 放行', () => {
-  assert.equal(runGuard('null').allowed, true)
+test('拒绝 Origin: null（任意站点的 sandboxed iframe 也会带 null）', () => {
+  assert.equal(runGuard('null').allowed, false)
+})
+
+test('ZEN_ALLOWED_ORIGINS=null 可显式恢复放行(文件页访问的旧行为)', () => {
+  assert.equal(runGuard('null', { ZEN_ALLOWED_ORIGINS: 'null' }).allowed, true)
+  // 不配时仍然拒绝
+  assert.equal(runGuard('null', { ZEN_ALLOWED_ORIGINS: null }).allowed, false)
 })
 
 test('ZEN_ALLOWED_ORIGINS 可追加放行来源', () => {
@@ -122,4 +128,58 @@ test('createOriginChecker: 无法解析的 origin 一律拒绝', () => {
   const check = createOriginChecker()
   assert.equal(check('not-a-url'), false)
   assert.equal(check('::::'), false)
+})
+
+// ---------------------------------------------------------------------------
+// Host 守卫（挡 DNS rebinding：Origin 头缺席、Host 仍是攻击者域名的那种 GET）
+// ---------------------------------------------------------------------------
+
+/** 跑一次 Host 判定，返回 { allowed } */
+function runHostGuard(host, envPatch = {}) {
+  const saved = {}
+  for (const [k, v] of Object.entries(envPatch)) {
+    saved[k] = process.env[k]
+    if (v === null) delete process.env[k]
+    else process.env[k] = v
+  }
+  try {
+    return { allowed: createHostCheckerFromEnv()(host) }
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+}
+
+test('Host 守卫: 本机回环主机名(任意端口)与无 Host 放行', () => {
+  for (const ok of ['localhost', 'localhost:4000', '127.0.0.1:4000', '[::1]:4000']) {
+    assert.equal(runHostGuard(ok).allowed, true, `应放行 ${ok}`)
+  }
+  assert.equal(runHostGuard(undefined).allowed, true)
+})
+
+test('Host 守卫: 攻击者域名(含打掩护的写法)拒绝', () => {
+  for (const bad of ['evil.com', 'evil.com:4000', 'localhost.evil.com:4000', 'localhost@evil.com', '127.0.0.1@evil.com']) {
+    assert.equal(runHostGuard(bad).allowed, false, `应拒绝 ${bad}`)
+  }
+})
+
+test('Host 守卫: ZEN_HOST / ZEN_ALLOWED_ORIGINS 声明过的主机放行', () => {
+  assert.equal(runHostGuard('192.168.1.10:5545', { ZEN_HOST: '192.168.1.10' }).allowed, true)
+  assert.equal(runHostGuard('192.168.1.10:5545', { ZEN_HOST: null }).allowed, false)
+  assert.equal(
+    runHostGuard('zen.example.com:443', { ZEN_ALLOWED_ORIGINS: 'https://zen.example.com' }).allowed,
+    true
+  )
+  assert.equal(
+    runHostGuard('zen.example.com:443', { ZEN_ALLOWED_ORIGINS: null }).allowed,
+    false
+  )
+})
+
+test('createHostChecker: extraHosts 生效,大小写不敏感', () => {
+  const check = createHostChecker({ extraHosts: ['MyHost.local'] })
+  assert.equal(check('myhost.local:8000'), true)
+  assert.equal(check('other.local'), false)
 })
