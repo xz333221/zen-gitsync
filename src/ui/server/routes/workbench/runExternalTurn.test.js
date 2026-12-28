@@ -14,6 +14,7 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 
 import { runExternalTurn } from './runExternalTurn.js';
+import { FOLLOW_OWN_MODEL } from './executorGateway.js';
 
 /** 假子进程：按顺序把 lines 推给 stdout，然后 close。 */
 function fakeChild(lines, { exitCode = 0 } = {}) {
@@ -532,6 +533,36 @@ test('模型中心网关：传 rawConfig + model 时把 env 传给 claude launch
   assert.equal(calls[0][3].env.ANTHROPIC_AUTH_TOKEN, 'ak_secret');
   assert.equal(calls[0][3].env.ANTHROPIC_MODEL, 'alpha-model');
   assert.equal(c.of('content').map(e => e.delta).join(''), '可以');
+});
+
+test('模型中心网关：model 是「跟随 CLI 自带模型」哨兵 → 不注入任何 env（哪怕网关可用）', async () => {
+  const calls = [];
+  const rawConfig = {
+    modelHub: { enabled: false, url: 'https://hub.example', apiKey: 'ak_secret' },
+    models: [
+      { name: 'Alpha', model: 'alpha-model' },
+      { name: 'Beta', model: 'beta-model', isDefault: true },
+    ],
+  };
+  const lines = [JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: '走自己的' }] } })];
+  const session = baseSession();
+  const c = collector();
+  await runExternalTurn({
+    session, engine: 'claude', userMessage: 'hi', cwd: 'D:/ws',
+    model: FOLLOW_OWN_MODEL,
+    rawConfig,
+    send: c.send,
+    launchers: {
+      claude: async (...args) => {
+        calls.push(args);
+        return { pid: 1, child: fakeChild(lines) };
+      },
+    },
+  });
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].length, 3, '选跟随自带时不能注入网关参数（CLI 走自己的登录态 / 配置）');
+  assert.equal(c.of('content').map(e => e.delta).join(''), '走自己的');
 });
 
 test('模型中心网关：未配置网关时不传 env（保持老的三参数 launcher 调用）', async () => {

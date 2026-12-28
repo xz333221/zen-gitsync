@@ -28,7 +28,7 @@ import { asyncRoute, HttpError } from '../../utils/asyncRoute.js';
 import { agentSessionStore, searchAgentSessions } from './agentSessionStore.js';
 import { runAgentTurn, buildWorkspaceFocusBlock } from './agentChat.js';
 import { runExternalTurn } from './runExternalTurn.js';
-import { resolveExternalModel } from './executorGateway.js';
+import { resolveExternalSessionModel } from './executorGateway.js';
 import { normalizeAgentEngine, isExternalEngine, isPeerEngine, engineLabel } from './agentEngines.js';
 import { runPeerTurn } from './runPeerTurn.js';
 // 外部 CLI 引擎的 Skill/MCP/工具接入块：它们看不到 g ai 的扩展层，只能靠提示词告诉它
@@ -1201,6 +1201,8 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
             }
             // 会话级模型：新建 / 还没跑过的会话用请求里的 model（找不到回落默认），
             // 已有消息的会话沿用 session.engineModel（续聊不换模型）。
+            // 「跟随 CLI 自带模型」的哨兵原样保留（resolveExternalSessionModel）——
+            // 之后 runExternalTurn 拿它算网关时 resolveExternalModel 返回 null → 不注入 env。
             const canPickModel = isNew
               || !Array.isArray(session.messages)
               || session.messages.length === 0
@@ -1208,8 +1210,7 @@ export function registerAgentRoutes({ app, getCurrentProjectPath, configManager,
             const requestedModel = canPickModel
               ? (req.body?.model ?? session.engineModel)
               : session.engineModel;
-            const resolvedModel = resolveExternalModel(rawConfig, requestedModel);
-            session.engineModel = resolvedModel?.model ? String(resolvedModel.model) : '';
+            session.engineModel = resolveExternalSessionModel(rawConfig, requestedModel);
           } catch (err) {
             logger.warn(`[agent] 读取外部引擎网关/模型配置失败，按默认处理: ${err?.message || err}`);
           }

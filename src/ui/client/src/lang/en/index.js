@@ -2887,6 +2887,9 @@ export default {
   // External engine model picker (when model hub gateway is available)
   '@AGENT:外部引擎使用的模型': 'Model used by external engine',
   '@AGENT:选择模型': 'Select model',
+// "Follow the CLI's own model": no model hub gateway injection — the CLI uses its own model
+'@AGENT:跟随 CLI 自带模型': 'Use the CLI\u2019s own model',
+'@AGENT:不注入模型中心': 'Model hub not injected',
   // Connectivity / latency in the model dropdown
   '@AGENT:已连通': 'Connected',
   '@AGENT:未连通': 'Unreachable',

@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import {
   isModelHubAvailable,
   resolveExternalModel,
+  resolveExternalSessionModel,
+  FOLLOW_OWN_MODEL,
   nodeSupportsUseSystemCa,
   appendNodeOption,
   buildExternalEngineEnv,
@@ -73,6 +75,35 @@ test('buildExternalEngineEnv:claude + 网关可用 → 注入完整 ANTHROPIC_* 
 test('buildExternalEngineEnv:未指定模型时回落默认模型', () => {
   const env = buildExternalEngineEnv({ engine: 'claude', rawConfig: RAW_CONFIG });
   assert.equal(env.ANTHROPIC_MODEL, 'beta-model');
+});
+
+test('resolveExternalModel:「跟随 CLI 自带模型」哨兵 → null，不回落默认模型', () => {
+  assert.equal(resolveExternalModel(RAW_CONFIG, FOLLOW_OWN_MODEL), null);
+  assert.equal(resolveExternalModel(RAW_CONFIG, { model: FOLLOW_OWN_MODEL }), null);
+  assert.equal(resolveExternalModel(RAW_CONFIG, `  ${FOLLOW_OWN_MODEL}  `), null);
+});
+
+test('resolveExternalSessionModel:哨兵原样落定，其余走命中 / 默认 / 空串', () => {
+  assert.equal(resolveExternalSessionModel(RAW_CONFIG, FOLLOW_OWN_MODEL), FOLLOW_OWN_MODEL);
+  assert.equal(resolveExternalSessionModel(RAW_CONFIG, ` ${FOLLOW_OWN_MODEL} `), FOLLOW_OWN_MODEL);
+  assert.equal(resolveExternalSessionModel(RAW_CONFIG, 'alpha-model'), 'alpha-model');
+  assert.equal(resolveExternalSessionModel(RAW_CONFIG, 'no-such'), 'beta-model');
+  assert.equal(resolveExternalSessionModel(RAW_CONFIG, ''), 'beta-model');
+  assert.equal(resolveExternalSessionModel({ models: [], modelsSeeded: true }, 'x'), '');
+});
+
+test('buildExternalEngineGateway:选「跟随 CLI 自带模型」→ null（不注入任何 env / 启动参数）', () => {
+  for (const engine of ['claude', 'dsh', 'opencode', 'codebuddy', 'codex', 'pi']) {
+    assert.equal(
+      buildExternalEngineGateway({ engine, rawConfig: RAW_CONFIG, model: FOLLOW_OWN_MODEL }),
+      null,
+      `${engine} 选跟随自带时不应该生成网关描述`,
+    );
+    assert.deepEqual(
+      buildExternalEngineEnv({ engine, rawConfig: RAW_CONFIG, model: FOLLOW_OWN_MODEL }),
+      {},
+    );
+  }
 });
 
 test('buildExternalEngineEnv:无网关 / 未接入的引擎 → 空对象', () => {

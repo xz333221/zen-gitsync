@@ -42,6 +42,13 @@ import { resolveModels } from '../../../../config.js';
 /** 在模型中心注册的自定义 provider id（各 CLI 的模型引用都写成 hub/<model>）。 */
 export const HUB_PROVIDER_ID = 'hub';
 
+/**
+ * 「跟随 CLI 自带模型」的哨兵值：外部 CLI 本来就有自己的模型配置（登录态 / config 文件），
+ * 用户在模型下拉里显式选这一项时**不注入**模型中心网关，让 CLI 跑它自己的模型。
+ * 与前端 AgentView.vue 的 FOLLOW_OWN_MODEL 同一字面量，改动要同步。
+ */
+export const FOLLOW_OWN_MODEL = '__cli_own__';
+
 /** 模型中心网关是否可用：只看 url 与 apiKey（不看 enabled，理由见文件头）。 */
 export function isModelHubAvailable(rawConfig) {
   const hub = rawConfig?.modelHub;
@@ -84,21 +91,26 @@ function pickDefaultModel(models) {
  * 找不到回落 isDefault，再回落第一条；一条都没有时返回 null。
  * 模型列表走 config.js 的 resolveModels（内置免费模型只在 defaultConfig 里，
  * 磁盘上的 config.json 可能根本没有 models 键），不另造一份口径。
+ * 显式要求「跟随 CLI 自带模型」（FOLLOW_OWN_MODEL）时返回 null —— 不回落默认模型。
  *
  * @param {object} rawConfig 原始配置（含 models / modelsSeeded）
  * @param {string|object} [requestedModel] hub 模型名（model 字段）或模型对象
  * @returns {object|null}
  */
 export function resolveExternalModel(rawConfig, requestedModel) {
-  const models = resolveModels(rawConfig).filter((m) => m && typeof m === 'object');
-  if (models.length === 0) return null;
-
   let key = '';
   if (typeof requestedModel === 'string') {
     key = requestedModel.trim();
   } else if (requestedModel && typeof requestedModel === 'object') {
     key = String(requestedModel.model || requestedModel.name || requestedModel.hubId || '').trim();
   }
+  // 用户显式选了「跟随 CLI 自带模型」：不给模型（调用方 buildExternalEngineGateway 随之返回
+  // null → 不注入任何 env），CLI 走自己的登录态 / 配置。必须在回落默认模型之前判断。
+  if (key === FOLLOW_OWN_MODEL) return null;
+
+  const models = resolveModels(rawConfig).filter((m) => m && typeof m === 'object');
+  if (models.length === 0) return null;
+
   if (key) {
     const hit = models.find((m) => (
       (typeof m.model === 'string' && m.model.trim() === key)
@@ -258,6 +270,24 @@ export function buildOpencodeHubConfig({ apiBase, apiKey, modelName }) {
 export function buildExternalEngineEnv({ engine, rawConfig, model } = {}) {
   const gateway = buildExternalEngineGateway({ engine, rawConfig, model });
   return gateway ? gateway.env : {};
+}
+
+/**
+ * 外部引擎会话的 session.engineModel 该落成什么（agentRoutes 新建 / 续聊时用）。
+ *
+ * - 显式「跟随 CLI 自带模型」→ 原样返回哨兵（续聊也保持这一项，不回落默认模型）；
+ * - 其余走 resolveExternalModel：命中就落它的 model，找不到 / 列表为空落空串。
+ *
+ * @param {object} rawConfig 原始配置
+ * @param {string|object} [requestedModel] 请求里的 model 或上次的 session.engineModel
+ * @returns {string}
+ */
+export function resolveExternalSessionModel(rawConfig, requestedModel) {
+  if (typeof requestedModel === 'string' && requestedModel.trim() === FOLLOW_OWN_MODEL) {
+    return FOLLOW_OWN_MODEL;
+  }
+  const resolved = resolveExternalModel(rawConfig, requestedModel);
+  return resolved?.model ? String(resolved.model) : '';
 }
 
 /**

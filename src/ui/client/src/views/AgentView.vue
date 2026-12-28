@@ -243,6 +243,12 @@ const chatTheme = computed(() => configStore.resolvedTheme)
 // 供应商 logo（按模型的 baseURL 认，见 utils/providerLogo）。
 // 选择持久化在 config.json 的 ui.externalEngineModels（key = 引擎 id，g ai 记在 'gai'）。
 const isGaiEngine = computed(() => displayEngine.value === 'gai')
+/**
+ * 「跟随 CLI 自带模型」的哨兵值：外部 CLI 本来就有自己的模型配置（登录态 / config 文件），
+ * 选这一项表示**不注入模型中心网关**，让 CLI 跑它自己的模型。
+ * 与后端 executorGateway.js 的 FOLLOW_OWN_MODEL 同一字面量，改动要同步。
+ */
+const FOLLOW_OWN_MODEL = '__cli_own__'
 const externalGatewayReady = computed(() =>
   isExternalAgentEngine(displayEngine.value) && configStore.modelHubAvailable === true
 )
@@ -250,7 +256,21 @@ const externalGatewayReady = computed(() =>
 const modelPickerReady = computed(() => isGaiEngine.value || externalGatewayReady.value)
 const externalModelOptions = computed(() => {
   const seen = new Set<string>()
-  const out: { id: string; value: string; label: string; provider: string; logo: string; familyLogo: string }[] = []
+  const out: { id: string; value: string; label: string; provider: string; logo: string; familyLogo: string; ownCli?: boolean }[] = []
+  // 外部 CLI 自带模型配置：给一条「跟随 CLI 自带模型」的选项（g ai 没有自带模型，不给）。
+  // 选它 = 不注入模型中心网关（后端 FOLLOW_OWN_MODEL），不能用「空值」表示 —— 空值在后端
+  // 是「没指定 → 回落默认模型」的老口径，所以用一个哨兵字符串。
+  if (!isGaiEngine.value) {
+    out.push({
+      id: FOLLOW_OWN_MODEL,
+      value: FOLLOW_OWN_MODEL,
+      label: $t('@AGENT:跟随 CLI 自带模型'),
+      provider: $t('@AGENT:不注入模型中心'),
+      logo: '',
+      familyLogo: '',
+      ownCli: true,
+    })
+  }
   const models = configStore.models || []
   for (let index = 0; index < models.length; index += 1) {
     const m: any = models[index]
@@ -428,6 +448,7 @@ async function refreshModelHealth() {
   const seen = new Set<string>()
   const targets: string[] = []
   for (const opt of externalModelOptions.value) {
+    if (opt.ownCli) continue
     if (seen.has(opt.value)) continue
     seen.add(opt.value)
     targets.push(opt.id)
@@ -479,6 +500,10 @@ const sendModelOption = computed(() => (
 const inputModel = computed(() => {
   if (showExternalModelPicker.value) {
     const value = externalModelSelection.value
+    // 选了「跟随 CLI 自带模型」：模型片显示这条，不冒充成某个模型中心的模型
+    if (value === FOLLOW_OWN_MODEL) {
+      return { name: $t('@AGENT:跟随 CLI 自带模型'), model: FOLLOW_OWN_MODEL, baseURL: '' } as any
+    }
     const chosen = (configStore.models || []).find((x: any) => String(x?.model || '').trim() === value)
     if (chosen) return chosen
   }
@@ -1066,6 +1091,7 @@ defineExpose({
         <!-- 模型选择：g ai 恒可切；外部引擎要模型中心网关可用才出现（选项来自 configStore.models）。
              下拉选项带供应商名 + 供应商 logo（按模型的 baseURL 认，见 utils/providerLogo）；
              触发器（#label 插槽）也带 logo，跟工具条上的模型片一个样。
+             外部引擎额外有一条「跟随 CLI 自带模型」（选它 = 不注入模型中心网关，CLI 用自己的模型）。
              外部引擎会话落盘后模型锁死并置灰（续聊沿用同一个）；g ai 会话允许中途换。 -->
         <el-select
           v-if="activeTab === 'chat' && showExternalModelPicker"
@@ -1105,7 +1131,7 @@ defineExpose({
                 </span>
               </span>
               <span class="agent-model-label">{{ opt.label }}</span>
-              <span class="agent-model-status" :title="modelHealthView(opt.id).title">
+              <span v-if="!opt.ownCli" class="agent-model-status" :title="modelHealthView(opt.id).title">
                 <span class="agent-model-status-dot" :class="modelHealthView(opt.id).dotClass" />
                 {{ modelHealthView(opt.id).text }}
                 <span v-if="modelHealthView(opt.id).latency" class="agent-model-latency">{{ modelHealthView(opt.id).latency }}</span>

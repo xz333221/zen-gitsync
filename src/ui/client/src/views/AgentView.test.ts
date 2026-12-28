@@ -795,6 +795,55 @@ describe('AgentView 外部引擎模型选择', () => {
     expect(select.props('disabled')).toBe(true)
     expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
   })
+
+  it('外部引擎下拉带「跟随 CLI 自带模型」：选它持久化哨兵，重挂载后显示并随请求发送哨兵', async () => {
+    configState.models = MODELS
+    configState.modelHubAvailable = true
+    agent.pendingEngine.value = 'codex'
+    const w = mountView()
+    await nextTick()
+    const opts = w.findAllComponents({ name: 'ElOption' })
+    expect(opts.length).toBe(MODELS.length + 1)
+    expect(opts[0].props('value')).toBe('__cli_own__')
+    expect(opts[0].text()).toContain('跟随 CLI 自带模型')
+
+    // configState 是普通对象（非响应式），赋值后重新挂载才看得到 —— 与既有模型切换用例同一写法
+    w.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', '__cli_own__')
+    await nextTick()
+    expect(configState.setExternalEngineModel).toHaveBeenCalledWith('codex', '__cli_own__')
+
+    const w2 = mountView()
+    await nextTick()
+    const select = w2.findComponent({ name: 'ElSelect' })
+    expect(select.props('modelValue')).toBe('__cli_own__')
+    expect(w2.findComponent({ name: 'ChatContainer' }).props('model')).toContain('跟随 CLI 自带模型')
+
+    await w2.findComponent({ name: 'ChatContainer' }).vm.$emit('send', { text: '你好', files: [] })
+    expect(agent.sendMessage.mock.calls[0][2].model).toBe('__cli_own__')
+  })
+
+  it('g ai 下拉没有「跟随 CLI 自带模型」选项（g ai 没有自带模型，必须选）', async () => {
+    configState.models = MODELS
+    const w = mountView()
+    await nextTick()
+    const opts = w.findAllComponents({ name: 'ElOption' })
+    expect(opts.length).toBe(MODELS.length)
+    expect(opts.map(o => o.props('value'))).not.toContain('__cli_own__')
+  })
+
+  it('已落盘会话的 engineModel 是「跟随自带」哨兵：原样显示且选择器禁用', async () => {
+    configState.models = MODELS
+    configState.modelHubAvailable = true
+    agent.isEngineLocked.value = true
+    agent.currentEngine.value = 'codex'
+    agent.currentEngineModel.value = '__cli_own__'
+    const w = mountView()
+    await nextTick()
+    const select = w.findComponent({ name: 'ElSelect' })
+    expect(select.props('modelValue')).toBe('__cli_own__')
+    expect(select.props('disabled')).toBe(true)
+    expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toContain('跟随 CLI 自带模型')
+  })
 })
 
 // ── g ai 内置引擎的模型选择 + 下拉里的供应商信息 ──────────────────────
