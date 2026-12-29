@@ -26,6 +26,7 @@ import { formatDiff } from '../utils/index.ts';
 import FileActionButtons from './FileActionButtons.vue';
 import FileTreeView from './FileTreeView.vue';
 import { getFileIconClass } from '../utils/fileIcon';
+import { getStatusLetter } from '../utils/fileStatusLetter';
 import { isImageFile } from '../utils/fileKind';
 import { getOfficePreviewUrl, isOfficeFile } from '@/utils/officeFile'
 import { buildFileTree, mergeTreeExpandState, type TreeNode } from '@/utils/fileTree';
@@ -1286,6 +1287,10 @@ onMounted(() => {
                       <div class="file-directory path-badge">{{ file.dirPath }}</div>
                     </el-tooltip>
                   </div>
+                  <!-- 文件状态字母标识（与工作区列表视图一致：A/M/D/U/I/!） -->
+                  <span class="file-status-indicator" :class="file.type || 'modified'">
+                    {{ getStatusLetter(file.type || 'modified') }}
+                  </span>
                   <!-- 文件操作按钮（悬浮在右侧，不占布局空间） -->
                   <div v-if="showActionButtons" class="file-actions">
                     <FileActionButtons
@@ -2321,6 +2326,27 @@ onMounted(() => {
   background: var(--bg-file-path-hover);
   color: var(--color-file-path-hover);
 }
+
+.file-status-indicator {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  margin-left: auto;
+  transition: var(--transition-all);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-secondary);
+}
+
+.file-status-indicator.added { color: var(--git-status-added); }
+.file-status-indicator.modified { color: var(--git-status-modified); }
+.file-status-indicator.deleted { color: var(--git-status-deleted); }
+.file-status-indicator.untracked { color: var(--git-status-untracked); }
+.file-status-indicator.conflicted { color: var(--git-status-conflicted); }
 
 /* 右侧悬浮操作区（与 Git 状态列表一致的交互） */
 .file-actions {

@@ -22,6 +22,7 @@
 import { Lock } from 'kubai-icons-vue/line'
 import FileActionButtons from './FileActionButtons.vue'
 import { getFileIconClass } from '../utils/fileIcon'
+import { getStatusLetter } from '../utils/fileStatusLetter'
 
 interface FileItem {
   path: string
@@ -58,26 +59,6 @@ function handleFileClick(event?: MouseEvent) {
     emit('toggleFileSelection', props.file.path)
   } else {
     emit('fileClick', props.file)
-  }
-}
-
-// 将文件类型映射为字母标记
-function getStatusLetter(fileType: string): string {
-  switch (fileType) {
-    case 'added':
-      return 'A'
-    case 'modified':
-      return 'M'
-    case 'deleted':
-      return 'D'
-    case 'conflicted':
-      return '!'
-    case 'untracked':
-      return 'U'
-    case 'intent-to-add':
-      return 'I'
-    default:
-      return ''
   }
 }
 

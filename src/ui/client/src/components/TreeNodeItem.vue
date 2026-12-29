@@ -18,6 +18,7 @@ import { $t } from '@/lang/static.ts'
 import { ElIcon, ElTooltip } from 'element-plus';
 import { Lock } from 'kubai-icons-vue/line'
 import { getNodeIcon } from '../utils/fileIcon';
+import { getStatusLetter } from '../utils/fileStatusLetter';
 import type { TreeNode } from '@/utils/fileTree';
 import FileActionButtons from './FileActionButtons.vue';
 
@@ -98,10 +99,12 @@ function handleClick() {
         <span class="node-name">{{ node.name }}</span>
       </el-tooltip>
       
-      <!-- 文件类型标签 -->
-      <span v-if="!node.isDirectory" class="file-type-tag">
-        {{ node.type || 'modified' }}
-      </span>
+      <!-- 文件状态字母标识（与列表视图 FileRow 一致：A/M/D/U/I/!） -->
+      <span
+        v-if="!node.isDirectory"
+        class="file-status-indicator"
+        :class="node.type || 'modified'"
+      >{{ getStatusLetter(node.type || 'modified') }}</span>
       
       <!-- 锁定图标 -->
       <el-tooltip
@@ -333,14 +336,26 @@ function handleClick() {
   }
 }
 
-.file-type-tag {
-  font-size: var(--font-size-xs);
-  padding: var(--spacing-xs) var(--spacing-base);
-  border-radius: var(--radius-base);
-  background: var(--bg-panel);
-  color: var(--text-meta);
+.file-status-indicator {
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
+  transition: var(--transition-all);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-sm);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-secondary);
+  margin-left: var(--spacing-md);
 }
+
+.file-status-indicator.added { color: var(--git-status-added); }
+.file-status-indicator.modified { color: var(--git-status-modified); }
+.file-status-indicator.deleted { color: var(--git-status-deleted); }
+.file-status-indicator.untracked { color: var(--git-status-untracked); }
+.file-status-indicator.conflicted { color: var(--git-status-conflicted); }
 
 .lock-icon {
   margin-left: auto;
