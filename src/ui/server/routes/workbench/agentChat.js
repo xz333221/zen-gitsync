@@ -69,6 +69,8 @@ import { resolveChatPromptSection } from './chatPrompts.js';
 import { getWebExtensions } from './agentExtensions.js';
 // 模型候选链上限 / 模型展示名 / 用户取消判定 —— 与其它 AI 生成功能的兜底口径同一份
 import { MAX_FALLBACK_MODELS, modelLabel, isAbortLikeError } from '../../../../utils/aiModelFallback.js';
+// 模型健康度：备用候选优先挑「没在冷却」的（刚确认不可用的 expiry key / 超时…排最后）
+import { orderCandidatesByHealth, recordModelSuccess, recordModelFailure } from '../../../../utils/modelHealth.js';
 
 // 备用候选模型（非首个候选）的单次请求重试次数：默认候选保留传输层的 10 次退避
 // （跨网络闪断/长流中断自愈）；退到备用模型说明主模型已经失败，此时更该尽快试下一个，
@@ -567,7 +569,10 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
   {
     const seen = new Set();
     const keyOf = m => `${String(m?.baseURL || '').trim().replace(/\/+$/, '').toLowerCase()}\u0000${String(m?.model || '').trim().toLowerCase()}`;
-    for (const m of [model, ...(Array.isArray(fallbackModels) ? fallbackModels : [])]) {
+    // 主模型（用户选的 / 默认的）永远第一个试；备用候选按健康度排 ——
+    // 不在冷却的在前、冷却中的排最后（见 utils/modelHealth.js），稳定排序
+    const orderedFallbacks = orderCandidatesByHealth(Array.isArray(fallbackModels) ? fallbackModels : []);
+    for (const m of [model, ...orderedFallbacks]) {
       if (!m || typeof m !== 'object') continue;
       const valid = Boolean(String(m.baseURL || '').trim() && String(m.model || '').trim());
       if (valid) {
@@ -615,6 +620,10 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
     // 只在本轮请求还没吐出任何内容（思考也算）时才换：已经流出去半截再换模型，
     // 界面会把同一段话吐两遍。用户取消（Abort）同样不换。
     let requestErr = null;
+    // 本轮请求试过的候选（谁失败了、为什么）—— 全失败时报错要把每条都带上，
+    // 不能只留最后一个候选的文案（2026-12-30 用户报：主模型 kimi 失败 → 备用 agnes 超时
+    // → 备用 opencode 的 key 过期 401，界面只剩 401 那条，看着像 kimi 是 OpenCode 的）。
+    const attemptsThisRequest = [];
     for (let ci = activeCandidateIdx; ci < modelCandidates.length; ci++) {
       const candidate = modelCandidates[ci];
       let emitted = false;
@@ -647,9 +656,17 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
           },
         });
         requestErr = null;
+        // 成功：健康表里清掉该模型的失败记录，后面排序时它会被优先考虑
+        recordModelSuccess(candidate);
         break;
       } catch (err) {
         requestErr = err;
+        // 失败：按错误类型让这个模型进冷却（参数类错误不算模型不可用，见 modelHealth.js）
+        recordModelFailure(candidate, err);
+        attemptsThisRequest.push({
+          label: modelLabel(candidate),
+          message: String(err?.message || err).trim() || '未知错误',
+        });
         const next = modelCandidates[ci + 1];
         // 用户点了停止 / 本轮请求已经往外吐过字 / 没有下一个候选：不再换模型，
         // 按原有失败口径收场（报错、保留尾巴等用户重试）。
@@ -671,6 +688,8 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
         });
         // 会话里记下实际在用的模型（左栏 / 会话信息里看到的就是它）
         session.model = `${next.model || ''} (${next.name || ''})`;
+        // engineModel 同步落成实际在用的那个：前端刷新会话后靠它显示「现在其实是哪个模型」
+        if (next.model) session.engineModel = String(next.model);
       }
     }
 
@@ -689,9 +708,16 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
       // 14 条唤醒通知里有 3 条正是这样，其中一条用户后来追问"你没收到通知吗"）。
       // 有观众的对话保持原样：末尾留 user，让「重试」能原样续跑这一条。
       // 日志一并补上 —— 原先这条路径**连 warn 都没有**，事后无从定因。
-      const failText = String(err?.message || err).slice(0, 300);
-      logger.warn(`[agentChat] 第 ${iter + 1} 轮 LLM 请求失败${unattended ? '（无人值守）' : ''}: ${failText}`);
-      send({ type: 'error', error: `LLM 请求失败: ${err.message}` });
+      // 报错文案：试过多个候选时把每个候选的报错都列出来（与 utils/aiModelFallback.js
+      // 的 decorateError 同一口径）；只试了一个也标明是哪个模型，别让用户猜。
+      const attemptsList = attemptsThisRequest.length > 0
+        ? attemptsThisRequest
+        : [{ label: modelLabel(model), message: String(err?.message || err).trim() || '未知错误' }];
+      const failText = attemptsList.length > 1
+        ? `所有 AI 模型都调用失败：${attemptsList.map(a => `${a.label}（${a.message}）`).join('；')}`
+        : `LLM 请求失败（${attemptsList[0].label}）: ${attemptsList[0].message}`;
+      logger.warn(`[agentChat] 第 ${iter + 1} 轮 LLM 请求失败${unattended ? '（无人值守）' : ''}: ${failText.slice(0, 600)}`);
+      send({ type: 'error', error: failText });
       if (unattended) {
         session.messages.push({
           role: 'assistant',

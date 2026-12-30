@@ -17,6 +17,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { buildAiChatRequest } from '../../../utils/aiEndpoint.js';
 import { buildModelFallbackChain, modelLabel, runWithModelFallback } from '../../../utils/aiModelFallback.js';
+import { resolveRequestTemperature } from '../../../utils/modelTemperature.js';
 // 运行期取模型的唯一入口（内置默认模型不落盘，直读 raw.models 会判成"未配置模型"）
 import { resolveModels } from '../../../config.js';
 
@@ -359,11 +360,13 @@ async function callLlmJson(model, prompt) {
     apiKey: model.apiKey,
   });
 
+  // temperature 走统一的模型配置口径（默认不传；kimi-k3.2-flash 恒为 1）
+  const temperature = resolveRequestTemperature(model);
   const body = JSON.stringify({
     model: model.model,
     messages: [{ role: 'user', content: prompt }],
     max_tokens: 4096,
-    temperature: 0.3,
+    ...(temperature !== undefined ? { temperature } : {}),
     response_format: { type: 'json_object' },
     stream: false,
   });

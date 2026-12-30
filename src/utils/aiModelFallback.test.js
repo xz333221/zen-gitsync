@@ -19,7 +19,7 @@
 //   1) 候选链默认模型排第一，其余按配置顺序；同一 baseURL+model 只算一个
 //   2) 前一个失败才换下一个；用户取消（Abort）和 isFatal 判定的失败不换
 //   3) 全都失败时错误里要能看到每个模型各自的报错，而不是只剩最后一条
-import { test } from 'node:test'
+import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MAX_FALLBACK_MODELS,
@@ -28,12 +28,16 @@ import {
   modelLabel,
   runWithModelFallback,
 } from './aiModelFallback.js'
+import { resetModelHealth, recordModelFailure } from './modelHealth.js'
 
 const A = { id: 'a', name: '模型 A', model: 'a-model', baseURL: 'https://a.test/v1', apiKey: 'k' }
 const B = { id: 'b', name: '模型 B', model: 'b-model', baseURL: 'https://b.test/v1', apiKey: 'k' }
 const C = { id: 'c', name: '模型 C', model: 'c-model', baseURL: 'https://c.test/v1', apiKey: 'k' }
 const D = { id: 'd', name: '模型 D', model: 'd-model', baseURL: 'https://d.test/v1', apiKey: 'k' }
 const DEFAULT = { ...B, isDefault: true }
+
+// 健康表是进程内共享状态：每个用例从干净的表开始，免得上一条用例失败过的模型影响排序
+beforeEach(() => resetModelHealth())
 
 test('buildModelFallbackChain: 默认模型排第一，其余按配置顺序', () => {
   const chain = buildModelFallbackChain([A, DEFAULT, C])
@@ -163,4 +167,27 @@ test('isAbortLikeError / modelLabel 的基本口径', () => {
   assert.equal(modelLabel({ name: '自动分类', model: 'x' }), '自动分类')
   assert.equal(modelLabel({ model: 'x' }), 'x')
   assert.equal(modelLabel({}), '未命名模型')
+})
+
+// ── 健康度排序（2026-12-30）：备用链优先挑能用的，别先撞刚确认不可用的 ──
+test('buildModelFallbackChain: 刚失败的模型（冷却中）排到最后，不占候选名额', () => {
+  const expiredKey = Object.assign(new Error('HTTP 401: This API key has expired'), { status: 401 })
+  // C 是 key 过期的那条：记一次失败 → 进 30 分钟冷却
+  recordModelFailure(C, expiredKey)
+  const chain = buildModelFallbackChain([A, DEFAULT, C, D], { limit: 0 })
+  assert.deepEqual(chain.map(m => m.id), ['b', 'a', 'd', 'c'], '默认模型仍在第一位，C 沉底')
+  // 截到上限 3 个时，冷却中的 C 不该占掉名额
+  assert.deepEqual(buildModelFallbackChain([A, DEFAULT, C, D]).map(m => m.id), ['b', 'a', 'd'])
+})
+
+test('runWithModelFallback: 失败记冷却、成功记最近成功，都会影响下一次的候选链排序', async () => {
+  const quota = Object.assign(new Error('HTTP 429: 已达到 Token Plan 用量上限'), { status: 429 })
+  // C 失败（进冷却）、A 成功（最近成功过）
+  await runWithModelFallback([C, A], async (m) => {
+    if (m.id === 'c') throw quota
+    return 'ok'
+  })
+  const chain = buildModelFallbackChain([A, DEFAULT, C, D], { limit: 0 })
+  // 默认模型 B 仍第一；尾部的 A（刚成功过）排最前，C（冷却中）沉底
+  assert.deepEqual(chain.map(m => m.id), ['b', 'a', 'd', 'c'])
 })

@@ -25,6 +25,7 @@ import { CONFIG_FILE } from '../../../paths.js';
 // x-opencode-session，否则直接 4xx（见 src/utils/aiEndpoint.js 顶部说明）
 import { buildAiChatRequest } from '../../../utils/aiEndpoint.js';
 import { buildModelFallbackChain, modelLabel, runWithModelFallback } from '../../../utils/aiModelFallback.js';
+import { resolveRequestTemperature, sanitizeModelsTemperature } from '../../../utils/modelTemperature.js';
 // 请求预算的解析公式住在 cli/ai/context.js —— 前端拿"解析后的三参数"做超长输入
 // 预警时，服务端下发同一份解析结果，不在前端重算（口径只有一处）。
 import { resolveRequestBudget } from '../../../cli/ai/context.js';
@@ -1288,17 +1289,20 @@ export function registerConfigRoutes({
       // 改之前先记下"谁是默认"，写完比对一次 —— 见下面的日志说明
       const prevDefault = (Array.isArray(rawConfig.models) ? rawConfig.models : [])
         .find(m => m && m.isDefault) || null
-      rawConfig.models = models
+      // temperature 在这里统一收口：kimi-k3.2-flash 强制写成 1；有效数字保留（夹到 0~2）；
+      // 没填 / 无效就删掉字段（= 请求时不带 temperature，交给供应商默认）。
+      const nextModels = sanitizeModelsTemperature(models)
+      rawConfig.models = nextModels
       // 清空 = 明确的"不要再给我内置默认模型"，记一笔（读取侧见 src/config.js 的
       // resolveModels）。不记的话删光重启又长回来，等于删不掉。
-      if (models.length === 0) rawConfig.modelsSeeded = true
+      if (nextModels.length === 0) rawConfig.modelsSeeded = true
       await configManager.writeRawConfigFile(rawConfig)
       // 默认模型换了就落一行日志。这是**事后唯一可追溯的凭据**：用户报
       // "我的默认模型被自动换掉了"时，只有这里能回答"什么时候、换成了谁"。
       // 换默认目前只有设置页那个按钮一条路（列表为空时新增第一条会自动当默认），
       // 但少了这行日志，任何一次改动在事后都无从对账（2026-11-02 用户报障时
       // 只能靠翻 config.json 的历史备份才看出是哪个字段被改了）。
-      const nextDefault = models.find(m => m && m.isDefault) || null
+      const nextDefault = nextModels.find(m => m && m.isDefault) || null
       if ((prevDefault?.id || '') !== (nextDefault?.id || '')) {
         logger.info(
           `[config] 默认模型: ${prevDefault ? modelLabel(prevDefault) : '（未设置）'}`
@@ -1414,11 +1418,13 @@ ${diffText || '(no staged content, please infer from the file list)'}`
           model: candidate.model,
           apiKey: candidate.apiKey,
         })
+        // temperature 走统一的模型配置口径（默认不传；kimi-k3.2-flash 恒为 1）
+        const temperature = resolveRequestTemperature(candidate)
         const body = JSON.stringify({
           model: candidate.model,
           messages: [{ role: 'user', content: prompt }],
           max_tokens: 1024,
-          temperature: 0.3,
+          ...(temperature !== undefined ? { temperature } : {}),
           stream: false
         })
         const controller = new AbortController()

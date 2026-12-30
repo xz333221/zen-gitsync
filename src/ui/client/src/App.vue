@@ -77,6 +77,7 @@ import { useLocaleStore } from '@stores/localeStore'
 import { useInstancesStore } from '@stores/instancesStore'
 import { useToolsStore } from '@stores/toolsStore'
 import { useMonitorStore } from '@stores/monitorStore'
+import { useChatModelOverrideStore } from '@stores/chatModelOverride'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { ALL_AI_CONTEXT_SECTIONS, refreshAiContext, refreshAiContextForView } from '@/composables/useAiContextSync'
 import { useThemeObserver } from '@/composables/useThemeObserver'
@@ -191,8 +192,18 @@ const currentDirectory = computed(() => configStore.currentDirectory)
 // 默认模型（设置里标了「默认」的那条）
 const defaultModel = computed(() => configStore.models.find((m: any) => m.isDefault) ?? null)
 
+// g ai 对话里模型被自动切换过（主模型失败 → 备用模型接手）时，底栏要跟着改成
+// 「当前模型 xxx」—— 否则界面看着还是默认那个模型，用户根本不知道换了（2026-12-30 用户报）。
+// 覆盖值由 AgentView 写（见 stores/chatModelOverride.ts），切会话 / 新建 / 手动改选后清掉。
+const chatModelOverride = useChatModelOverrideStore()
+/** 底栏实际显示的那条模型（有自动切换覆盖时优先） */
+const footerModel = computed(() => {
+  const o = chatModelOverride.override
+  if (o) return { name: o.label, model: o.model, baseURL: o.baseURL || '' }
+  return defaultModel.value
+})
 const defaultModelName = computed(() => {
-  const m = defaultModel.value
+  const m = footerModel.value
   if (!m) return ''
   return m.name || m.model
 })
@@ -516,11 +527,11 @@ const { theme: resolvedTheme } = useThemeObserver()
 // 底栏「默认模型」前面的服务商 logo：按模型的 baseURL 认服务商，跟
 // 「设置 → AI 模型配置」里接口地址输入框左侧那颗是同一套图标（见 @/utils/providerLogo）
 const defaultModelLogo = computed(() =>
-  providerLogoUrlForBaseURL(defaultModel.value?.baseURL, resolvedTheme.value)
+  providerLogoUrlForBaseURL(footerModel.value?.baseURL, resolvedTheme.value)
 )
 // 右下角模型家族小标：先按显示名认，认不出再按真实模型名认
 const defaultModelFamilyLogo = computed(() => {
-  const m = defaultModel.value
+  const m = footerModel.value
   if (!m) return ''
   return modelLogoUrlForModel(m.name, m.baseURL, resolvedTheme.value)
     || modelLogoUrlForModel(m.model, m.baseURL, resolvedTheme.value)
@@ -1176,7 +1187,7 @@ function stopVResize() {
       v-if="defaultModelName"
       type="button"
       class="footer-model-hint"
-      :aria-label="`${$t('@F13B4:默认模型')}: ${defaultModelName}`"
+      :aria-label="`${chatModelOverride.override ? $t('@F13B4:当前模型') : $t('@F13B4:默认模型')}: ${defaultModelName}`"
       @click="() => openUserSettingsDialog('ai-models')"
     >
       <span v-if="defaultModelLogo" class="footer-model-hint__icon">
@@ -1201,8 +1212,13 @@ function stopVResize() {
           />
         </span>
       </span>
-      <span class="footer-model-hint__label">{{ $t('@F13B4:默认模型') }}</span>
+      <span class="footer-model-hint__label">
+        {{ chatModelOverride.override ? $t('@F13B4:当前模型') : $t('@F13B4:默认模型') }}
+      </span>
       <span class="footer-model-hint__name">{{ defaultModelName }}</span>
+      <span v-if="chatModelOverride.override" class="footer-model-hint__auto">
+        {{ $t('@F13B4:自动切换') }}
+      </span>
     </button>
     <div class="footer-right">
       <AppVersionBadge :auto-check="initCompleted" />
@@ -2231,6 +2247,18 @@ h1 {
   overflow: hidden;
   text-overflow: ellipsis;
   transition: color var(--transition-base) var(--ease-custom), opacity var(--transition-base) var(--ease-custom);
+}
+
+/* 「自动切换」小标：g ai 对话里模型被自动换掉后，底栏用琥珀色标出——
+   和默认模型的区别一眼能看出来（flat 的 tinted 底色，不用圆角 + 边框）。 */
+.footer-model-hint__auto {
+  flex: none;
+  padding: 0 5px;
+  background: var(--role-active-surface);
+  color: var(--role-active-ink);
+  font-size: var(--font-size-xs);
+  line-height: 16px;
+  white-space: nowrap;
 }
 
 /* app body 包含活动栏 + 内容区 */

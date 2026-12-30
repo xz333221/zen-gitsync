@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
@@ -14,6 +14,10 @@ delete process.env.HOMEDRIVE;
 delete process.env.HOMEPATH;
 
 const { registerAgentRoutes, waitForAgentAnswer } = await import('./agentRoutes.js');
+// 模型健康表是进程内共享状态：上一条用例失败过的模型会进冷却，影响下一条的备用链顺序。
+// 每个用例从干净的表开始，避免用例之间互相污染。
+import { resetModelHealth } from '../../../../utils/modelHealth.js';
+beforeEach(() => resetModelHealth());
 
 // 工作区状态快照的替身。真实实现会 spawn `gh` / `gitee` / PowerShell 并联网,
 // 单测里一律用空壳 —— 否则跑一次对话就在测试机上拉起一串子进程、还连一次网。

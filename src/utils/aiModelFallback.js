@@ -29,6 +29,8 @@
 //      isFatal 判定，本层只负责「能不能继续」这件事的分发。
 // ─────────────────────────────────────────────────────────────
 
+import { orderCandidatesByHealth, recordModelSuccess, recordModelFailure } from './modelHealth.js';
+
 /** 一次请求最多尝试几个模型（默认 + 备用） */
 export const MAX_FALLBACK_MODELS = 3;
 
@@ -105,8 +107,15 @@ export function buildModelFallbackChain(models, { limit = MAX_FALLBACK_MODELS, d
     ? [usable[defaultIndex], ...usable.slice(0, defaultIndex), ...usable.slice(defaultIndex + 1)]
     : usable;
 
-  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : ordered.length;
-  return ordered.slice(0, cap);
+  // 首选（默认模型 / 调用方显式指定的那个）永远排第一；**其余候选按健康度重排** ——
+  // 刚确认不可用的模型（过期 key / 余额不足 / 超时…，见 utils/modelHealth.js）排到最后，
+  // 别让它们占掉候选名额、也别让备用链先去撞它们。健康表为空时是稳定排序，口径不变。
+  const healthOrdered = ordered.length > 1
+    ? [ordered[0], ...orderCandidatesByHealth(ordered.slice(1))]
+    : ordered;
+
+  const cap = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : healthOrdered.length;
+  return healthOrdered.slice(0, cap);
 }
 
 /**
@@ -149,8 +158,12 @@ export async function runWithModelFallback(chain, run, opts = {}) {
     const model = list[i];
     try {
       const result = await run(model, i);
+      // 成功的模型记进健康表：其它 AI 功能 / g ai 对话的备用链排序都会用到
+      recordModelSuccess(model);
       return { result, model, attempts };
     } catch (err) {
+      // 失败的模型进冷却（参数类错误除外，见 utils/modelHealth.js）
+      recordModelFailure(model, err);
       attempts.push({ model, label: modelLabel(model), message: errorMessage(err), error: err });
       let fatal = isAbortLikeError(err);
       if (!fatal && typeof isFatal === 'function') {

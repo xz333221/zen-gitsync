@@ -571,6 +571,62 @@
               {{ $t('@42BB9:默认模型调用失败时，会自动依次尝试其余已配置模型（最多 3 个）') }}
             </p>
 
+            <!-- 模型温度（temperature）：按模型单独配置（2026-12-30 起）
+                 口径：默认不传（由供应商用自己的默认值）；打开开关才发送，默认值 1；
+                 kimi-k3.2-flash 是思考模型、只接受 1 —— 锁死显示 1，不可修改（后端也会强制写成 1）。 -->
+            <div class="settings-section model-temperature-section">
+              <div class="section-title model-section-title">
+                <span>{{ $t('@42BB9:模型温度（temperature）') }}</span>
+              </div>
+              <p class="setting-hint-block model-temperature-hint">
+                {{ $t('@42BB9:默认不传 temperature（由模型供应商决定）；打开开关才会发送，默认 1，可填 0～2。') }}
+              </p>
+              <p v-if="!temperatureModelRows.length" class="setting-hint-block model-temperature-empty">
+                {{ $t('@42BB9:还没有已配置的模型') }}
+              </p>
+              <div v-else class="model-temperature-list">
+                <div
+                  v-for="row in temperatureModelRows"
+                  :key="row.id"
+                  class="model-temperature-row"
+                >
+                  <div class="model-temperature-name">
+                    <span class="model-temperature-title">{{ row.label }}</span>
+                    <span class="model-temperature-sub">{{ row.model }}</span>
+                  </div>
+                  <div class="model-temperature-control">
+                    <span v-if="row.locked" class="model-temperature-locked">
+                      {{ $t('@42BB9:固定 {value}（该模型只接受 1，不可修改）', { value: row.value }) }}
+                    </span>
+                    <template v-else>
+                      <label class="model-temperature-toggle">
+                        <input
+                          type="checkbox"
+                          :checked="row.enabled"
+                          :disabled="savingTemperature"
+                          @change="onTemperatureToggle(row, $event)"
+                        />
+                        <span>{{ $t('@42BB9:传 temperature') }}</span>
+                      </label>
+                      <el-input-number
+                        v-if="row.enabled"
+                        :model-value="row.value"
+                        :min="TEMPERATURE_MIN"
+                        :max="TEMPERATURE_MAX"
+                        :step="0.1"
+                        :precision="2"
+                        :disabled="savingTemperature"
+                        size="small"
+                        controls-position="right"
+                        class="model-temperature-input"
+                        @change="onTemperatureChange(row, $event)"
+                      />
+                    </template>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <!-- 本机 WorkBuddy 本地桥接的详细接入指南（折叠块，随本机环境预置）。
                  账号令牌仍由 DSH 的 WorkBuddy 连接器保管；这里只展示本机回环地址、
                  已保存的模型名、启动脚本和排障入口，不把任何真实令牌写进前端。 -->
@@ -1438,6 +1494,77 @@ function handleAutoSwitchNotice(payload: { to?: { displayName?: string; modelNam
   if (!name) return
   void handleSavedModelsChanged()
   ElMessage.success($t('@42BB9:默认模型不可用，已自动切换到 {name}', { name }))
+}
+
+// ===== 模型温度（temperature）=====
+// 口径与后端 src/utils/modelTemperature.js 一致：
+//   · 默认不传（enabled=false）→ 请求体里不带 temperature 字段，用供应商默认；
+//   · 打开开关 → 发送，默认 1，可填 0~2；
+//   · kimi-k3.2-flash 只接受 1：锁死显示 1、不可修改（保存时后端也会强制写成 1）。
+// 存储：config.json 的 models[] 每条上的 temperature 字段（没这个字段 = 不传）。
+const TEMPERATURE_LOCKED_MODEL = 'kimi-k3.2-flash'
+const TEMPERATURE_DEFAULT = 1
+const TEMPERATURE_MIN = 0
+const TEMPERATURE_MAX = 2
+interface TemperatureModelRow {
+  id: string
+  label: string
+  model: string
+  locked: boolean
+  enabled: boolean
+  value: number
+}
+function parseModelTemperature(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null
+  const n = Number(value)
+  if (!Number.isFinite(n)) return null
+  return Math.min(TEMPERATURE_MAX, Math.max(TEMPERATURE_MIN, n))
+}
+const temperatureModelRows = computed<TemperatureModelRow[]>(() =>
+  (configStore.models || []).map((m: any) => {
+    const model = String(m?.model || '')
+    const locked = model.trim().toLowerCase() === TEMPERATURE_LOCKED_MODEL
+    const t = parseModelTemperature(m?.temperature)
+    return {
+      id: String(m?.id || model),
+      label: String(m?.name || model || m?.id || ''),
+      model,
+      locked,
+      // 锁死模型永远算「已开启」（省得界面显示成"不传"）
+      enabled: locked || t !== null,
+      value: locked ? TEMPERATURE_DEFAULT : (t ?? TEMPERATURE_DEFAULT),
+    }
+  })
+)
+const savingTemperature = ref(false)
+/** 改一条模型的 temperature 并写回（value=null 表示不传，删掉该字段） */
+async function persistModelTemperature(modelId: string, value: number | null) {
+  if (savingTemperature.value) return
+  const updated = (configStore.models || []).map((m: any) => {
+    if (String(m?.id || m?.model || '') !== modelId) return { ...m }
+    const next = { ...m }
+    if (value === null) delete next.temperature
+    else next.temperature = value
+    return next
+  })
+  savingTemperature.value = true
+  try {
+    const ok = await configStore.saveModels(updated as any)
+    if (!ok) ElMessage.error($t('@42BB9:保存模型温度失败'))
+  } finally {
+    savingTemperature.value = false
+  }
+}
+function onTemperatureToggle(row: TemperatureModelRow, ev: Event) {
+  if (row.locked) return
+  const checked = (ev?.target as HTMLInputElement | null)?.checked === true
+  void persistModelTemperature(row.id, checked ? TEMPERATURE_DEFAULT : null)
+}
+function onTemperatureChange(row: TemperatureModelRow, value: unknown) {
+  if (row.locked) return
+  const n = parseModelTemperature(value)
+  if (n === null) return
+  void persistModelTemperature(row.id, n)
 }
 
 // ===== 模型中心同步（ai-model-hub）=====
@@ -2868,6 +2995,69 @@ async function openSystemConfigFile() {
 .model-fallback-hint {
   margin: 10px 0 0;
   line-height: 1.5;
+}
+/* 模型温度（temperature）设置：一行一条模型（左边名字，右边开关 / 数值输入 / 锁定说明）。
+   不用「圆角 + 单 border」那套（用户明确不喜欢），用 flat 的浅底色分组。 */
+.model-temperature-hint {
+  margin: 4px 0 8px;
+  line-height: 1.5;
+}
+.model-temperature-empty {
+  margin: 4px 0 0;
+}
+.model-temperature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+}
+.model-temperature-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  background: var(--el-fill-color-light);
+}
+.model-temperature-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.model-temperature-title {
+  font-size: var(--font-size-sm);
+  color: var(--el-text-color-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-temperature-sub {
+  font-size: var(--font-size-xs);
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-temperature-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.model-temperature-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-sm);
+  color: var(--el-text-color-regular);
+  cursor: pointer;
+}
+.model-temperature-locked {
+  font-size: var(--font-size-sm);
+  color: var(--el-text-color-secondary);
+}
+.model-temperature-input {
+  width: 110px;
 }
 /* 联网搜索分区。Key 是敏感凭据：输入框给足宽度、右侧显示"可选/去申请"提示。
    标记与链接都不用"圆角 + 单 border"那种样式（用户明确不喜欢）。 */

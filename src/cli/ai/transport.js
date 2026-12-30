@@ -1,9 +1,19 @@
 import { TOOL_DEFINITIONS } from './tools.js'
 import { buildAiChatRequest, describeAiHttpError } from '../../utils/aiEndpoint.js'
 import { normalizeUsage } from './telemetry.js'
+import { resolveRequestTemperature } from '../../utils/modelTemperature.js'
 
 // Some compatible gateways reject stream_options. Remember that for this process.
 const withoutStreamUsage = new Set()
+
+// temperature 的口径住在 utils/modelTemperature.js（默认不传 / 配置里填了才传 / kimi-k3.2-flash 恒 1）。
+// 这里只留一条运行期兜底：万一有别的模型也只认 temperature=1（报 "`temperature` only 1 is allowed…"），
+// 撞上就记住，之后该模型一律发 1（key = url + model，同 withoutStreamUsage）。
+const temperatureOneOnly = new Set()
+
+// 「temperature 只认 1」的报错判定（中英文都收）：401 之类别的错不能误判成它
+const TEMPERATURE_ONLY_ONE_RE = /temperature/i
+const ONLY_ONE_HINT_RE = /\bonly\s*1\b|only\s+one\b|must\s+be\s+1\b|仅支持\s*1|只能是\s*1|只能为\s*1|只允许\s*1|只能\s*1/i
 
 // ── 超时与自动重试口径（2026-10-09 改） ────────────────────────────────
 //
@@ -134,7 +144,11 @@ export async function streamChatOnce({ model, messages, signal, onToken = () => 
   const omit = Array.isArray(omitTools) && omitTools.length ? new Set(omitTools.map(String)) : null
   const base = omit ? TOOL_DEFINITIONS.filter(def => !omit.has(def.function?.name)) : TOOL_DEFINITIONS
   const tools = Array.isArray(extraTools) && extraTools.length ? [...base, ...extraTools] : base
-  const body = { model: model.model, messages, tools, temperature: 0.3, stream: true }
+  // temperature：默认**不带**这个字段（让供应商用自己的默认值，与 dsh / Codex 等同一口径）；
+  // 模型配置里显式填了 temperature 才传（kimi-k3.2-flash 锁死 1，见 utils/modelTemperature.js）
+  const requestTemperature = temperatureOneOnly.has(providerKey) ? 1 : resolveRequestTemperature(model)
+  const body = { model: model.model, messages, tools, stream: true }
+  if (requestTemperature !== undefined) body.temperature = requestTemperature
   if (!withoutStreamUsage.has(providerKey)) body.stream_options = { include_usage: true }
   const abortedByUser = () => Boolean(signal?.aborted)
   const emptyResult = () => ({ content: '', reasoning: '', toolCalls: [], usage: null, aborted: true, finishReason: '' })
@@ -202,15 +216,27 @@ export async function streamChatOnce({ model, messages, signal, onToken = () => 
       const request = () => fetchFn(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal })
       let resp = await request()
       if (!resp.ok) {
-        const detail = describeAiHttpError(await resp.text().catch(() => ''), resp.status)
-        if ([400, 422].includes(resp.status) && body.stream_options && /stream_options|include_usage/i.test(detail)) {
-          // 网关不认 stream_options：去掉它再来一次。这不是"重试"（请求本身没错），
-          // 所以不占重试次数，也不通知 onRetry。
-          delete body.stream_options
-          withoutStreamUsage.add(providerKey)
+        // 请求参数被网关拒绝时自动纠一次再发（不认 stream_options / temperature 只认 1）。
+        // 这不是"重试"（请求本身没错），不占重试次数，也不通知 onRetry。
+        for (let fixes = 0; fixes < 2; fixes++) {
+          const detail = describeAiHttpError(await resp.text().catch(() => ''), resp.status)
+          const fixable = [400, 422].includes(resp.status)
+          if (fixable && body.stream_options && /stream_options|include_usage/i.test(detail)) {
+            // 网关不认 stream_options：去掉它再来一次
+            delete body.stream_options
+            withoutStreamUsage.add(providerKey)
+          } else if (fixable && body.temperature !== 1
+            && TEMPERATURE_ONLY_ONE_RE.test(detail) && ONLY_ONE_HINT_RE.test(detail)) {
+            // 思考类模型只认 temperature=1（如火山方舟的 kimi-k3.2-flash）：改成 1 重发，并记住
+            body.temperature = 1
+            temperatureOneOnly.add(providerKey)
+          } else {
+            throw httpFailure(resp.status, detail, resp.statusText, { retryAfterMs: readRetryAfter(resp) })
+          }
           touch()
           resp = await request()
-        } else throw httpFailure(resp.status, detail, resp.statusText, { retryAfterMs: readRetryAfter(resp) })
+          if (resp.ok) break
+        }
       }
       if (!resp.ok || !resp.body) {
         throw httpFailure(resp.status, describeAiHttpError(await resp.text().catch(() => ''), resp.status), resp.statusText,

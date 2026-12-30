@@ -38,6 +38,12 @@ export interface ModelInfo {
   model: string
   isDefault: boolean
   apiKey: string
+  /**
+   * 请求用的 temperature（可选）：
+   * 没有这个字段 = 不传 temperature（交给供应商默认）；
+   * 填了 = 发这个值（0~2）；kimi-k3.2-flash 恒为 1（设置页锁死，后端也强制）。
+   */
+  temperature?: number
 }
 
 // 联网搜索配置（全局配置，CLI `g ai` 与 Web 智能体共用）。

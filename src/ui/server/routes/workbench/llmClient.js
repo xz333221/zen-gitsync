@@ -24,6 +24,7 @@
 
 import { stripThinkingBlocks, extractFirstJsonObject } from './jsonParse.js';
 import { buildAiChatRequest, describeAiHttpError } from '../../../../utils/aiEndpoint.js';
+import { resolveRequestTemperature } from '../../../../utils/modelTemperature.js';
 
 /**
  * 推理模型的 `max_tokens` 是「思考 + 正文」**共用**的（见 callLlmStream 的注释）：
@@ -102,10 +103,12 @@ export async function callLlmJson(model, prompt, opts = {}) {
 
   /** 单次尝试：发请求 + 解析 JSON。失败一律 throw，由外层决定要不要加预算重试 */
   async function attempt(budget) {
+    // temperature 走统一的模型配置口径（默认不传；kimi-k3.2-flash 恒为 1）
+    const temperature = resolveRequestTemperature(model);
     const payload = {
       model: model.model,
       messages,
-      temperature: 0.4,
+      ...(temperature !== undefined ? { temperature } : {}),
       response_format: { type: 'json_object' },
       stream: false,
     };
@@ -244,11 +247,13 @@ export async function callLlmStream(model, input, onDelta, opts = {}) {
     messages.push({ role: 'user', content: userContent });
   }
 
+  // temperature 走统一的模型配置口径（默认不传；kimi-k3.2-flash 恒为 1）
+  const temperature = resolveRequestTemperature(model);
   const body = JSON.stringify({
     model: model.model,
     messages,
     max_tokens: maxTokens,
-    temperature: 0.4,
+    ...(temperature !== undefined ? { temperature } : {}),
     // 注意：stream: true 模式下不能同时使用 response_format:{type:'json_object'}，
     // 部分 provider 会在收到两个一起时报错/静默卡住。改在 prompt 里约束 JSON 输出即可。
     stream: true,

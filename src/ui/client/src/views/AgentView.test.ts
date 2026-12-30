@@ -28,6 +28,7 @@ const agent = vi.hoisted(() => ({
   currentEngine: null as any,
   pendingEngine: null as any,
   currentEngineModel: null as any,
+  modelSwitchNotice: null as any,
   isEngineLocked: null as any,
   pickEngine: null as any,
   messages: null as any,
@@ -60,6 +61,7 @@ vi.mock('@/composables/useAgentChat', async () => {
   agent.currentEngine = ref('gai')
   agent.pendingEngine = ref('gai')
   agent.currentEngineModel = ref('')
+  agent.modelSwitchNotice = ref(null)
   agent.isEngineLocked = ref(false)
   agent.pickEngine = vi.fn()
   agent.messages = ref([])
@@ -89,6 +91,7 @@ vi.mock('@/composables/useAgentChat', async () => {
       currentEngine: agent.currentEngine,
       pendingEngine: agent.pendingEngine,
       currentEngineModel: agent.currentEngineModel,
+      modelSwitchNotice: agent.modelSwitchNotice,
       isEngineLocked: agent.isEngineLocked,
       pickEngine: agent.pickEngine,
       loadSessions: agent.loadSessions,
@@ -216,6 +219,7 @@ beforeEach(() => {
   agent.currentEngine.value = 'gai'
   agent.pendingEngine.value = 'gai'
   agent.currentEngineModel.value = ''
+  agent.modelSwitchNotice.value = null
   agent.isEngineLocked.value = false
   agent.pickEngine.mockClear()
   agent.sendMessage.mockClear()

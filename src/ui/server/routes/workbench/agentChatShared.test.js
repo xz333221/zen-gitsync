@@ -197,7 +197,8 @@ test('请求体带上 stream_options,与 CLI 一致地统计 usage', async () =>
 
   assert.deepEqual(sent.stream_options, { include_usage: true })
   assert.equal(sent.stream, true)
-  assert.equal(sent.temperature, 0.3)
+  // 2026-12-30 起：模型没配 temperature 就**不传**这个字段（交给供应商默认）
+  assert.equal('temperature' in sent, false, '默认不该带 temperature')
   assert.ok(Array.isArray(sent.tools) && sent.tools.length > 0, '内置工具表必须随请求下发')
 })
 
@@ -483,6 +484,61 @@ test('已经吐出内容后失败不换模型（避免把半截答案再吐一�
   assert.deepEqual(seen, ['test'], '已输出内容后不能换模型')
   assert.ok(!events.some(e => e.type === 'model_switched'))
   assert.ok(events.some(e => e.type === 'error' && /LLM 请求失败/.test(e.error)))
+})
+
+test('所有候选都失败：报错要列出每个模型各自的报错，而不是只剩最后一个', async () => {
+  const { resetModelHealth } = await import('../../../../utils/modelHealth.js')
+  resetModelHealth()
+  const session = newSession('ag-fallback-all-fail', withSystem())
+  const streamFn = async ({ model: m }) => {
+    if (m.model === 'test') {
+      throw Object.assign(new Error('HTTP 400: `temperature` only 1 is allowed for this model'), { status: 400 })
+    }
+    throw Object.assign(new Error('HTTP 401: This API key has expired. Create a new API key in OpenCode console'), { status: 401 })
+  }
+  const { events } = await runWeb({
+    session,
+    userMessage: 'hello',
+    respond: okStream,
+    streamFn,
+    ctx: { fallbackModels: [backupModel] },
+  })
+  const errEvt = events.find(e => e.type === 'error')
+  assert.ok(errEvt, '必须发 error 事件')
+  assert.match(errEvt.error, /^所有 AI 模型都调用失败/)
+  assert.match(errEvt.error, /test（HTTP 400/)
+  assert.match(errEvt.error, /备用模型（HTTP 401/)
+  resetModelHealth()
+})
+
+test('切换备用时优先挑能用的：刚失败的（冷却中）候补跳过，不先撞它', async () => {
+  const { recordModelFailure, resetModelHealth } = await import('../../../../utils/modelHealth.js')
+  resetModelHealth()
+  const deadModel = { model: 'dead', name: '过期 key 的模型', baseURL: 'https://dead.invalid/v1', apiKey: 'k3' }
+  const goodModel = { model: 'good', name: '能用的模型', baseURL: 'https://good.invalid/v1', apiKey: 'k4' }
+  // deadModel 刚因 key 过期失败过（进 30 分钟冷却）
+  recordModelFailure(deadModel, Object.assign(new Error('HTTP 401: This API key has expired'), { status: 401 }))
+
+  // 配置顺序里 deadModel 排在 goodModel 前面 —— 但健康排序应该把 goodModel 提到前面
+  const seen = []
+  const session = newSession('ag-fallback-health', withSystem())
+  const streamFn = async ({ model: m }) => {
+    seen.push(m.model)
+    if (m.model === 'test') throw Object.assign(new Error('HTTP 429: 已达到 Token Plan 用量上限'), { status: 429 })
+    return { content: 'ok', reasoning: '', toolCalls: [], usage: null, aborted: false, finishReason: 'stop' }
+  }
+  const { events } = await runWeb({
+    session,
+    userMessage: 'hello',
+    respond: okStream,
+    streamFn,
+    ctx: { fallbackModels: [deadModel, goodModel] },
+  })
+  assert.deepEqual(seen, ['test', 'good'], '冷却中的 deadModel 不该被先试')
+  const switched = events.find(e => e.type === 'model_switched')
+  assert.equal(switched?.to, '能用的模型')
+  assert.equal(session.engineModel, 'good', '会话落定的模型同步成实际在用的那个')
+  resetModelHealth()
 })
 
 test('runAgentTurn：工具循环里多轮请求的 usage 逐项累计，fallback 只算成功那次', async () => {

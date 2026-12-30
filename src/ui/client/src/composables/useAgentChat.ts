@@ -156,6 +156,23 @@ export interface QueuedAgentMessage {
   options: AgentSendOptions
 }
 
+/**
+ * 一次「主模型失败 → 自动切换到备用模型」的记录（服务端 model_switched 事件的形状）。
+ * 它只是展示用：不进请求体、不进会话历史。
+ */
+export interface ModelSwitchNotice {
+  /** 失败的主模型展示名 */
+  from: string
+  /** 实际接手的备用模型展示名 */
+  to: string
+  /** 失败的主模型 model 字段（config.models[].model） */
+  fromModel: string
+  /** 实际接手的备用模型 model 字段 */
+  toModel: string
+  /** 失败原因（截断过的错误文案） */
+  reason: string
+}
+
 // 后端 session 完整数据
 interface AgentSession {
   version: number
@@ -878,6 +895,14 @@ export function useAgentChat() {
     return isAgentEngineId(meta?.engine) ? meta!.engine as AgentEngineId : pendingEngine.value
   })
 
+  /**
+   * 本会话最近一次「主模型调用失败 → 自动切换到备用模型」的记录（null = 本会话没切过）。
+   * 服务端在 model_switched 事件里给了 from/to/fromModel/toModel/reason。
+   * 界面拿它出两处可见提示：对话区一条常驻提示条 + 底部模型片 / footer 显示实际在用的模型
+   * （2026-12-30 用户报：只在右下角弹一下就消失的 ElMessage 根本看不出模型被换了）。
+   */
+  const modelSwitchNotice = ref<ModelSwitchNotice | null>(null)
+
   /** 当前会话落盘的外部引擎模型（hub 模型名）；新会话 / g ai 会话为空串 */
   const currentEngineModel = ref('')
   watch(
@@ -1369,6 +1394,8 @@ export function useAgentChat() {
     }
     sessionLoading.value = true
     currentSessionId.value = sessionId
+    // 切到另一条会话：上一条会话的「模型已自动切换」提示不该带过来
+    modelSwitchNotice.value = null
     try {
       const resp = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}`)
       const res = await resp.json()
@@ -1469,6 +1496,7 @@ export function useAgentChat() {
     currentSessionId.value = null
     draftFileSpace.value = ''
     currentEngineModel.value = ''
+    modelSwitchNotice.value = null
   }
 
   // ── 发送消息（SSE 流式，按会话隔离，可后台并行） ────────
@@ -1806,13 +1834,24 @@ export function useAgentChat() {
             }
 
             // 默认模型调用失败（额度用完 / 被限流 / 网关报错），服务端已切换备用模型继续本轮。
-            // 只提示切到了哪个；断点不用回退 —— 换模型只发生在还没吐出任何内容时。
-            case 'model_switched':
-              ElMessage.warning($t('@AGENT:模型 {from} 调用失败，已自动切换到 {to}', {
+            // 断点不用回退 —— 换模型只发生在还没吐出任何内容时。
+            // 除了 toast，还要记进 modelSwitchNotice：对话区出常驻提示条，底部的模型片 / footer
+            // 也要改成实际在用的那个模型（否则界面上看着还是原来那个，用户根本不知道换了）。
+            case 'model_switched': {
+              const notice: ModelSwitchNotice = {
                 from: String(evt.from || ''),
-                to: String(evt.to || '')
+                to: String(evt.to || ''),
+                fromModel: String(evt.fromModel || ''),
+                toModel: String(evt.toModel || ''),
+                reason: String(evt.reason || '').slice(0, 240)
+              }
+              modelSwitchNotice.value = notice
+              ElMessage.warning($t('@AGENT:模型 {from} 调用失败，已自动切换到 {to}', {
+                from: notice.from,
+                to: notice.to
               }))
               break
+            }
 
             case 'thinking':
               if (!assistantMsg.reasoning) {
@@ -2291,6 +2330,8 @@ export function useAgentChat() {
     currentEngine,
     pendingEngine,
     currentEngineModel,
+    // 本会话最近一次自动切换模型的记录（null = 没切过）；驱动提示条 + 底部模型显示
+    modelSwitchNotice,
     isEngineLocked,
     pickEngine,
     loadSessions,

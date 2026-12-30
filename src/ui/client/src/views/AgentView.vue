@@ -33,6 +33,7 @@ import 'zen-ai-chat-ui/style.css'
 import { useConfigStore } from '@/stores/configStore'
 import { useGitStore } from '@/stores/gitStore'
 import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
+import { useChatModelOverrideStore } from '@/stores/chatModelOverride'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { useSessionDrafts } from '@/composables/useSessionDrafts'
 import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
@@ -203,6 +204,8 @@ const {
   currentEngine,
   pendingEngine,
   currentEngineModel,
+  // 本会话最近一次「主模型失败 → 自动切换到备用模型」的记录；提示条 / 模型片 / footer 都读它
+  modelSwitchNotice,
   isEngineLocked,
   pickEngine,
   stop,
@@ -319,6 +322,8 @@ function onExternalModelSelect(value: string) {
   // 外部引擎落盘后模型锁死（续聊沿用）；g ai 会话允许中途换模型
   if (isEngineLocked.value && !isGaiEngine.value) return
   if (!isGaiEngine.value && !isExternalAgentEngine(engine)) return
+  // 用户手动改选模型：上一条「已自动切换」的提示（提示条 + footer 覆盖）就此作废
+  modelSwitchNotice.value = null
   const save = (configStore as any).setExternalEngineModel
   if (typeof save === 'function') {
     void save.call(configStore, engine, value)
@@ -497,7 +502,45 @@ const sendModelOption = computed(() => (
 // 模型：选得了模型时（g ai / 外部引擎 + 网关）显示选中的那个，否则读设置里标了「默认」的那一条，
 // 让用户一眼知道这轮是谁在跑；读不到就传 undefined —— 工具条那一片不渲染，
 // 不显示"未知"占位（库的 prop 默认空串同样不渲染）。
+// 本会话模型被自动切换过（主模型失败 → 服务端换备用模型继续）：
+// 实际在用的是那个备用模型 —— 它就是 configStore.models 里 model 字段对得上的那条。
+// g ai 专用；外部 CLI 会话的模型是锁死的，不走这条。
+const switchedModel = computed(() => {
+  if (!isGaiEngine.value) return null
+  const n = modelSwitchNotice.value
+  if (!n?.toModel) return null
+  const models = configStore.models || []
+  return models.find((x: any) => String(x?.model || '').trim() === n.toModel && String(x?.name || '').trim() === n.to)
+    || models.find((x: any) => String(x?.model || '').trim() === n.toModel)
+    || null
+})
+const switchedModelLabel = computed(() => {
+  if (!isGaiEngine.value || !modelSwitchNotice.value) return ''
+  const m: any = switchedModel.value
+  return String(m?.name || m?.model || modelSwitchNotice.value.to || '')
+})
+// 底栏（App.vue footer）不知道对话里切了模型 —— 通过 store 告诉它「现在实际在用的是谁」；
+// 切会话 / 新建会话 / 手动改选模型后清掉，footer 回到「默认模型」。
+const chatModelOverrideStore = useChatModelOverrideStore()
+watch(
+  () => {
+    const label = switchedModelLabel.value
+    if (!label) return null
+    const m: any = switchedModel.value
+    return {
+      label,
+      model: String(m?.model || modelSwitchNotice.value?.toModel || ''),
+      baseURL: String(m?.baseURL || ''),
+    }
+  },
+  (v) => { if (v) chatModelOverrideStore.set(v); else chatModelOverrideStore.clear() },
+  { immediate: true }
+)
+onBeforeUnmount(() => chatModelOverrideStore.clear())
+
 const inputModel = computed(() => {
+  // 模型被自动切换过：模型片显示**实际在用的那个**（不再是原来选的 / 默认的）
+  if (switchedModel.value) return switchedModel.value
   if (showExternalModelPicker.value) {
     const value = externalModelSelection.value
     // 选了「跟随 CLI 自带模型」：模型片显示这条，不冒充成某个模型中心的模型
@@ -512,7 +555,9 @@ const inputModel = computed(() => {
 const inputModelName = computed(() => {
   const m = inputModel.value
   if (!m) return ''
-  return m.name || m.model || ''
+  const name = m.name || m.model || ''
+  // 实际模型不是用户原来选的那个：加个「自动切换」标注，一眼看得出来被换了
+  return switchedModel.value ? $t('@AGENT:{name}（自动切换）', { name }) : name
 })
 // 模型片左侧的服务商品牌标：按模型的接口地址认（与底栏「默认模型」同一份映射）。
 // 认不出返回空串 → 组件回落成通用星标，不会留个破图。
@@ -1212,6 +1257,32 @@ defineExpose({
             </div>
 
             <!--
+              模型被自动切换过的常驻提示条。
+              原先只在右下角弹一个几秒就消失的 ElMessage —— 用户根本看不出模型换了
+              （2026-12-30 用户报）。这里贴在对话区顶部常驻；切会话 / 新建会话 /
+              手动改选模型后消失（状态在 useAgentChat 的 modelSwitchNotice）。
+            -->
+            <div v-if="modelSwitchNotice" class="agent-model-switch-notice" role="status">
+              <el-icon class="agent-model-switch-notice__icon"><Warning /></el-icon>
+              <span class="agent-model-switch-notice__text">
+                {{ $t('@AGENT:模型 {from} 调用失败，已自动切换到 {to}', {
+                  from: modelSwitchNotice.from,
+                  to: modelSwitchNotice.to
+                }) }}
+                <span v-if="modelSwitchNotice.reason" class="agent-model-switch-notice__reason">
+                  （{{ modelSwitchNotice.reason }}）
+                </span>
+              </span>
+              <button
+                type="button"
+                class="agent-model-switch-notice__close"
+                :title="$t('@AGENT:关闭提示')"
+                :aria-label="$t('@AGENT:关闭提示')"
+                @click="modelSwitchNotice = null"
+              >×</button>
+            </div>
+
+            <!--
               对话宿主：单独开一层裁剪边界。
               欢迎页在矮/窄窗口里会比可用高度还高，而它是垂直居中的 —— 溢出的部分
               会**向上**跑出 .acu-chat，盖到刚加的返回条上（把返回条的点击也一起吃掉，
@@ -1697,6 +1768,60 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* 模型已自动切换的常驻提示条：贴在对话区顶部，切会话 / 新建 / 手动改选模型后消失。
+   用 --role-active（琥珀）语义色铺一块 flat 的 tinted 底 + 左侧 3px 竖条，
+   不做「圆角 + 单边框」（用户明确不喜欢那种样式）。 */
+.agent-model-switch-notice {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 14px 0;
+  padding: 6px 8px 6px 10px;
+  background: var(--role-active-surface);
+  border-left: 3px solid var(--role-active-ink);
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+}
+
+.agent-model-switch-notice__icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--role-active-ink);
+  font-size: var(--font-size-base);
+}
+
+.agent-model-switch-notice__text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.agent-model-switch-notice__reason {
+  color: var(--text-secondary);
+}
+
+.agent-model-switch-notice__close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-meta);
+  font-size: var(--font-size-md);
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-primary);
+  }
 }
 
 /* g ai 头像是仓库自有的彩色标识（自带底色），不要再套组件库那层浅色圆底 ——

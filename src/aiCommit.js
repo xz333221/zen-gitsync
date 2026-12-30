@@ -20,6 +20,7 @@ import ora from 'ora';
 import config from './config.js';
 import { execGitCommand } from './utils/index.js';
 import { buildAiChatRequest } from './utils/aiEndpoint.js';
+import { resolveRequestTemperature } from './utils/modelTemperature.js';
 import { buildModelFallbackChain, modelLabel, runWithModelFallback } from './utils/aiModelFallback.js';
 import { isSkippedFile } from './utils/skipPatterns.js';
 
@@ -259,11 +260,13 @@ ${diffText || '(no staged content, please infer from the file list)'}`;
       model: model.model,
       apiKey: model.apiKey
     });
+    // temperature 走统一的模型配置口径（默认不传；kimi-k3.2-flash 恒为 1）
+    const temperature = resolveRequestTemperature(model);
     const body = JSON.stringify({
       model: model.model,
       messages: [{ role: 'user', content: prompt }],
       max_tokens: 1024,
-      temperature: 0.3,
+      ...(temperature !== undefined ? { temperature } : {}),
       stream: false
     });
 

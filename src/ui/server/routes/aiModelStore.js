@@ -41,6 +41,7 @@ import {
   DEFAULT_MODEL_HUB_URL,
 } from '../../../config.js';
 import { buildAiChatRequest } from '../../../utils/aiEndpoint.js';
+import { normalizeModelTemperature, sanitizeModelsTemperature } from '../../../utils/modelTemperature.js';
 import { ensureSystemCaTrusted } from '../../../cloudRelay/client.js';
 import logger from '../utils/logger.js';
 
@@ -166,7 +167,7 @@ function stableHubModelId(endpoint, model, usedIds) {
   return id;
 }
 
-function hubRecordFromItem(item, endpoint, modelName, id, isDefault) {
+function hubRecordFromItem(item, endpoint, modelName, id, isDefault, existing = null) {
   const record = {
     id,
     name: text(item?.name) || modelName,
@@ -179,6 +180,10 @@ function hubRecordFromItem(item, endpoint, modelName, id, isDefault) {
   };
   if (text(item?.accessKeyId)) record.accessKeyId = text(item.accessKeyId);
   if (text(item?.secretAccessKey)) record.secretAccessKey = text(item.secretAccessKey);
+  // 模型中心不下发 temperature：合并时保留本地已配的值（用户手动设过的不能被同步抹掉）。
+  // kimi-k3.2-flash 由 sanitizeModelsTemperature 统一强制成 1（这里照原样带过去即可）。
+  const previousTemperature = normalizeModelTemperature(existing?.temperature);
+  if (previousTemperature !== null) record.temperature = previousTemperature;
   return record;
 }
 
@@ -228,7 +233,7 @@ function mergeHubModels(currentModels, hubItems) {
       ? existing?.isDefault === true
       : (!adoptedDefault && entry.item?.isDefault === true);
     if (wantDefault && !existingDefault) adoptedDefault = true;
-    next.push(hubRecordFromItem(entry.item, entry.endpoint, entry.modelName, id, wantDefault));
+    next.push(hubRecordFromItem(entry.item, entry.endpoint, entry.modelName, id, wantDefault, existing));
     synced += 1;
   };
 
@@ -400,7 +405,10 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
   /** 写回模型列表；默认模型切换补一行日志，方便事后追溯"谁把默认换了" */
   async function saveModels(raw, nextModels, prevModels) {
     const prevDefault = prevModels.find(m => m?.isDefault) || null;
-    raw.models = nextModels;
+    // temperature 在这里统一收口：kimi-k3.2-flash 强制写成 1；有效数字保留（夹到 0~2）；
+    // 没填 / 无效就删掉字段（= 请求时不带 temperature，交给供应商默认）。
+    // 所有写入口（新增 / 编辑 / 复制 / 排序 / 设默认 / 删除 / 模型中心同步）都经过这里。
+    raw.models = sanitizeModelsTemperature(nextModels);
     if (nextModels.length === 0) raw.modelsSeeded = true;
     await configManager.writeRawConfigFile(raw);
     const nextDefault = nextModels.find(m => m?.isDefault) || null;
@@ -827,7 +835,8 @@ export function createAiModelConfigRouter({ configManager = config } = {}) {
     const resultMessage = `同步成功：拉取 ${synced} 个，移除 ${removed} 个，保留本地 ${keptLocal} 个`
       + (invalidSkipped > 0 ? `，跳过无效 ${invalidSkipped} 个` : '');
 
-    raw.models = next;
+    // temperature 统一在此收口（kimi-k3.2-flash 强制写成 1；无效值删掉）
+    raw.models = sanitizeModelsTemperature(next);
     if (next.length === 0) raw.modelsSeeded = true;
     raw.modelHub = { ...hub, lastSyncAt: startedAt, lastSyncResult: resultMessage };
     await configManager.writeRawConfigFile(raw);
