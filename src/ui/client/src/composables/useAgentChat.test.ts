@@ -1980,3 +1980,92 @@ describe('useAgentChat 引擎选择', () => {
     expect(saved[0].agentEngine).toBe('claude')
   })
 })
+
+describe('阶段摘要与多轮正文保留', () => {
+  const toSession = (messages: unknown[]) =>
+    ({ messages } as unknown as Parameters<typeof convertSessionToMessages>[0])
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    const store = useConfigStore()
+    store.setCurrentDirectory('C:/proj')
+  })
+
+  test('历史回放：report_summary 进 summaries、不进 toolCalls，时间线模式产出 summary 段', () => {
+    const session = toSession([
+      { role: 'user', content: '跑一个长任务' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [
+          { id: 's1', type: 'function', function: { name: 'report_summary', arguments: JSON.stringify({ summary: '第一阶段：已完成代码定位' }) } }
+        ]
+      },
+      { role: 'tool', tool_call_id: 's1', name: 'report_summary', content: '已展示阶段摘要' },
+      {
+        role: 'assistant',
+        content: '中间说明。',
+        tool_calls: [
+          { id: 't1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.ts"}' } },
+          { id: 's3', type: 'function', function: { name: 'report_summary', arguments: '{"summary":"第二阶段：修改完成"}' } }
+        ]
+      },
+      { role: 'tool', tool_call_id: 't1', name: 'read_file', content: '文件内容' },
+      { role: 'tool', tool_call_id: 's3', name: 'report_summary', content: 'ok' },
+      { role: 'assistant', content: '最终结论' }
+    ])
+
+    const merged = convertSessionToMessages(session)
+    expect(merged).toHaveLength(2)
+    expect(merged[1].summaries).toEqual([
+      { text: '第一阶段：已完成代码定位' },
+      { text: '第二阶段：修改完成' }
+    ])
+    expect(merged[1].toolCalls?.map(t => t.name)).toEqual(['read_file'])
+
+    const tl = convertSessionToMessages(session, { mergeTimeline: false })
+    expect(tl[1].timeline?.some(seg => seg.kind === 'summary' && seg.text === '第二阶段：修改完成')).toBe(true)
+  })
+
+  test('实时 SSE：summary 事件进入 summaries；done 只覆盖最后一轮正文、不丢工具循环前段内容', async () => {
+    const streams: SseStream[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.startsWith('/api/agent/sessions?')) return json({ success: true, sessions: [] })
+      if (url === '/api/agent/chat') {
+        const s = makeSseStream()
+        streams.push(s)
+        return new Response(s.stream as unknown as BodyInit, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        })
+      }
+      return json({ success: true })
+    }))
+
+    const chat = useAgentChat()
+    chat.newSession()
+    const sendPromise = chat.sendMessage('做一个多步任务')
+    await flush()
+
+    streams[0].send({ type: 'meta', sessionId: 'SUM1', title: '长任务' })
+    streams[0].send({ type: 'attempt', attempt: 1 })
+    streams[0].send({ type: 'content', delta: '先查一下现状。' })
+    streams[0].send({ type: 'summary', summary: '已完成环境检查', at: 1000 })
+    streams[0].send({ type: 'tool_call_start', toolCallId: 't1', name: 'read_file', argsPreview: 'a.ts', arguments: '{"path":"a.ts"}' })
+    streams[0].send({ type: 'tool_result', toolCallId: 't1', name: 'read_file', result: 'ok' })
+    streams[0].send({ type: 'attempt', attempt: 2 })
+    streams[0].send({ type: 'content', delta: '最终结论：全部完成。' })
+    streams[0].send({ type: 'done', content: '最终结论：全部完成。' })
+    streams[0].close()
+    await sendPromise
+
+    const msgs = chat.messages.value
+    const last = msgs[msgs.length - 1]
+    expect(last.role).toBe('assistant')
+    expect(last.summaries).toHaveLength(1)
+    expect(last.summaries?.[0].text).toBe('已完成环境检查')
+    expect(last.toolCalls?.map(t => t.name)).toEqual(['read_file'])
+    expect(last.content).toBe('先查一下现状。最终结论：全部完成。')
+    expect(last.status).toBe('done')
+  })
+})

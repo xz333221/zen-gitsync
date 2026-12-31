@@ -9,7 +9,7 @@
 //      （队列按会话各持一份，UI 在库的输入框条带里，见 queuedMessages / flushQueued）
 
 import { computed, getCurrentScope, onScopeDispose, reactive, ref, watch } from 'vue'
-import type { ChatMessage, ToolCall, ChatAttachment, SelectedFile, QueuedMessage, MessageTimelineSegment, TokenUsage } from 'zen-ai-chat-ui'
+import type { ChatMessage, ToolCall, ChatAttachment, SelectedFile, QueuedMessage, MessageTimelineSegment, TokenUsage, SummaryItem } from 'zen-ai-chat-ui'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { uid } from 'zen-ai-chat-ui'
 import { extractThinkSegments } from 'zen-ai-chat-ui'
@@ -252,6 +252,20 @@ interface AgentMsg {
 // ── 常量 ──────────────────────────────────────────────────
 const MAX_LOG_DISPLAY = 64 * 1024
 
+/** 阶段摘要工具名（对应后端 tools.js 的 REPORT_SUMMARY_TOOL_NAME；浏览器端单独留一份常量） */
+export const SUMMARY_TOOL_NAME = 'report_summary'
+
+/** 从 report_summary 的 arguments JSON 里提取摘要条目；空摘要 / 坏 JSON 返回 null */
+export function parseSummaryFromToolArgs(rawArgs: string): SummaryItem | null {
+  try {
+    const args = JSON.parse(rawArgs || '{}')
+    const text = String(args?.summary ?? '').trim()
+    return text ? { text } : null
+  } catch {
+    return null
+  }
+}
+
 // 新会话在服务端 meta 事件返回真实 sessionId 之前使用的本地临时 key 前缀
 const LOCAL_KEY_PREFIX = 'local-'
 
@@ -368,6 +382,7 @@ export function convertSessionToMessages(
       let reasoning = ''
       const timeline: MessageTimelineSegment[] = []
       const toolCalls: ToolCall[] = []
+      const summaries: SummaryItem[] = []
 
       let j = i
       while (j < msgCount) {
@@ -387,11 +402,22 @@ export function convertSessionToMessages(
           if (cur.tool_calls && cur.tool_calls.length > 0) {
             const recTools: ToolCall[] = []
             for (const tc of cur.tool_calls) {
+              const toolName = tc.function?.name || ''
+              const rawArgs = tc.function?.arguments || ''
+              // 阶段摘要走独立「阶段摘要」区，不进工具卡片（实时 SSE 也没为它发 tool_call_start）
+              if (toolName === SUMMARY_TOOL_NAME) {
+                const item = parseSummaryFromToolArgs(rawArgs)
+                if (item) {
+                  summaries.push(item)
+                  if (!mergeTimeline) timeline.push({ kind: 'summary', text: item.text })
+                }
+                continue
+              }
               const call: ToolCall = {
-                id: tc.id || tc.function?.name || uid(),
-                name: tc.function?.name || '',
-                arguments: tc.function?.arguments || '',
-                argsPreview: summarizeToolArgs(tc.function?.name || '', tc.function?.arguments || ''),
+                id: tc.id || toolName || uid(),
+                name: toolName,
+                arguments: rawArgs,
+                argsPreview: summarizeToolArgs(toolName, rawArgs),
                 status: 'done',
                 result: ''
               }
@@ -435,7 +461,8 @@ export function convertSessionToMessages(
       const hasContent = !!content
       const hasReasoning = !!reasoning
       const hasToolCalls = toolCalls.length > 0
-      if (hasContent || hasToolCalls || hasReasoning) {
+      const hasSummaries = summaries.length > 0
+      if (hasContent || hasToolCalls || hasReasoning || hasSummaries) {
         // 这一轮的用时（工具循环的多条记录合并成一条气泡，仍然是**同一轮**，
         // 与实时流式期间那个占位消息的口径一致）。
         // 时间戳一并补上：历史消息原先写的是 Date.now()（"翻译时刻"而不是"发送时刻"），
@@ -450,6 +477,7 @@ export function convertSessionToMessages(
           reasoning: hasReasoning ? reasoning : undefined,
           reasoningStatus: hasReasoning ? 'done' : undefined,
           toolCalls: hasToolCalls ? toolCalls : undefined,
+          summaries: hasSummaries ? summaries : undefined,
           timeline: !mergeTimeline && timeline.length > 0 ? timeline : undefined,
           status: 'done',
           createdAt: Number.isFinite(finishedAt) && timing
@@ -1702,6 +1730,8 @@ export function useAgentChat() {
     // 本次尝试的断点：服务端 attempt 事件给的"这一刻气泡里已经有多少内容"。
     // 自动重试时按它回退，只丢掉失败那次尝试吐的字（见 'retry' 分支）。
     let attemptMark: { content: number; reasoning: number; tools: number } | null = null
+    // 当前这次 LLM 请求开始前，前面几轮工具调用已经吐出的正文长度（done 只回最后一轮正文，合并时不能把它抹掉）
+    let attemptContentStart = 0
     // 分段模式（设置里关掉「时间线合并」时，assistantMsg.timeline 已在创建时初始化）。
     // attempt 同样要给 timeline 记断点：自动重试时要连思考 / 正文段一起回退，
     // 否则界面上会留下失败那次吐的半截内容。
@@ -1790,6 +1820,7 @@ export function useAgentChat() {
                 reasoning: (assistantMsg.reasoning || '').length,
                 tools: assistantMsg.toolCalls?.length ?? 0
               }
+              attemptContentStart = attemptMark.content
               if (timelineEnabled && assistantMsg.timeline) {
                 timelineMark = assistantMsg.timeline.map(seg =>
                   seg.kind === 'tools' ? { ...seg, toolCalls: [...seg.toolCalls] } : { ...seg }
@@ -1877,6 +1908,23 @@ export function useAgentChat() {
                 assistantMsg.status = 'streaming'
               }
               break
+
+            case 'summary': {
+              const summaryText = String(evt.summary || '').trim()
+              if (!summaryText) break
+              if (!assistantMsg.summaries) assistantMsg.summaries = []
+              assistantMsg.summaries.push({
+                text: summaryText,
+                createdAt: typeof evt.at === 'number' ? evt.at : Date.now()
+              })
+              if (timelineEnabled && assistantMsg.timeline) {
+                assistantMsg.timeline.push({ kind: 'summary', text: summaryText })
+              }
+              if (assistantMsg.status === 'pending') {
+                assistantMsg.status = 'streaming'
+              }
+              break
+            }
 
             case 'content':
               if (assistantMsg.status === 'pending') {
@@ -1984,7 +2032,10 @@ export function useAgentChat() {
               break
 
             case 'done': {
-              const finalContent = evt.content || assistantMsg.content
+              // evt.content 只是最后一轮 LLM 请求的正文；工具循环里前几轮已输出的正文（若有）要保留前缀，不能被覆盖掉
+              const finalContent = evt.content
+                ? (attemptContentStart > 0 ? (assistantMsg.content || '').slice(0, attemptContentStart) : '') + String(evt.content)
+                : (assistantMsg.content || '')
               // 最终落地时再剥一次 <think> 标签，确保历史落盘不含思考标签
               const split = extractThinkSegments(finalContent)
               if (split.reasoning && !assistantMsg.reasoning) {

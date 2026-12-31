@@ -4,7 +4,7 @@
 import { $t } from '@/lang/static'
 import feishuIcon from '@/assets/icons/feishu.png'
 import gAiIcon from '@/assets/icons/svg/g-ai.svg'
-import type { ConversationItem, ConversationListLabels, FileSpaceOption, MessageMetaConfig, MessageRailConfig } from 'zen-ai-chat-ui'
+import type { ConversationItem, ConversationListLabels, FileSpaceOption, MessageMetaConfig, MessageRailConfig, SummaryConfig } from 'zen-ai-chat-ui'
 import { fileSpaceDisplayFor } from '@/utils/agentFileSpaces'
 import { BUILTIN_ENGINE_NAME, isPeerEngineId, peerIdOfEngine } from '@/utils/agentEngine'
 import { EXECUTOR_ICON_SRC } from '@/utils/executorIcons'
@@ -309,6 +309,21 @@ export function agentFileChangeLabels() {
     writeHint: $t('@AGENT:整体写入'),
     empty: $t('@AGENT:无可预览的差异'),
     close: $t('@AGENT:关闭'),
+  }
+}
+
+/**
+ * 阶段摘要展示配置（zen-ai-chat-ui 的 SummaryBlock，库默认文案是中文，这里按界面语言覆盖）。
+ * 位置与折叠行为由库固定：工具调用下方、正式回答上方；最新一条展开，更早的折叠可点开。
+ */
+export function agentSummaryConfig(): SummaryConfig {
+  return {
+    labels: {
+      title: $t('@AGENT:阶段摘要'),
+      formatEarlier: (count: number) => $t('@AGENT:此前 {n} 条摘要', { n: count }),
+      expand: $t('@AGENT:展开此前摘要'),
+      collapse: $t('@AGENT:收起此前摘要'),
+    },
   }
 }
 

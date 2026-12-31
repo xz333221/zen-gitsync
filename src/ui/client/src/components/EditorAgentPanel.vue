@@ -141,6 +141,8 @@
           :question-submitting="answeringQuestion"
           :question-labels="questionLabels"
           :file-changes-labels="fileChangeLabels"
+          :file-changes-default-collapsed="true"
+          :summary-config="summaryConfig"
           :plan-config="{ labels: { title: $t('@AGENT:计划'), raw: $t('@AGENT:原始参数') } }"
           :message-rail-config="MESSAGE_RAIL_CONFIG"
           :message-meta-config="MESSAGE_META_CONFIG"
@@ -245,6 +247,7 @@ import {
   agentQuestionLabels,
   agentQueueLabels,
   agentFileChangeLabels,
+  agentSummaryConfig,
   MESSAGE_RAIL_CONFIG,
   MESSAGE_META_CONFIG,
 } from '@/utils/agentConversations'
@@ -369,6 +372,7 @@ const conversationItems = computed(() =>
 const conversationLabels = agentConversationLabels()
 const questionLabels = agentQuestionLabels()
 const fileChangeLabels = agentFileChangeLabels()
+const summaryConfig = agentSummaryConfig()
 // 排队条带文案（与智能体页 / 主 Agent 控制台共用同一份映射）
 const queueLabels = agentQueueLabels()
 

@@ -150,6 +150,11 @@ export function splitToolBatches(toolCalls) {
  */
 export const GUI_ONLY_TOOL_NAMES = ['ask_peer', 'list_projects', 'register_project', 'dispatch_task', 'task_status'];
 
+// 阶段摘要工具：Web 端拦截它渲染到独立「阶段摘要」区；CLI 端可当普通纯展示工具执行。
+// 不放进 GUI_ONLY_TOOL_NAMES（那份语义是「依赖 GUI 注入回调的能力」，Web 也要按注入情况 omit）。
+export const REPORT_SUMMARY_TOOL_NAME = 'report_summary';
+export const MAX_REPORT_SUMMARY_LENGTH = 2000;
+
 export const TOOL_DEFINITIONS = [
   {
     type: 'function',
@@ -388,6 +393,27 @@ export const TOOL_DEFINITIONS = [
           },
         },
         required: ['steps'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'report_summary',
+      description: '向正在 Web 界面等待的用户汇报一条阶段性摘要(进度播报)。'
+        + '什么时候用:多步骤、跨文件或耗时的长任务(预计超过 1 分钟、多轮工具调用、跑构建/测试/部署等),每完成一个阶段或拿到关键结果时调用一次;连续干活时也尽量每 1~2 分钟汇报一次,让用户不用干等最终结果。'
+        + '怎么写 summary:2~4 句简洁人话或极短列表,说清「已完成什么(具体结论) → 当前在哪一步/发现了什么 → 接下来做什么」。写结论,不贴大段日志/代码,不说空话,不写还没做到的进展。'
+        + '和正文/计划的分工:update_plan 是给用户看的任务清单结构,report_summary 是「此刻进展到了哪」的过程播报;过程播报一律走 report_summary,不要写到 content 正文里(正文留给最终正式答复,或必须向用户提问/说明时)。'
+        + '全部任务做完后仍照常输出完整、自足的最终答复,不要用摘要代替最终答复。一两步就能完成的小事不用调用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          summary: {
+            type: 'string',
+            description: '阶段摘要正文（Markdown，建议 2~4 句或短列表，上限 2000 字符）',
+          },
+        },
+        required: ['summary'],
       },
     },
   },
@@ -1518,6 +1544,14 @@ export function summarizePlan(steps) {
   return `${list.length} 步(${parts.join(' / ')})`
 }
 
+// report_summary：纯展示工具（不读写文件、不改状态）。
+// 持久化不依赖额外字段——摘要就在 tool_calls 的 arguments.summary 里，历史回放天然能还原。
+async function toolReportSummary(args) {
+  const summary = String(args?.summary ?? '').trim().slice(0, MAX_REPORT_SUMMARY_LENGTH)
+  if (!summary) return '错误: report_summary 需要非空的 summary（2~4 句话概括当前阶段进展）。'
+  return '已记录并向用户展示阶段摘要。请继续执行后续步骤；全部完成后再在最终正文里给出完整答复。'
+}
+
 async function toolUpdatePlan(args) {
   const rawSteps = args.steps ?? args.todos ?? args.plan
   if (rawSteps !== undefined && !Array.isArray(rawSteps)) {
@@ -1732,6 +1766,7 @@ const TOOL_HANDLERS = {
   ask_peer: toolAskPeer,
   register_project: toolRegisterProject,
   update_plan: toolUpdatePlan,
+  report_summary: toolReportSummary,
   ask_user: toolAskUser,
   dispatch_task: toolDispatchTask,
   task_status: toolTaskStatus,

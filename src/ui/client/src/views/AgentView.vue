@@ -37,7 +37,7 @@ import { useChatModelOverrideStore } from '@/stores/chatModelOverride'
 import { useToolsStore } from '@/stores/toolsStore'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { useSessionDrafts } from '@/composables/useSessionDrafts'
-import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
+import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, agentSummaryConfig, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
 import { useAgentIdentity } from '@/composables/useAgentIdentity'
 import { useAssistantIdentity } from '@/composables/useAssistantIdentity'
 import { usePeerAvatars } from '@/composables/usePeers'
@@ -899,6 +899,7 @@ async function onSelectPreset(q: PresetQuestion) {
 // ── 提问面板文案（面板 UI 在 zen-ai-chat-ui 里，这里只负责翻译；与文件空间面板共用映射） ──
 const questionLabels = agentQuestionLabels()
 const fileChangeLabels = agentFileChangeLabels()
+const summaryConfig = agentSummaryConfig()
 
 // ── ChatContainer ref ────────────────────────────────────
 const chatContainerRef = ref<InstanceType<typeof ChatContainer> | null>(null)
@@ -1365,6 +1366,8 @@ defineExpose({
                 :question-submitting="answeringQuestion"
                 :question-labels="questionLabels"
                 :file-changes-labels="fileChangeLabels"
+                :file-changes-default-collapsed="true"
+                :summary-config="summaryConfig"
                 :plan-config="{ labels: { title: $t('@AGENT:计划'), raw: $t('@AGENT:原始参数') } }"
                 :message-rail-config="MESSAGE_RAIL_CONFIG"
                 :message-meta-config="MESSAGE_META_CONFIG"

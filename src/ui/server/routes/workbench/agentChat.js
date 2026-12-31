@@ -20,6 +20,7 @@
 // SSE 事件类型:
 //   - { type: 'meta', sessionId, isNew, title }
 //   - { type: 'thinking', delta }          — 推理过程增量
+//   - { type: 'summary', summary, at }       — 阶段摘要（report_summary 工具产生，不进普通工具卡片，但工具调用照常落历史）
 //   - { type: 'content', delta }           — 正文增量
 //   - { type: 'tool_call_start', toolCallId, name, argsPreview, arguments }
 //       两个字段服务的是工具块的两副面孔，别混用:
@@ -53,7 +54,7 @@ import os from 'os';
 import { logger } from './shared.js';
 
 // 从 CLI 侧导入工具定义、执行器与 LLM 传输层（同一 monorepo，路径可达）
-import { TOOL_DEFINITIONS, executeTool, normalizePlanSteps, summarizePlan, splitToolOutput, toolMessageContent, splitToolBatches, backgroundTaskRunning } from '../../../../cli/ai/tools.js';
+import { TOOL_DEFINITIONS, executeTool, normalizePlanSteps, summarizePlan, splitToolOutput, toolMessageContent, splitToolBatches, backgroundTaskRunning, REPORT_SUMMARY_TOOL_NAME, MAX_REPORT_SUMMARY_LENGTH } from '../../../../cli/ai/tools.js';
 import { prepareRequestMessages, measureContextUsage, resolveRequestBudget } from '../../../../cli/ai/context.js';
 import { streamChatOnce } from '../../../../cli/ai/transport.js';
 import { addUsage } from '../../../../cli/ai/telemetry.js';
@@ -80,6 +81,9 @@ const FALLBACK_MODEL_MAX_RETRIES = 2;
 // 单轮工具调用循环数的兜底值(防失控);实际值取全局配置 aiMaxToolIterations,
 // 与 CLI 侧 src/cli/ai/agent.js 共用同一个配置项。
 const DEFAULT_MAX_TOOL_ITERATIONS = 1000;
+
+// 距上次阶段摘要超过该时长且工具循环还在跑时，在下一条工具结果里附一句汇报提醒（不额外调 LLM）。
+const DEFAULT_SUMMARY_REMIND_MS = 2 * 60 * 1000;
 
 // 读取全局配置里的单轮工具调用上限。
 // 读配置失败不该把整轮对话打挂 —— 退回默认值继续跑,比用户消息直接发不出去好。
@@ -456,8 +460,13 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
 //
 // 返回: { aborted: boolean, failed?: string, error?: string, usage: { inputTokens, outputTokens, totalTokens, cachedTokens, reasoningTokens } | null }
 //   usage 是本轮所有成功 LLM 调用（工具循环里可能多次请求）的用量累计，供路由层落盘 + 推给前端显示。
-export async function runAgentTurn({ session, model, fallbackModels = [], userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', workspaceFocusBlock = '', fileSpaceBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false }) {
+export async function runAgentTurn({ session, model, fallbackModels = [], userMessage, images = [], cwd, locale, openFilePath, docNote = '', attachments = [], dirStatusBlock = '', workspaceFocusBlock = '', fileSpaceBlock = '', signal, send, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus, getContextBlock, requestBudget = null, resume = false, streamFn = streamChatOnce, promptSection, dispatchPolicySection = '', unattended = false, summaryRemindMs = DEFAULT_SUMMARY_REMIND_MS }) {
   const ctx = { cwd, locale, onChild, askUser, listProjects, registerProject, dispatchTask, askPeer, listPeers, taskStatus };
+
+  // 阶段摘要节奏：记录上次「汇报摘要或发出提醒」的时间。提醒不额外调模型，
+  // 只捎在下一条工具结果末尾给模型看；超时提醒间隔可通过 summaryRemindMs 覆盖（单测接缝）。
+  const summaryRemindMsSafe = Number(summaryRemindMs) > 0 ? Number(summaryRemindMs) : DEFAULT_SUMMARY_REMIND_MS;
+  let lastSummaryMarkAt = Date.now();
 
   // 本入口没有注入实现的工具**不下发**（见 tools.js 的 GUI_ONLY_TOOL_NAMES）。
   // 下发之后模型看见「ask_peer：向另一台电脑上的 g ai 提问」就会去调，然后 1ms 拿到
@@ -822,7 +831,9 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
         args = rawArgs ? JSON.parse(rawArgs) : {};
       } catch {
         const errResult = `错误: 工具参数不是合法 JSON: ${rawArgs.slice(0, 200)}`;
-        send({ type: 'tool_call_start', toolCallId, name, argsPreview: rawArgs.slice(0, 200), arguments: rawArgs });
+        if (name !== REPORT_SUMMARY_TOOL_NAME) {
+          send({ type: 'tool_call_start', toolCallId, name, argsPreview: rawArgs.slice(0, 200), arguments: rawArgs });
+        }
         send({ type: 'tool_result', toolCallId, name, result: errResult });
         return { toolCallId, name, content: errResult };
       }
@@ -830,7 +841,9 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
       // 工具参数预览(前端收起态那一行副标题)。这里截断是**故意的** ——
       // 摘要只负责"一眼看出它在干嘛"。
       const argsPreview = summarizeArgs(name, args);
-      send({ type: 'tool_call_start', toolCallId, name, argsPreview, arguments: rawArgs });
+      if (name !== REPORT_SUMMARY_TOOL_NAME) {
+        send({ type: 'tool_call_start', toolCallId, name, argsPreview, arguments: rawArgs });
+      }
 
       // 每个工具一份自己的中止通道：父信号（整轮被停止 / 断开）照旧生效，
       // 额外多一条 —— 下面那个兜底一旦判定"它回不来了"，就把这一份 abort 掉，
@@ -869,6 +882,25 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
       // 一个字节，finally 永远不跑 —— 既不落盘也不 res.end()，界面只能一直"生成中"。
       // 所以按工具自己的预算再包一层：走到了就说明它回不来，不是它慢。
       const guardMs = toolGuardMs(name, args);
+
+      // 阶段摘要：不生成普通工具卡片、不发工具气泡事件，改发独立的 summary 事件；
+      // 但返回 tool 结果文本给外层写进 session.messages，保证 OpenAI tool_call 配对完整、刷新可回放。
+      if (name === REPORT_SUMMARY_TOOL_NAME) {
+        try {
+          const summaryText = String(args?.summary ?? '').trim().slice(0, MAX_REPORT_SUMMARY_LENGTH);
+          const rawOut = await executeTool(REPORT_SUMMARY_TOOL_NAME, args, toolCtx);
+          const { text: outText } = splitToolOutput(rawOut);
+          if (summaryText) {
+            const at = Date.now();
+            lastSummaryMarkAt = at;
+            send({ type: 'summary', summary: summaryText, at });
+          }
+          return { toolCallId, name, content: outText };
+        } finally {
+          signal?.removeEventListener?.('abort', abortTool);
+        }
+      }
+
       let output;
       try {
         output = guardMs
@@ -920,6 +952,24 @@ export async function runAgentTurn({ session, model, fallbackModels = [], userMe
         : [await runOneTool(batch.calls[0])];
       for (const r of results) {
         session.messages.push({ role: 'tool', tool_call_id: r.toolCallId, name: r.name, content: r.content });
+      }
+    }
+
+    // 超时提醒：距上次摘要（或上次提醒）超过阈值、且本轮工具里模型已经主动调了 report_summary 时不催。
+    // 只在给模型的工具结果末尾附一句提醒，不改历史 system 提示词、不额外发起 LLM 调用。
+    const nowForSummary = Date.now();
+    const alreadyReportingThisRound = toolCalls.some(tc => tc.function?.name === REPORT_SUMMARY_TOOL_NAME);
+    if (!signal?.aborted && !alreadyReportingThisRound && nowForSummary - lastSummaryMarkAt >= summaryRemindMsSafe) {
+      lastSummaryMarkAt = nowForSummary;
+      const tail = session.messages[session.messages.length - 1];
+      if (tail && tail.role === 'tool') {
+        const en = String(locale || '').startsWith('en');
+        const reminder = en
+          ? '[System reminder] It has been a while since your last stage summary was shown to the user. Before your next action, call report_summary once with a concise 2-4 sentence progress summary (what is done, current status/findings, what you will do next). Stage summaries belong to report_summary; keep content for your final answer.'
+          : '[系统提醒] 距上次向用户展示阶段摘要已有一段时间。在继续下一步操作前，请先调用一次 report_summary，用 2~4 句话简要汇报：目前已完成什么、当前进展/发现了什么、接下来做什么。过程摘要请走 report_summary，正文 content 留给最终答复。';
+        if (typeof tail.content === 'string') tail.content = `${tail.content}\n\n${reminder}`;
+        else if (Array.isArray(tail.content)) tail.content = [...tail.content, { type: 'text', text: reminder }];
+        else tail.content = reminder;
       }
     }
     // 工具结果全部入历史后继续循环，让模型基于结果决定下一步

@@ -2742,6 +2742,11 @@ export default {
   '@AGENT:原始参数': 'Raw arguments',
   // 文件改动清单（这段会话改了哪些文件，见库的 utils/fileChange）
   '@AGENT:文件改动': 'Files changed',
+  // 阶段摘要（长任务执行过程中的进展播报）
+  '@AGENT:阶段摘要': 'Stage summary',
+  '@AGENT:此前 {n} 条摘要': '{n} earlier summaries',
+  '@AGENT:展开此前摘要': 'Show earlier summaries',
+  '@AGENT:收起此前摘要': 'Hide earlier summaries',
   '@AGENT:个文件': 'files',
   '@AGENT:新增行': 'added',
   '@AGENT:删除行': 'removed',
