@@ -2900,6 +2900,8 @@ export default {
 // "Follow the CLI's own model": no model hub gateway injection — the CLI uses its own model
 '@AGENT:跟随 CLI 自带模型': 'Use the CLI\u2019s own model',
 '@AGENT:不注入模型中心': 'Model hub not injected',
+  // Model detected from the CLI's own config while "use the CLI's own model" is selected
+  '@AGENT:自带 · {name}': 'Built-in · {name}',
   // Connectivity / latency in the model dropdown
   '@AGENT:已连通': 'Connected',
   '@AGENT:未连通': 'Unreachable',

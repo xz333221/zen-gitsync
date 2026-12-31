@@ -34,6 +34,7 @@ import { useConfigStore } from '@/stores/configStore'
 import { useGitStore } from '@/stores/gitStore'
 import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useChatModelOverrideStore } from '@/stores/chatModelOverride'
+import { useToolsStore } from '@/stores/toolsStore'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { useSessionDrafts } from '@/composables/useSessionDrafts'
 import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
@@ -257,9 +258,31 @@ const externalGatewayReady = computed(() =>
 )
 /** 这个引擎能不能选模型：g ai 恒可；外部引擎要模型中心网关可用 */
 const modelPickerReady = computed(() => isGaiEngine.value || externalGatewayReady.value)
+// 「跟随 CLI 自带模型」时这个 CLI 实际在用什么模型：读它自己的配置 / 最近使用
+// （后端 executorModels.js 已按各家 CLI 的格式探测好，工作台那边消费的是同一份数据）。
+// 还没拉回来是空串，CLI 没在配置里写模型是「未在配置中指定」—— 都不猜。
+const toolsStore = useToolsStore()
+const ownCliModelText = computed(() =>
+  isGaiEngine.value ? '' : toolsStore.executorModelText(displayEngine.value)
+)
+const ownCliModelDetail = computed(() =>
+  isGaiEngine.value ? '' : toolsStore.executorModelDetail(displayEngine.value)
+)
+/** 「跟随 CLI 自带模型」的显示文案：探到模型就把它摆出来，没探到才退回原文案 */
+const ownCliTriggerLabel = computed(() =>
+  ownCliModelText.value
+    ? $t('@AGENT:自带 · {name}', { name: ownCliModelText.value })
+    : $t('@AGENT:跟随 CLI 自带模型')
+)
+// 切到外部引擎时顺手拉一次（store 有 10 分钟 TTL + 并发去重，不会打多余请求）
+watch(
+  () => (isGaiEngine.value ? '' : displayEngine.value),
+  (engine) => { if (engine) void toolsStore.fetchExecutorModels() },
+  { immediate: true }
+)
 const externalModelOptions = computed(() => {
   const seen = new Set<string>()
-  const out: { id: string; value: string; label: string; provider: string; logo: string; familyLogo: string; ownCli?: boolean }[] = []
+  const out: { id: string; value: string; label: string; provider: string; logo: string; familyLogo: string; ownCli?: boolean; ownModel?: string; ownModelDetail?: string }[] = []
   // 外部 CLI 自带模型配置：给一条「跟随 CLI 自带模型」的选项（g ai 没有自带模型，不给）。
   // 选它 = 不注入模型中心网关（后端 FOLLOW_OWN_MODEL），不能用「空值」表示 —— 空值在后端
   // 是「没指定 → 回落默认模型」的老口径，所以用一个哨兵字符串。
@@ -272,6 +295,9 @@ const externalModelOptions = computed(() => {
       logo: '',
       familyLogo: '',
       ownCli: true,
+      // 这个 CLI 自己配置的模型（探到才有值；下拉行里把它显示出来）
+      ownModel: ownCliModelText.value,
+      ownModelDetail: ownCliModelDetail.value,
     })
   }
   const models = configStore.models || []
@@ -487,7 +513,12 @@ async function refreshModelHealth() {
 }
 
 function onModelDropdownVisible(visible: boolean) {
-  if (visible) void refreshModelHealth()
+  if (visible) {
+    void refreshModelHealth()
+    // 打开下拉时强刷一次「CLI 自带模型」（用户可能刚改过 CLI 的配置）——
+    // 只读几个小文件，比让用户对着旧模型名困惑划算
+    void toolsStore.fetchExecutorModels(true)
+  }
 }
 /** 发送时带给服务端的 model 字段（选不了模型时不带，保持旧请求体） */
 const sendModelOption = computed(() => (
@@ -543,9 +574,10 @@ const inputModel = computed(() => {
   if (switchedModel.value) return switchedModel.value
   if (showExternalModelPicker.value) {
     const value = externalModelSelection.value
-    // 选了「跟随 CLI 自带模型」：模型片显示这条，不冒充成某个模型中心的模型
+    // 选了「跟随 CLI 自带模型」：模型片显示这条（探到 CLI 自己的模型就把它带出来），
+    // 不冒充成某个模型中心的模型
     if (value === FOLLOW_OWN_MODEL) {
-      return { name: $t('@AGENT:跟随 CLI 自带模型'), model: FOLLOW_OWN_MODEL, baseURL: '' } as any
+      return { name: ownCliTriggerLabel.value, model: FOLLOW_OWN_MODEL, baseURL: '' } as any
     }
     const chosen = (configStore.models || []).find((x: any) => String(x?.model || '').trim() === value)
     if (chosen) return chosen
@@ -1158,7 +1190,7 @@ defineExpose({
                   <img class="agent-model-badge-logo" :src="modelOptionFamilyLogo(value)" alt="" @error="hideBrokenModelImage" />
                 </span>
               </span>
-              <span class="agent-model-label">{{ label }}</span>
+              <span class="agent-model-label">{{ value === FOLLOW_OWN_MODEL ? ownCliTriggerLabel : label }}</span>
             </span>
           </template>
           <el-option
@@ -1176,6 +1208,8 @@ defineExpose({
                 </span>
               </span>
               <span class="agent-model-label">{{ opt.label }}</span>
+              <!-- 跟随 CLI 自带模型：把它自己配置的模型摆出来（探不到就不显示） -->
+              <span v-if="opt.ownCli && opt.ownModel" class="agent-model-own" :title="opt.ownModelDetail">{{ opt.ownModel }}</span>
               <span v-if="!opt.ownCli" class="agent-model-status" :title="modelHealthView(opt.id).title">
                 <span class="agent-model-status-dot" :class="modelHealthView(opt.id).dotClass" />
                 {{ modelHealthView(opt.id).text }}
@@ -1619,6 +1653,17 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   color: var(--el-text-color-secondary, #909399);
   white-space: nowrap;
   flex: none;
+}
+/* 「跟随 CLI 自带模型」那一行里显示的 CLI 自己的模型名 */
+.agent-model-own {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-regular, #606266);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .agent-copy { margin-left: 2px; }
