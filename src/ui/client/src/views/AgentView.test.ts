@@ -155,7 +155,10 @@ vi.mock('zen-ai-chat-ui', async () => {
         + '<div class="acu-input-toolbar">'
         + '<div class="acu-input-toolbar-spacer" />'
         + '<div class="acu-input-usage" />'
-        + '<span v-if="modelOptions && modelOptions.length" class="acu-input-model">{{ modelDisplayText }}</span>'
+        // 库里的模型选择器外层 .acu-input-model 带 @click.stop（拦冒泡、点面板外才关），
+        // 桩照抄这一点：宿主若用冒泡阶段的委托就收不到触发器点击，连通性补测永不触发、
+        // 下拉整列停在「未检测」（真实 bug 的复现点，别把 @click.stop 去掉）
+        + '<span v-if="modelOptions && modelOptions.length" class="acu-input-model" @click.stop>{{ modelDisplayText }}</span>'
         + '<span v-else-if="model" class="acu-input-chip is-model">{{ model }}</span>'
         + '<button class="acu-input-send" />'
         + '</div>'

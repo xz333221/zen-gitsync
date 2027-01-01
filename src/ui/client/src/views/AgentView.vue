@@ -642,7 +642,12 @@ const modelSelectLabels = computed(() => ({
 }))
 const modelSelectDisabled = computed(() => isEngineLocked.value && !isGaiEngine.value)
 
-/** 触发器被点击时刷新一次连通性（有缓存与并发去重，不会重复打爆后端） */
+/**
+ * 触发器被点击时刷新一次连通性（有缓存与并发去重，不会重复打爆后端）。
+ * 注意：模板上必须挂 **capture**（`@click.capture`）—— 组件库模型选择器的外层
+ * `.acu-input-model` 带 `@click.stop`（拦冒泡），冒泡阶段的委托收不到触发器上的点击，
+ * 连通性就永远停在「未检测」。
+ */
 function onModelPickerTriggerClick(event: Event) {
   if (!showExternalModelPicker.value) return
   const target = event.target as HTMLElement | null
@@ -1354,7 +1359,7 @@ defineExpose({
               class="agent-chat-host"
               ref="chatHostRef"
               :style="welcomeAvatarStyle"
-              @click="onModelPickerTriggerClick"
+              @click.capture="onModelPickerTriggerClick"
             >
               <!-- 加载中 -->
               <div v-if="sessionLoading" class="chat-loading">
