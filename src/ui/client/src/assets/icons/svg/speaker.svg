@@ -1,10 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <!-- 音箱对话（小爱音箱）图标：圆角底 + 喇叭 + 两道声波。
-       2027-01-01 换掉旧画法（细圆柱 + 两条横杠 + 声波）—— 16px 下看不出是音箱，
-       像电池 / 温度计。比过四种画法（竖箱双单元 / 带脚箱体 / 横箱 / 喇叭 + 声波），
-       喇叭 + 声波在 16px 依然一眼认出是"声音 / 放音"，所以选它。 -->
+  <!-- 音箱对话（小爱音箱）图标：圆角底 + 圆柱音箱 + 声波 -->
   <rect x="3" y="3" width="26" height="26" rx="7" fill="#2BB3A3"/>
-  <path d="M6.4 12.6h3.6l4.8-4.4v15.6l-4.8-4.4H6.4z" fill="#FFFFFF"/>
-  <path d="M18.6 12a5.6 5.6 0 0 1 0 8" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round"/>
-  <path d="M21.8 9.2a9.6 9.6 0 0 1 0 13.6" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" opacity="0.6"/>
+  <rect x="9.6" y="8.4" width="9.6" height="15.2" rx="4.6" fill="#FFFFFF"/>
+  <rect x="12.2" y="11.4" width="4.4" height="2.2" rx="1.1" fill="#2BB3A3"/>
+  <rect x="12.2" y="15.4" width="4.4" height="2.2" rx="1.1" fill="#2BB3A3" opacity="0.55"/>
+  <path d="M22.4 12.2a6 6 0 0 1 0 7.6" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round"/>
+  <path d="M25.2 9.6a10 10 0 0 1 0 12.8" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" opacity="0.65"/>
 </svg>
