@@ -2919,6 +2919,7 @@ export default {
   '@AGENT:未检测': '未检测',
   // @AGENT: file path: utils/agentSessionExport.ts, components/CopySessionButton.vue (追加: 复制会话)
   '@AGENT:复制会话': '复制会话',
+  '@AGENT:复制会话（全量）': '复制会话（全量）',
   '@AGENT:复制本会话的对话内容（默认精简：仅对话正文）': '复制本会话的对话内容（默认精简：仅对话正文）',
   '@AGENT:选择复制范围': '选择复制范围',
   '@AGENT:精简：对话正文': '精简：对话正文',

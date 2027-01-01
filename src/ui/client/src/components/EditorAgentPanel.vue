@@ -53,15 +53,8 @@
         :locked="isEngineLocked"
         @select="onEngineSelect"
       />
-      <!-- 复制整条会话：只有对话页且已有消息时才有"当前这条会话"可复制（欢迎页 / 空会话不摆） -->
-      <CopySessionButton
-        v-if="(!narrow || page === 'chat') && messages.length > 0"
-        class="agent-panel-copy"
-        :messages="messages"
-        :title="currentSessionTitle"
-        :engine="agentEngineName(displayEngine)"
-        :assistant-name="assistantName"
-      />
+      <!-- 「复制会话」在会话列表条目 hover 的「更多」（三个点）菜单里（见 conversationMoreActions）：
+           列表里任何一条都能复制，不用先点开 —— 这里不再单独摆一枚按钮 -->
       <!-- 会话列表按钮：只有"列表是独立一页"时才需要它（宽屏列表就在旁边） -->
       <button
         v-if="narrow && page === 'chat'"
@@ -116,6 +109,7 @@
           :active-id="currentSessionId"
           :loading="sessionsLoading || sessionSearchLoading"
           :labels="conversationLabels"
+          :more-actions="conversationMoreActions"
           :color-theme="configStore.ui.colorTheme"
           :collapsible="!narrow"
           :collapsed="convsCollapsed"
@@ -124,6 +118,7 @@
           @new="onNewSession"
           @rename="renameSession"
           @delete="onDeleteSession"
+          @more-action="handleConversationMoreAction"
         />
       </div>
 
@@ -227,6 +222,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { $t } from '@/lang/static'
 import { ChatContainer, ChatInput, ConversationList } from 'zen-ai-chat-ui'
+import type { ConversationItem, ConversationMoreAction } from 'zen-ai-chat-ui'
 // 组件库的样式表必须由**每个消费方自己引**：Vite 只会随各自的异步 chunk 按需注入，
 // 而 AgentView / WorkbenchView / JobLogDetails 都是懒加载的 —— 从文件空间直接打开本面板时
 // 那三个 chunk 一个都没加载过，漏了这行就是整块面板无样式裸奔（2026-09-27 用户实测报过）。
@@ -255,7 +251,7 @@ import { useAssistantIdentity } from '@/composables/useAssistantIdentity'
 import { useAgentIdentity } from '@/composables/useAgentIdentity'
 import { usePeerAvatars } from '@/composables/usePeers'
 import AgentEngineSelector from '@/components/AgentEngineSelector.vue'
-import CopySessionButton from '@/components/CopySessionButton.vue'
+import { copyAgentSession } from '@/utils/agentSessionCopy'
 import ChatSilenceBadge from '@/components/ChatSilenceBadge.vue'
 
 const props = defineProps<{
@@ -378,10 +374,28 @@ const summaryConfig = agentSummaryConfig()
 // 排队条带文案（与智能体页 / 主 Agent 控制台共用同一份映射）
 const queueLabels = agentQueueLabels()
 
-/** 当前会话在列表里的标题（复制会话时当标题用；列表还没刷新时回落空串，导出会走「无标题」） */
-const currentSessionTitle = computed(
-  () => conversationItems.value.find(i => i.id === currentSessionId.value)?.title || ''
-)
+/**
+ * 会话列表条目「更多」（三个点）菜单的动作项：复制会话分精简 / 全量两档
+ * （原先是面板头部那枚 CopySessionButton 的两个范围）。
+ */
+const conversationMoreActions = computed<ConversationMoreAction[]>(() => [
+  { key: 'copy-brief', label: $t('@AGENT:复制会话'), title: $t('@AGENT:精简：对话正文') },
+  { key: 'copy-full', label: $t('@AGENT:复制会话（全量）'), title: $t('@AGENT:全量：对话正文 + 思考 + 工具调用') }
+])
+
+/** 列表「更多」点了某项：当前会话用内存里的 messages，其它会话现拉详情（见 copyAgentSession） */
+function handleConversationMoreAction(key: string, sessionId: string, item: ConversationItem) {
+  if (key !== 'copy-brief' && key !== 'copy-full') return
+  const isCurrent = sessionId === currentSessionId.value
+  void copyAgentSession({
+    sessionId,
+    scope: key === 'copy-full' ? 'full' : 'brief',
+    messages: isCurrent ? messages.value : undefined,
+    title: item.title,
+    engine: isCurrent ? agentEngineName(displayEngine.value) : undefined,
+    assistantName: assistantName.value
+  })
+}
 
 const chatRef = ref<InstanceType<typeof ChatContainer> | null>(null)
 const inputRef = ref<InstanceType<typeof ChatInput> | null>(null)

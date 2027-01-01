@@ -28,7 +28,7 @@ import { $t } from '@/lang/static'
 import { ElIcon } from 'element-plus'
 import { LoaderCircle as Loading, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
-import type { PresetQuestion, FileSpaceOption } from 'zen-ai-chat-ui'
+import type { ConversationItem, ConversationMoreAction, PresetQuestion, FileSpaceOption } from 'zen-ai-chat-ui'
 import 'zen-ai-chat-ui/style.css'
 import { useConfigStore } from '@/stores/configStore'
 import { useGitStore } from '@/stores/gitStore'
@@ -57,7 +57,7 @@ import AgentEngineSelector from '@/components/AgentEngineSelector.vue'
 import TaskExecutorPicker from '@/components/TaskExecutorPicker.vue'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import { taskExecutorName } from '@/utils/taskExecutor'
-import CopySessionButton from '@/components/CopySessionButton.vue'
+import { copyAgentSession } from '@/utils/agentSessionCopy'
 import ChatSilenceBadge from '@/components/ChatSilenceBadge.vue'
 
 const props = defineProps<{
@@ -670,6 +670,34 @@ const conversationItems = computed(() =>
 )
 const conversationLabels = agentConversationLabels()
 
+/**
+ * 会话列表条目「更多」（三个点）菜单的动作项。
+ * 「复制会话」原来挂在 Tab 栏那枚按钮上（带精简 / 全量两个范围），现在整条搬进列表菜单 ——
+ * 鼠标停在任意一条会话上就能复制，不必先把它点开。
+ */
+const conversationMoreActions = computed<ConversationMoreAction[]>(() => [
+  { key: 'copy-brief', label: $t('@AGENT:复制会话'), title: $t('@AGENT:精简：对话正文') },
+  { key: 'copy-full', label: $t('@AGENT:复制会话（全量）'), title: $t('@AGENT:全量：对话正文 + 思考 + 工具调用') }
+])
+
+/**
+ * 列表「更多」菜单点了某项：目前只有复制会话（精简 / 全量）。
+ * 当前打开的那条直接吃内存里的 messages（流式内容接口里还没有）；
+ * 其它会话交给 copyAgentSession 现拉详情 —— 列表里任何一条都能复制，不用先点开。
+ */
+function handleConversationMoreAction(key: string, sessionId: string, item: ConversationItem) {
+  if (key !== 'copy-brief' && key !== 'copy-full') return
+  const isCurrent = sessionId === currentSessionId.value
+  void copyAgentSession({
+    sessionId,
+    scope: key === 'copy-full' ? 'full' : 'brief',
+    messages: isCurrent ? messages.value : undefined,
+    title: item.title,
+    engine: isCurrent ? agentEngineName(displayEngine.value) : undefined,
+    assistantName: assistantName.value
+  })
+}
+
 /** 窄屏对话页顶部返回条上的标题：直接取当前会话在列表里的那条（标题兜底/截断规则与列表一致） */
 const currentSessionTitle = computed(
   () => conversationItems.value.find(i => i.id === currentSessionId.value)?.title || $t('@AGENT:对话')
@@ -1170,6 +1198,7 @@ defineExpose({
       :active-id="currentSessionId"
       :loading="sessionsLoading || sessionSearchLoading"
       :labels="conversationLabels"
+      :more-actions="conversationMoreActions"
       :color-theme="configStore.ui.colorTheme"
       collapsible
       :collapsed="convListCollapsed"
@@ -1178,6 +1207,7 @@ defineExpose({
       @new="handleNewSession"
       @rename="renameSession"
       @delete="handleDeleteSession"
+      @more-action="handleConversationMoreAction"
     />
     </aside>
 
@@ -1223,18 +1253,9 @@ defineExpose({
         />
 
         <!-- 模型切换下拉由组件库内置在底部输入框工具条（传 modelOptions / modelValue 即可），
-             Tab 栏右端只摆引擎选择器 / 复制会话 / 静默徽标。 -->
-
-        <!-- 复制整条会话（默认精简范围，小箭头可选全量）——与工作台的「复制执行内容」同一套口径。
-             没有任何消息时（欢迎页 / 刚新建的空会话）不摆：那里没有"这条会话"可复制。 -->
-        <CopySessionButton
-          v-if="activeTab === 'chat' && !tabsCompact && messages.length > 0"
-          class="agent-copy"
-          :messages="messages"
-          :title="currentSessionTitle"
-          :engine="agentEngineName(displayEngine)"
-          :assistant-name="assistantName"
-        />
+             Tab 栏右端只摆引擎选择器 / 静默徽标。
+             「复制会话」已搬进左侧会话列表条目的「更多」（三个点）菜单 ——
+             那里能复制任意一条会话，不用先点开它（见 conversationMoreActions）。 -->
 
         <!-- 本轮静默：挂在 Tab 行最右端（与引擎 / 复制同一条右对齐线）。
              等回答时不算静默 —— 那一轮挂着是在等用户点选项（见 ChatSilenceBadge 文件头）。
@@ -1269,12 +1290,14 @@ defineExpose({
               :active-id="currentSessionId"
               :loading="sessionsLoading || sessionSearchLoading"
               :labels="conversationLabels"
+              :more-actions="conversationMoreActions"
               :color-theme="configStore.ui.colorTheme"
               :collapsible="false"
               @select="selectSession"
               @new="handleNewSession"
               @rename="renameSession"
               @delete="handleDeleteSession"
+              @more-action="handleConversationMoreAction"
             />
           </div>
 
@@ -1560,7 +1583,6 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
 
 /* 模型选择器的触发器、下拉与状态点样式全部在组件库（.acu-input-model / .acu-model-*）里，宿主不再单独维护 */
 
-.agent-copy { margin-left: 2px; }
 .agent-silence { margin-left: 6px; }
 
 .agent-tabs {

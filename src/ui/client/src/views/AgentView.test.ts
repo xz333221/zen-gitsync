@@ -37,6 +37,13 @@ const agent = vi.hoisted(() => ({
   sessionGenerating: null as any,
 }))
 
+// 「复制会话」菜单的落点：视图只负责把菜单 key / 会话 id 转成一次 copyAgentSession 调用，
+// 真正的取消息与写剪贴板在 utils/agentSessionCopy（那边单独有测试）。
+const copyAgentSessionSpy = vi.hoisted(() => ({ fn: null as any }))
+vi.mock('@/utils/agentSessionCopy', () => ({
+  copyAgentSession: (...args: any[]) => copyAgentSessionSpy.fn(...args),
+}))
+
 vi.mock('@/composables/useNarrowPane', async () => {
   const { ref } = await import('vue')
   return {
@@ -159,7 +166,8 @@ vi.mock('zen-ai-chat-ui', async () => {
     },
     ConversationList: {
       name: 'ConversationList',
-      props: ['items', 'activeId', 'loading', 'labels', 'compact', 'showSearch'],
+      props: ['items', 'activeId', 'loading', 'labels', 'compact', 'showSearch', 'moreActions'],
+      emits: ['more-action'],
       template: '<div class="stub-conv" />',
     },
   }
@@ -280,6 +288,7 @@ beforeEach(() => {
   configState.agentPresetMode = 'default'
   sched.handler = null
   sched.disposed = 0
+  copyAgentSessionSpy.fn = vi.fn()
 })
 
 describe('AgentView 窄屏折行', () => {
@@ -682,7 +691,7 @@ describe('AgentView 外部发问（defineExpose askQuestion）', () => {
 })
 
 describe('AgentView 紧凑 Tab（判据是聊天区宽度，不是容器宽度）', () => {
-  it('宽度 <640 时 tab 只留图标，文字进 title；复制按钮隐藏', async () => {
+  it('宽度 <640 时 tab 只留图标，文字进 title', async () => {
     const w = mountView()
     // mountView 会把 width 复位成 1000，紧凑态要在挂载后拨出来
     pane.width.value = 560
@@ -692,7 +701,6 @@ describe('AgentView 紧凑 Tab（判据是聊天区宽度，不是容器宽度�
     const chatTab = w.findAll('.agent-tab')[0]
     expect(chatTab.attributes('title')).toBe('@AGENT:对话')
     expect(chatTab.text()).toBe('')
-    expect(w.find('.agent-copy').exists()).toBe(false)
   })
 
   it('容器够宽但扣掉会话列后不够 → 仍走紧凑态（两栏下 tab 行只有剩余那段）', async () => {
@@ -702,11 +710,9 @@ describe('AgentView 紧凑 Tab（判据是聊天区宽度，不是容器宽度�
 
     const chatTab = w.findAll('.agent-tab')[0]
     expect(chatTab.text()).toBe('')
-    expect(w.find('.agent-copy').exists()).toBe(false)
   })
 
-  it('宽度足够（最大化）时恢复完整文字 tab 与复制按钮', async () => {
-    // 复制按钮只在有对话内容时显示（空会话 / 欢迎页不显示）
+  it('宽度足够（最大化）时恢复完整文字 tab', async () => {
     agent.messages.value = [{ role: 'assistant', content: 'hi' }]
     pane.width.value = 1000
     const w = mountView()
@@ -714,18 +720,51 @@ describe('AgentView 紧凑 Tab（判据是聊天区宽度，不是容器宽度�
 
     const chatTab = w.findAll('.agent-tab')[0]
     expect(chatTab.text()).toContain('@AGENT:对话')
-    expect(w.find('.agent-copy').exists()).toBe(true)
   })
+})
 
-  it('没有开始对话（messages 为空）时不显示复制按钮；来了消息才显示', async () => {
-    pane.width.value = 1000
+// 「复制会话」不再挂在 Tab 栏（见 conversationMoreActions）：它现在是会话列表条目
+// hover 的「更多」（三个点）菜单里的一项 —— 精简 / 全量两档，列表里任何一条都能复制。
+describe('AgentView「复制会话」菜单（会话列表 moreActions）', () => {
+  it('给会话列表传了两档复制动作（精简 / 全量）', async () => {
     const w = mountView()
     await nextTick()
-    expect(w.find('.agent-copy').exists()).toBe(false)
 
-    agent.messages.value.push({ role: 'user', content: '你好' })
+    const list = w.findComponent({ name: 'ConversationList' })
+    const actions = list.props('moreActions') as { key: string; label: string }[]
+    expect(actions.map(a => a.key)).toEqual(['copy-brief', 'copy-full'])
+    expect(actions[0].label).toBe('@AGENT:复制会话')
+  })
+
+  it('复制当前会话：直接用内存里的 messages；复制别的会话：不带 messages（现拉详情）', async () => {
+    agent.messages.value = [{ role: 'user', content: '你好' }]
+    const w = mountView()
     await nextTick()
-    expect(w.find('.agent-copy').exists()).toBe(true)
+
+    const list = w.findComponent({ name: 'ConversationList' })
+    list.vm.$emit('more-action', 'copy-full', 's1', { id: 's1', title: '问候交流' })
+    expect(copyAgentSessionSpy.fn).toHaveBeenLastCalledWith(expect.objectContaining({
+      sessionId: 's1',
+      scope: 'full',
+      messages: agent.messages.value,
+      title: '问候交流',
+    }))
+
+    list.vm.$emit('more-action', 'copy-brief', 's2', { id: 's2', title: '别的会话' })
+    const arg = copyAgentSessionSpy.fn.mock.calls.at(-1)[0]
+    expect(arg).toMatchObject({ sessionId: 's2', scope: 'brief', title: '别的会话' })
+    expect(arg.messages).toBeUndefined()
+    expect(arg.engine).toBeUndefined()
+  })
+
+  it('菜单里不认识的 key 直接忽略，不去复制', async () => {
+    const w = mountView()
+    await nextTick()
+
+    copyAgentSessionSpy.fn.mockClear()
+    const list = w.findComponent({ name: 'ConversationList' })
+    list.vm.$emit('more-action', 'whatever', 's1', { id: 's1', title: '问候交流' })
+    expect(copyAgentSessionSpy.fn).not.toHaveBeenCalled()
   })
 })
 
