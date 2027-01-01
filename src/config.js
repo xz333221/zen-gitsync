@@ -386,6 +386,36 @@ export function normalizeWebSearch(value) {
 }
 
 /**
+ * 规范化「文件搜索」配置（全局配置，跨项目共享；g ui 启动时传给
+ * local-file-picker 的 createFilePickerMiddleware）。
+ *
+ * 形状：{ autoIndex: boolean, indexRoots: string[] }
+ *   · undefined / null / 非普通对象 → null（没配过或手改坏了，调用方回落 defaultConfig）
+ *   · autoIndex 非布尔 → 回落 true
+ *   · indexRoots 只保留非空字符串（trim 后去重）；非数组 → []（空表示沿用包内置的默认根目录策略）
+ *   · 路径只来自用户配置，源码里绝不写死任何本机路径
+ */
+export function normalizeFileSearch(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const roots = [];
+  if (Array.isArray(value.indexRoots)) {
+    const seen = new Set();
+    for (const item of value.indexRoots) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      roots.push(trimmed);
+    }
+  }
+  return {
+    autoIndex: typeof value.autoIndex === 'boolean' ? value.autoIndex : true,
+    indexRoots: roots,
+  };
+}
+
+/**
  * 三个提示通道（页面提示 / 浏览器通知 / 提示音）的最终取值。
  *
  * 2026-10-05 之前只有「总开关 notifyOnTaskDone + 从属的提示音 notifySoundOnTaskDone」，
@@ -542,6 +572,14 @@ const defaultConfig = {
     apiKeys: { firecrawl: '', tavily: '', exa: '', searxng: '' },
     baseUrls: { firecrawl: '', tavily: '', exa: '', searxng: '' },
     proxy: '',
+  },
+  // 全局文件搜索（local-file-picker 的建索引行为）。全局配置，跨项目共享。
+  // autoIndex=true 时 g ui 启动约 5 秒后在后台线程增量建索引（~/.file-picker-index.db），
+  // 之后文件选择器的全局搜索 / g ai 的 find_files 都走索引；indexRoots 为空表示沿用
+  // 包内置的默认根目录策略。归一化见 normalizeFileSearch。
+  fileSearch: {
+    autoIndex: true,
+    indexRoots: [],
   },
   // 工作台任务执行器（claude | opencode | codex | codebuddy）。全局配置，跨项目共享。
   // 决定「执行任务 / 执行子任务 / 从此处开始 / 简单任务续聊」这条链路
@@ -988,6 +1026,7 @@ async function loadConfig() {
       aiMergeTurnTimeline: normalizeNotifySwitch(raw.aiMergeTurnTimeline)
         ?? defaultConfig.aiMergeTurnTimeline,
       webSearch: normalizeWebSearch(raw.webSearch) ?? defaultConfig.webSearch,
+      fileSearch: normalizeFileSearch(raw.fileSearch) ?? defaultConfig.fileSearch,
       ui: normalizeUiConfig(raw.ui),
       modelHub: normalizeModelHubConfig(raw.modelHub),
       worktreeIsolation: normalizeNotifySwitch(raw.worktreeIsolation) ?? defaultConfig.worktreeIsolation,
@@ -1033,6 +1072,8 @@ async function loadConfig() {
       ?? defaultConfig.aiMergeTurnTimeline,
     // 同 agentDefaultPrompt：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
     webSearch: normalizeWebSearch(raw?.webSearch) ?? defaultConfig.webSearch,
+    // 文件搜索：同 webSearch，全局配置始终取顶层，防止被项目配置里的旧值覆盖
+    fileSearch: normalizeFileSearch(raw?.fileSearch) ?? defaultConfig.fileSearch,
     // 模型中心同步：同 webSearch，全局配置始终取顶层，防止被项目配置里的旧值覆盖
     modelHub: normalizeModelHubConfig(raw?.modelHub),
     // 同 webSearch：全局配置，始终取顶层，防止被项目配置里的旧值覆盖
@@ -1093,7 +1134,7 @@ async function saveConfig(config) {
   // 项目级是这一族键最容易踩的坑。解构出来本身不写回顶层（它已不再被任何地方读取）。
   const {
     theme, locale, models, modelsSeeded, ui, aiMaxToolIterations, aiMaxRequestTokens, taskExecutor, agentEngine,
-    agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, agentPresetMode, aiMergeTurnTimeline, webSearch, modelHub, worktreeIsolation,
+    agentPresetPrompts, agentPresetPromptsByView, agentDefaultPrompt, agentPresetMode, aiMergeTurnTimeline, webSearch, fileSearch, modelHub, worktreeIsolation,
     startupPortMode, startupPortMin, startupPortMax,
     notifyOnTaskDone: legacyNotifyOnTaskDone,
     notifyPageOnTaskDone, notifyBrowserOnTaskDone, notifySoundOnTaskDone,
@@ -1204,6 +1245,11 @@ async function saveConfig(config) {
   const normalizedWebSearch = normalizeWebSearch(webSearch);
   if (normalizedWebSearch !== null) {
     raw.webSearch = normalizedWebSearch;
+  }
+  // 文件搜索同属全局设置：结构坏(非普通对象)不落盘,保留磁盘旧值
+  const normalizedFileSearch = normalizeFileSearch(fileSearch);
+  if (normalizedFileSearch !== null) {
+    raw.fileSearch = normalizedFileSearch;
   }
   // 模型中心同步同属全局设置：结构坏(非普通对象)按默认规范化落盘；与上面各键同一套语义。
   if (modelHub !== undefined && modelHub !== null) {
@@ -1573,6 +1619,7 @@ export default {
   // 只在 `export function` 里命名导出是不够的：漏加会变成 undefined 调用 → 路由 500，
   // 而且因为有 try/catch 兜底，前端只会看到"保存失败"，不知道是哪个函数缺了。
   normalizeNotifySwitch,
+  normalizeFileSearch,
   // 智能体视图「预设提示词」的规范化(GUI 保存前也要用,见 /api/config/save-ai-settings)
   normalizeAgentPresetPrompts,
   // 按板块的预设提示词的规范化(同上)
@@ -1584,6 +1631,8 @@ export default {
   // 联网搜索的规范化/白名单(同上,见 /api/config/save-ai-settings;CLI 工具层也要用)
   normalizeWebSearch,
   WEB_SEARCH_PROVIDERS,
+  // 文件搜索的规范化(g ui 启动时传给 local-file-picker;CLI 工具层 find_files 也读它)
+  normalizeFileSearch,
   // 启动端口策略（GUI 保存校验 + 服务端启动时解析端口用）
   normalizeStartupPortMode,
   normalizeStartupPortNumber,

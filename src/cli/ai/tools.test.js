@@ -726,3 +726,140 @@ test('ask_peer: 提问失败时把对端版本带进错误', async () => {
   assert.match(out, /未配置 AI 模型/)
   assert.match(out, /对端版本 v2\.19\.3/)
 })
+
+// ── find_files：查全局文件索引（~/.file-picker-index.db 的 file_index 表）────────
+// 用临时 sqlite 文件建同结构表，并通过 ctx.fileIndexDbPath 注入路径，不碰真实索引库。
+async function makeTempIndexDb(rows) {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'g-ai-findfiles-'))
+  const dbPath = path.join(dir, '.file-picker-index.db')
+  const db = new DatabaseSync(dbPath)
+  db.exec(`
+    CREATE TABLE file_index (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      name_lower TEXT NOT NULL,
+      ext TEXT DEFAULT '',
+      kind TEXT NOT NULL DEFAULT 'file',
+      path TEXT NOT NULL UNIQUE,
+      parent_dir TEXT NOT NULL,
+      size INTEGER DEFAULT 0,
+      modified TEXT,
+      indexed_at TEXT DEFAULT (datetime('now'))
+    );
+  `)
+  const stmt = db.prepare('INSERT OR REPLACE INTO file_index (name, name_lower, ext, kind, path, parent_dir, size, modified) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  for (const r of rows) {
+    stmt.run(r.name, r.name.toLowerCase(), r.ext || '', r.kind || 'file', r.path, r.parentDir || path.dirname(r.path), r.size || 0, r.modified || null)
+  }
+  db.close()
+  return { dir, dbPath }
+}
+
+test('find_files: schema 暴露 query/kind/ext/limit 且说明优先用它查索引', () => {
+  const def = TOOL_DEFINITIONS.find(t => t.function.name === 'find_files')
+  assert.ok(def, 'TOOL_DEFINITIONS 里要有 find_files')
+  assert.deepEqual(def.function.parameters.required, ['query'])
+  assert.ok(def.function.parameters.properties.query)
+  assert.ok(def.function.parameters.properties.kind)
+  assert.ok(def.function.parameters.properties.ext)
+  assert.ok(def.function.parameters.properties.limit)
+  assert.match(def.function.description, /file_index/)
+  assert.match(def.function.description, /list_files/)
+  assert.match(def.function.description, /Get-ChildItem/)
+})
+
+test('find_files: 按名字子串大小写不敏感搜出文件与目录，带完整路径和索引总数', async () => {
+  const { dir, dbPath } = await makeTempIndexDb([
+    { name: 'music_space', kind: 'directory', path: 'X:\\Library\\sync_space\\music_space', parentDir: 'X:\\Library\\sync_space', ext: '' },
+    { name: 'music_list.txt', kind: 'file', path: 'X:\\Work\\music_list.txt', parentDir: 'X:\\Work', ext: '.txt' },
+    { name: 'Song1_Music.MP3', kind: 'file', path: 'X:\\Media\\Song1_Music.MP3', parentDir: 'X:\\Media', ext: '.mp3' },
+    { name: 'MyMusic.flac', kind: 'file', path: 'X:\\Media\\MyMusic.flac', parentDir: 'X:\\Media', ext: '.flac' },
+    { name: 'readme.md', kind: 'file', path: 'X:\\Work\\readme.md', parentDir: 'X:\\Work', ext: '.md' },
+  ])
+  try {
+    const ctx2 = { ...ctx, fileIndexDbPath: dbPath }
+    const all = await executeTool('find_files', { query: 'MUSIC' }, ctx2)
+    assert.match(all, /索引共 5 项/)
+    // 前缀命中优先：music_list / music_space 排在 MyMusic 前；同优先级名字短的优先
+    const lines = all.split('\n').slice(1)
+    assert.equal(lines[0], 'X:\\Library\\sync_space\\music_space\\')
+    assert.equal(lines[1], 'X:\\Work\\music_list.txt')
+    const myMusicIdx = lines.findIndex(l => l.includes('X:\\Media\\MyMusic.flac'))
+    assert.ok(myMusicIdx > 1, '子串命中排在前缀命中之后')
+    assert.ok(!lines.some(l => l.includes('readme.md')))
+
+    const dirsOnly = await executeTool('find_files', { query: 'music', kind: 'directory' }, ctx2)
+    assert.ok(dirsOnly.includes('music_space\\'))
+    assert.ok(!dirsOnly.includes('MyMusic.flac'))
+    assert.ok(!dirsOnly.includes('music_list.txt'))
+
+    const filesOnly = await executeTool('find_files', { query: 'music', kind: 'file', ext: 'mp3,flac' }, ctx2)
+    assert.ok(filesOnly.includes('X:\\Media\\Song1_Music.MP3'))
+    assert.ok(filesOnly.includes('X:\\Media\\MyMusic.flac'))
+    assert.ok(!filesOnly.includes('music_list.txt'))
+    assert.ok(!filesOnly.includes('music_space'))
+
+    const none = await executeTool('find_files', { query: 'zzzz-not-exist' }, ctx2)
+    assert.match(none, /未找到匹配/)
+    assert.match(none, /totalFiles=5/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('find_files: limit 截断并标记，用户输入里的 % _ 被当普通字符转义', async () => {
+  const rows = []
+  for (let i = 0; i < 8; i++) {
+    rows.push({ name: `report_${i}.txt`, kind: 'file', path: `X:\\Data\\report_${i}.txt`, parentDir: 'X:\\Data', ext: '.txt' })
+  }
+  rows.push({ name: '100%_done.txt', kind: 'file', path: 'X:\\Data\\100%_done.txt', parentDir: 'X:\\Data', ext: '.txt' })
+  const { dir, dbPath } = await makeTempIndexDb(rows)
+  try {
+    const ctx2 = { ...ctx, fileIndexDbPath: dbPath }
+    const limited = await executeTool('find_files', { query: 'report', limit: 3 }, ctx2)
+    assert.match(limited, /已截断/)
+    assert.equal(limited.split('\n').filter(l => l.startsWith('X:\\Data\\')).length, 3)
+
+    const wildcard = await executeTool('find_files', { query: '100%_' }, ctx2)
+    assert.ok(wildcard.includes('100%_done.txt'))
+    assert.ok(!/已截断/.test(wildcard))
+    // limit 超过上限时会被夹到 200，不报错
+    const clamped = await executeTool('find_files', { query: 'report', limit: 9999 }, ctx2)
+    assert.ok(clamped.includes('report_0.txt'))
+    // 空 query 给可照做的错误
+    assert.match(await executeTool('find_files', { query: '   ' }, ctx2), /需要非空的 query/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('find_files: 索引库不存在 / 表为空 / 查不到表时返回「索引尚未就绪」提示', async () => {
+  const missing = await executeTool('find_files', { query: 'music' }, { ...ctx, fileIndexDbPath: path.join(tmpDir, 'no-such-index.db') })
+  assert.match(missing, /索引尚未就绪/)
+  assert.match(missing, /文件选择器弹窗里点建立索引/)
+
+  const { dir, dbPath } = await makeTempIndexDb([])
+  try {
+    const empty = await executeTool('find_files', { query: 'music' }, { ...ctx, fileIndexDbPath: dbPath })
+    assert.match(empty, /索引尚未就绪/)
+    assert.match(empty, /索引共 0 项/)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+
+  // 有库文件但没有 file_index 表
+  const { DatabaseSync } = await import('node:sqlite')
+  const badDir = await fs.mkdtemp(path.join(os.tmpdir(), 'g-ai-findfiles-bad-'))
+  const badPath = path.join(badDir, '.file-picker-index.db')
+  const db = new DatabaseSync(badPath)
+  db.exec('CREATE TABLE other (id INTEGER)')
+  db.close()
+  try {
+    const out = await executeTool('find_files', { query: 'music' }, { ...ctx, fileIndexDbPath: badPath })
+    assert.match(out, /索引尚未就绪/)
+    assert.match(out, /查不到 file_index 表/)
+  } finally {
+    await fs.rm(badDir, { recursive: true, force: true })
+  }
+})

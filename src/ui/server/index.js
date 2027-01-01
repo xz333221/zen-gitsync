@@ -545,7 +545,28 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
   // 思维导图选目录都用 FilePicker，全走 /api/fs/*；只挂项目窗口会让 hub 里这些
   // 弹窗直接报「接口不存在: GET /api/fs/list」（2026-12-21 实测）。
   // 安全面不变：主服务仅监听 127.0.0.1，且前面已有 createOriginGuard。
-  app.use('/api', createFilePickerMiddleware());
+  // 全局文件搜索（配置项 fileSearch）：autoIndex 让后台线程自动增量建索引（~/.file-picker-index.db），
+  // 文件选择器全局搜索与 g ai 的 find_files 都查这份索引。indexRoots 未配置（空数组）时
+  // 不传该键，让 local-file-picker 沿用自带的默认根目录策略（与 0.2.4 的缺省行为兼容）。
+  {
+    let fileSearchConfig = { autoIndex: true, indexRoots: [] };
+    try {
+      const loaded = await configManager.loadConfig();
+      if (loaded?.fileSearch && typeof loaded.fileSearch === 'object') {
+        fileSearchConfig = {
+          autoIndex: loaded.fileSearch.autoIndex !== false,
+          indexRoots: Array.isArray(loaded.fileSearch.indexRoots) ? loaded.fileSearch.indexRoots : [],
+        };
+      }
+    } catch (err) {
+      logger.warn?.(`[fileSearch] 读取配置失败，使用默认值: ${err?.message || err}`);
+    }
+    const filePickerOptions = { autoIndex: fileSearchConfig.autoIndex };
+    if (fileSearchConfig.indexRoots.length > 0) {
+      filePickerOptions.indexRoots = fileSearchConfig.indexRoots;
+    }
+    app.use('/api', createFilePickerMiddleware(filePickerOptions));
+  }
 
   // ai-model-form 中间件：提供 /api/ai-model/* 路由（模型列表/服务商预设/测试）
   // 挂载顺序：先挂 config.json 适配层（SavedModelList 的模型 CRUD / 导入导出 / 额度），

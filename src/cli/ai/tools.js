@@ -32,6 +32,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import iconv from 'iconv-lite'
 import { trackChild } from '../cleanup.js'
 import { checkDangerousCommand } from './safety.js'
@@ -57,6 +58,11 @@ const MAX_READ_LINES = 2000        // read_file 单次最多返回行数
 const MAX_LINE_WIDTH = 2000        // 单行截断宽度
 const MAX_LIST_ENTRIES = 400       // list_files 最多条目
 const MAX_SEARCH_HITS = 100        // search_text 最多命中
+const FIND_FILES_DEFAULT_LIMIT = 50   // find_files 默认条数
+const FIND_FILES_MAX_LIMIT = 200      // find_files 上限(与 /api/fs/search 的 limit 对齐)
+// 全局文件索引(sqlite)由 local-file-picker 建立并维护,默认落在用户家目录。
+const FILE_INDEX_DB_NAME = '.file-picker-index.db'
+const FILE_INDEX_NOT_READY = '索引尚未就绪：在 g ui 的文件选择器弹窗里点建立索引，或等后台自动建索引完成'
 const MAX_SEARCH_FILE_SIZE = 1024 * 1024  // search_text 跳过大文件(1MB)
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024   // read_image 单张上限(原始字节)
 // 为什么要有上限:图片要以 base64 进请求体,体积膨胀 4/3,而且**每一轮都要重发**。
@@ -109,7 +115,7 @@ const BINARY_EXTS = new Set([
 // 发「write_file + run_command」表示"写完就跑",并发会把顺序打乱,命令可能在文件落盘前执行。
 // 用白名单而不是黑名单:漏加一个只读工具只是慢,错加一个写工具会改错文件。
 export const PARALLEL_SAFE_TOOLS = new Set([
-  'read_file', 'read_image', 'list_files', 'search_text', 'list_projects',
+  'read_file', 'read_image', 'list_files', 'search_text', 'find_files', 'list_projects',
   // 只读的联网工具：彼此无先后依赖，可以和本地只读工具一起并发
   'web_search', 'web_fetch',
 ])
@@ -290,6 +296,25 @@ export const TOOL_DEFINITIONS = [
           context_lines: { type: 'number', description: '每条命中前后各显示几行上下文,默认 0,上限 5。上下文行用 "文件-行号- 内容" 标记' },
         },
         required: ['pattern'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'find_files',
+      description: '在**全局文件索引**里按名字找文件/目录（sqlite，位于 ~/.file-picker-index.db 的 file_index 表，由 g ui 的 local-file-picker 后台建立；按名字子串匹配、大小写不敏感，前缀命中优先、名字短的优先，毫秒级返回）。'
+        + '**找文件/找目录时优先用它**，不要用 list_files 逐层猜路径，也不要跑 powershell Get-ChildItem 全盘递归（又慢又会漏掉工作目录之外的目录）。'
+        + '索引未就绪（库不存在 / 表不存在 / 索引为空）时会返回明确提示，此时再退回 list_files 或让用户在文件选择器弹窗里建立索引。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '文件名/目录名子串（大小写不敏感），必填' },
+          kind: { type: 'string', enum: ['file', 'directory', 'all'], description: '找文件 / 找目录 / 全部，默认 all' },
+          ext: { type: 'string', description: '限定扩展名，逗号分隔，如 "mp3,flac"；不传则不限' },
+          limit: { type: 'number', description: `最多返回条数，默认 ${FIND_FILES_DEFAULT_LIMIT}，上限 ${FIND_FILES_MAX_LIMIT}` },
+        },
+        required: ['query'],
       },
     },
   },
@@ -1275,6 +1300,89 @@ async function toolListFiles(args, ctx) {
   return `# ${dir}\n${entries.join('\n')}${suffix}`
 }
 
+async function toolFindFiles(args, ctx) {
+  const query = String(args.query ?? '').trim()
+  if (!query) return '错误: find_files 需要非空的 query(文件名/目录名子串)'
+  const kind = ['file', 'directory', 'all'].includes(args.kind) ? args.kind : 'all'
+  const limitRaw = Number(args.limit)
+  const limit = Number.isFinite(limitRaw) && limitRaw > 0
+    ? Math.min(FIND_FILES_MAX_LIMIT, Math.floor(limitRaw))
+    : FIND_FILES_DEFAULT_LIMIT
+  const exts = args.ext
+    ? [...new Set(String(args.ext).split(',').map(e => e.trim().replace(/^\./, '').toLowerCase()).filter(Boolean))]
+    : []
+
+  // node:sqlite 是 Node 22.5+ 才有的内置模块;旧版本给明确提示,不抛异常
+  let sqlite
+  try {
+    sqlite = await import('node:sqlite')
+  } catch {
+    return `无法使用 find_files：当前 Node 版本(${process.version})不支持内置的 node:sqlite(需要 Node 22.5+)。请改用 list_files 或升级 Node。`
+  }
+  if (typeof sqlite.DatabaseSync !== 'function') {
+    return `无法使用 find_files：当前 Node 版本(${process.version})的 node:sqlite 缺少 DatabaseSync。请改用 list_files 或升级 Node。`
+  }
+
+  const dbPath = ctx?.fileIndexDbPath || path.join(os.homedir(), FILE_INDEX_DB_NAME)
+  let db
+  try {
+    // 只读打开:不建库、不改索引;文件不存在时会直接抛"unable to open database file"
+    db = new sqlite.DatabaseSync(dbPath, { readOnly: true })
+    let total = 0
+    try {
+      const cntRow = db.prepare('SELECT COUNT(*) AS cnt FROM file_index').get()
+      total = Number(cntRow?.cnt) || 0
+    } catch {
+      return `${FILE_INDEX_NOT_READY}（索引库 ${dbPath} 里查不到 file_index 表）。`
+    }
+    if (total === 0) {
+      return `${FILE_INDEX_NOT_READY}（索引共 0 项，库: ${dbPath}）。`
+    }
+
+    // LIKE 通配符转义:用户输入的 % _ \ 都当普通字符匹配(转义符用反斜杠)
+    const escapeLike = (s) => s.replace(/[\\%_]/g, ch => `\\${ch}`)
+    const q = query.toLowerCase()
+    const escaped = escapeLike(q)
+    let sql = "SELECT name, ext, kind, path, size FROM file_index WHERE name_lower LIKE ? ESCAPE '\\'"
+    const params = [`%${escaped}%`]
+    if (kind === 'file' || kind === 'directory') {
+      sql += ' AND kind = ?'
+      params.push(kind)
+    }
+    if (exts.length > 0) {
+      // 索引里 ext 存的是小写且带点(如 '.mp3'),目录为 ''
+      sql += ` AND ext IN (${exts.map(() => '?').join(',')})`
+      params.push(...exts.map(e => `.${e}`))
+    }
+    // 前缀命中优先 + 名字短优先 + 字典序,与 local-file-picker 的索引搜索同一排序口径
+    sql += " ORDER BY CASE WHEN name_lower LIKE ? ESCAPE '\\' THEN 0 ELSE 1 END, length(name), name_lower LIMIT ?"
+    params.push(`${escaped}%`, limit + 1)
+
+    const rows = db.prepare(sql).all(...params)
+    const truncated = rows.length > limit
+    const shown = truncated ? rows.slice(0, limit) : rows
+    const kindLabel = kind === 'all' ? '全部' : (kind === 'file' ? '文件' : '目录')
+    const header = `# 全局文件索引搜索 "${query}" (kind=${kindLabel}${exts.length ? `, ext=${exts.join(',')}` : ''}; 索引共 ${total} 项)`
+    if (shown.length === 0) {
+      return `${header}\n未找到匹配 "${query}" 的${kind === 'file' ? '文件' : (kind === 'directory' ? '目录' : '文件/目录')}`
+        + `（索引状态: ready, totalFiles=${total}）`
+    }
+    const lines = shown.map(r => `${r.path}${r.kind === 'directory' && !String(r.path).endsWith(path.sep) ? path.sep : ''}`)
+    const suffix = truncated
+      ? `\n... [命中超过 ${limit} 条,已截断,请缩小 query 或加 kind/ext 过滤]`
+      : ''
+    return `${header}\n${lines.join('\n')}${suffix}`
+  } catch (err) {
+    const msg = err?.message || String(err)
+    if (/unable to open|no such table|not a database|cannot open/i.test(msg)) {
+      return `${FILE_INDEX_NOT_READY}（库: ${dbPath}）。`
+    }
+    return `错误: find_files 查询全局文件索引失败: ${msg}`
+  } finally {
+    try { db?.close() } catch { /* ignore */ }
+  }
+}
+
 async function toolSearchText(args, ctx) {
   const dir = resolvePath(ctx, args.path)
   let regex
@@ -1762,6 +1870,7 @@ const TOOL_HANDLERS = {
   edit_file: toolEditFile,
   list_files: toolListFiles,
   search_text: toolSearchText,
+  find_files: toolFindFiles,
   list_projects: toolListProjects,
   ask_peer: toolAskPeer,
   register_project: toolRegisterProject,

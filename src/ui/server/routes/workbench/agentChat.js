@@ -178,6 +178,7 @@ ${isWin ? `- 当前是 Windows,以下 Unix 命令**不存在**,用了必定报"�
   tail / head / cat / grep / ls / sed / awk / wc / cut / uniq / xargs / which / touch
   平台守卫会在执行前拦截这些命令,但请主动避免,不要浪费一轮调用
 - 跨平台替代方案:
+  · 找文件/找目录 → find_files 工具(查全局文件索引,毫秒级;不要用 list_files 逐层猜,也不要全盘递归)
   · 列目录 → list_files 工具 或 cmd 的 dir
   · 搜内容 → search_text 工具 或 cmd 的 findstr
   · 看文件 → read_file 工具 或 cmd 的 type
@@ -288,6 +289,7 @@ ${isWin ? `- This is Windows. The following Unix commands do NOT exist here:
   tail / head / cat / grep / ls / sed / awk / wc / cut / uniq / xargs / which / touch
   A platform guard will block these before execution, but avoid them proactively.
 - Cross-platform alternatives:
+  · Find files/dirs → find_files tool (global file index, instant; don't guess with list_files or recurse the whole disk)
   · List dirs → list_files tool, or cmd's dir
   · Search content → search_text tool, or cmd's findstr
   · Read files → read_file tool, or cmd's type

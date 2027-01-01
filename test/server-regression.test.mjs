@@ -139,11 +139,11 @@ test('regression: /api/fs/* 中间件在 hub 角色下也要挂载', async () =>
   const fs = await import('node:fs/promises')
   const src = await fs.readFile(path.join(projectRoot, 'src/ui/server/index.js'), 'utf-8')
   assert.ok(
-    /app\.use\(\s*['"]\/api['"]\s*,\s*createFilePickerMiddleware\(\)\s*\)/.test(src),
+    /app\.use\(\s*['"]\/api['"]\s*,\s*createFilePickerMiddleware\(/.test(src),
     'index.js 必须挂载 createFilePickerMiddleware'
   )
   assert.ok(
-    !/if\s*\(\s*!isHub\s*\)\s*app\.use\(\s*['"]\/api['"]\s*,\s*createFilePickerMiddleware\(\)/.test(src),
+    !/if\s*\(\s*!isHub\s*\)\s*app\.use\(\s*['"]\/api['"]\s*,\s*createFilePickerMiddleware\(/.test(src),
     'hub 角色同样要挂文件选择器中间件，不能再用 if (!isHub) 跳过'
   )
 })

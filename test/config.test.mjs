@@ -63,7 +63,7 @@ after(async () => {
 const configMod = await import(pathToFileURL(path.join(projectRoot, 'src/config.js')).href)
 // 注意:saveConfig / loadConfig 等业务函数挂在 default export 上;
 // ConfigWriteError / normalizeProjectPath 是命名导出(用于测试与复用)
-const { normalizeProjectPath, ConfigWriteError, normalizeAiMaxToolIterations, normalizeNotifySwitch, normalizeAgentPresetPrompts, builtinModels } = configMod
+const { normalizeProjectPath, ConfigWriteError, normalizeAiMaxToolIterations, normalizeNotifySwitch, normalizeAgentPresetPrompts, normalizeFileSearch, builtinModels } = configMod
 const { saveConfig, loadConfig } = configMod.default
 
 // 直接读沙箱磁盘上的 config.json：比走 loadConfig 更能暴露"写入位置不对"
@@ -832,4 +832,54 @@ test('saveConfig: ui.dispatchExecutorModels 随 ui 段保存到顶层（不落�
   }
   const cfg = await loadConfig()
   assert.deepEqual(cfg.ui.dispatchExecutorModels, { claude: 'model-a', opencode: '' })
+})
+
+// ========== fileSearch（全局文件搜索配置，g ui 传给 local-file-picker）==========
+
+test('normalizeFileSearch: 缺省/坏值回落 null，默认 true + 空数组（沿用包默认根目录策略）', () => {
+  assert.equal(normalizeFileSearch(undefined), null)
+  assert.equal(normalizeFileSearch(null), null)
+  assert.equal(normalizeFileSearch('broken'), null)
+  assert.equal(normalizeFileSearch([]), null)
+  assert.deepEqual(normalizeFileSearch({}), { autoIndex: true, indexRoots: [] })
+  assert.deepEqual(normalizeFileSearch({ autoIndex: false }), { autoIndex: false, indexRoots: [] })
+  // 只保留非空字符串并去重、trim；非数组 → []
+  assert.deepEqual(
+    normalizeFileSearch({ autoIndex: 'yes', indexRoots: [' C:\a ', 'C:\a', '', 42, null, 'C:\b'] }),
+    { autoIndex: true, indexRoots: ['C:\a', 'C:\b'] }
+  )
+  assert.deepEqual(normalizeFileSearch({ autoIndex: true, indexRoots: 'C:\a' }), { autoIndex: true, indexRoots: [] })
+})
+
+test('loadConfig: fileSearch 有默认值，未配置时与旧行为兼容（autoIndex=true, indexRoots=[]）', async () => {
+  await writeRawConfig({ projects: {} })
+  const cfg = await loadConfig()
+  assert.deepEqual(cfg.fileSearch, { autoIndex: true, indexRoots: [] })
+
+  await writeRawConfig({ fileSearch: { autoIndex: false, indexRoots: ['C:\workspace'] }, projects: {} })
+  const cfg2 = await loadConfig()
+  assert.deepEqual(cfg2.fileSearch, { autoIndex: false, indexRoots: ['C:\workspace'] })
+
+  // 手改坏了整段 → 回落默认
+  await writeRawConfig({ fileSearch: 'broken', projects: {} })
+  const cfg3 = await loadConfig()
+  assert.deepEqual(cfg3.fileSearch, { autoIndex: true, indexRoots: [] })
+
+  // 旧版扁平结构（无 projects）：同样归一化
+  await writeRawConfig({ fileSearch: { autoIndex: false, indexRoots: ['C:\music'] } })
+  const cfg4 = await loadConfig()
+  assert.deepEqual(cfg4.fileSearch, { autoIndex: false, indexRoots: ['C:\music'] })
+})
+
+test('saveConfig: fileSearch 属全局设置，存到顶层且不漏进项目配置', async () => {
+  await writeRawConfig({ projects: {} })
+  await saveConfig({
+    defaultCommitMessage: 'x',
+    fileSearch: { autoIndex: false, indexRoots: ['C:\workspace'] },
+  })
+  const raw = await readRawConfig()
+  assert.deepEqual(raw.fileSearch, { autoIndex: false, indexRoots: ['C:\workspace'] })
+  for (const [, proj] of Object.entries(raw.projects || {})) {
+    assert.equal(proj?.fileSearch, undefined, '全局 fileSearch 不该漏进项目配置')
+  }
 })
