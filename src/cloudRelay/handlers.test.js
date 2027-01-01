@@ -286,6 +286,70 @@ test('chat：engine / model 原样透传给本机 /api/agent/chat', async () => 
   assert.equal(capturedBody.model, 'deepseek-v3');
 });
 
+test('chat：attachments 里的图片 → images、其它文件 → attachments；纯图片消息也放行', async () => {
+  let capturedBody = null;
+  const { handlers } = makeHandlers({
+    fetchFn: async (url, opts) => {
+      capturedBody = JSON.parse(opts.body);
+      return sseResponse([
+        { type: 'meta', sessionId: 'ag-img000001', isNew: true, title: '看图' },
+        { type: 'content', delta: '看到了' },
+        { type: 'done', content: '看到了' },
+      ]);
+    },
+  });
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  const pdf = 'data:application/pdf;base64,JVBERi0=';
+  await handlers.chat(
+    { projectPath: 'D:/ws/demo', text: '看看这张图', attachments: [
+      { name: 'a.png', type: 'image/png', dataUrl: png },
+      { name: '说明.pdf', type: 'application/pdf', dataUrl: pdf },
+      { name: '坏数据', type: 'text/plain', dataUrl: 'not-a-data-url' },
+    ] },
+    { sendStream: () => {} },
+  );
+  // 图片原样进 images（多模态），非图片进 attachments（本机落盘给路径），非法项被丢掉
+  assert.deepEqual(capturedBody.images, [png]);
+  assert.deepEqual(capturedBody.attachments, [{ name: '说明.pdf', dataUrl: pdf }]);
+
+  // 只发图不写字：不再按「消息内容不能为空」拦下
+  await handlers.chat({ text: '', attachments: [{ name: 'b.png', dataUrl: png }] }, { sendStream: () => {} });
+  assert.equal(capturedBody.userMessage, '');
+  assert.deepEqual(capturedBody.images, [png]);
+
+  // 既没文字也没附件：照旧 400
+  await assert.rejects(
+    () => handlers.chat({ text: '  ', attachments: [{ name: 'x', dataUrl: 'junk' }] }, { sendStream: () => {} }),
+    (err) => err instanceof RelayRequestError && err.status === 400,
+  );
+});
+
+test('sessions.get：多模态 user 消息还原成 attachments（历史里能看到图）', async () => {
+  const { handlers } = makeHandlers();
+  const png = 'data:image/png;base64,iVBORw0KGgo=';
+  await agentSessionStore.write('ag-img000002', makeSession('ag-img000002', {
+    title: '看图的历史',
+    cwd: 'D:/ws/demo',
+    createdAt: '2026-12-26T09:00:00.000Z',
+    updatedAt: '2026-12-26T09:05:00.000Z',
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: '看看这张图' }, { type: 'image_url', image_url: { url: png } }] },
+      { role: 'user', content: [{ type: 'image_url', image_url: { url: png } }] },
+      { role: 'assistant', content: '看到了' },
+    ],
+  }));
+  const { messages } = await handlers['sessions.get']({ sessionId: 'ag-img000002' });
+  assert.equal(messages.length, 3);
+  assert.equal(messages[0].content, '看看这张图');
+  assert.equal(messages[0].attachments.length, 1);
+  assert.equal(messages[0].attachments[0].preview, png);
+  assert.equal(messages[0].attachments[0].type, 'image/png');
+  // 只发了图的消息也留在历史里（content 为空串，但带 attachments）
+  assert.equal(messages[1].content, '');
+  assert.equal(messages[1].attachments.length, 1);
+  assert.equal(messages[2].attachments, undefined);
+});
+
 test('agent.options：返回引擎清单与本机模型列表（只挑安全字段）', async () => {
   const { handlers } = makeHandlers({
     fetchFn: async (url) => {

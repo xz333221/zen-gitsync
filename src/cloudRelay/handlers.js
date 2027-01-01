@@ -41,6 +41,62 @@ export const AGENT_ENGINE_OPTIONS = [
   { id: 'dsh', name: 'DeepSeek Harness' },
 ];
 
+// 聊天附件（网页端「我的 AI」随 chat 请求传来的 images/attachments）：
+//   · 图片 → 原样作为 dataURL 交给本机 /api/agent/chat 的 images[]（多模态，模型直接"看"）；
+//   · 非图片 → 交给本机 /api/agent/chat 的 attachments[]，本机落盘后只把路径写进 system 提示。
+// 口径与本机 g ui 的 agentAttachments 一致，这里只再做一次白名单过滤与上限裁剪 ——
+// 网页端的限制不可信，超限的附件宁可丢掉，也不能把整轮对话卡死。
+const MAX_RELAY_ATTACHMENTS = 10;
+const MAX_RELAY_ATTACHMENT_CHARS = 30 * 1024 * 1024; // dataURL 字符串总长上限
+const IMAGE_DATA_URL_RE = /^data:image\/[\w.+-]+;base64,/i;
+const BASE64_DATA_URL_RE = /^data:[\w.+-]+\/[\w.+-]+;base64,/i;
+
+export function splitChatAttachments(raw) {
+  const images = [];
+  const files = [];
+  let total = 0;
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (images.length + files.length >= MAX_RELAY_ATTACHMENTS) break;
+    if (!item || typeof item !== 'object') continue;
+    const dataUrl = typeof item.dataUrl === 'string' ? item.dataUrl : '';
+    if (!BASE64_DATA_URL_RE.test(dataUrl)) continue;
+    total += dataUrl.length;
+    if (total > MAX_RELAY_ATTACHMENT_CHARS) break;
+    if (IMAGE_DATA_URL_RE.test(dataUrl)) images.push(dataUrl);
+    else files.push({ name: String(item.name || 'file'), dataUrl });
+  }
+  return { images, files };
+}
+
+function estimateDataUrlBytes(url) {
+  const i = url.indexOf(',');
+  if (i < 0) return 0;
+  const payload = url.slice(i + 1);
+  const pad = payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((payload.length * 3) / 4) - pad);
+}
+
+// 会话里存的多模态 user 消息（content 为 text + image_url 部件）→ 回给网页端的附件清单，
+// 这样在 /my 里翻历史也能看到当时发的图（与本机 g ui 的还原逻辑同口径）。
+function imageAttachmentsOf(content, messageId) {
+  if (!Array.isArray(content)) return [];
+  const out = [];
+  content.forEach((part, idx) => {
+    if (part?.type !== 'image_url') return;
+    const url = typeof part.image_url?.url === 'string' ? part.image_url.url : '';
+    if (!url) return;
+    const mime = /^data:([^;,]+)/.exec(url)?.[1] || 'image/*';
+    out.push({
+      id: `${messageId}-att${idx}`,
+      name: `image-${idx + 1}`,
+      size: estimateDataUrlBytes(url),
+      type: mime,
+      preview: url,
+    });
+  });
+  return out;
+}
+
 function nowIso() {
   return new Date().toISOString();
 }
@@ -76,13 +132,17 @@ export function mapMessages(sessionId, session, contentText) {
   raw.forEach((m, index) => {
     if (!m || !USER_VISIBLE_ROLES.has(m.role)) return;
     const content = contentTypeText(m.content, contentText);
-    if (!content.trim()) return;
+    const messageId = `${sessionId}-m${index}`;
+    const attachments = imageAttachmentsOf(m.content, messageId);
+    // 只发了图没写字的消息也算一条：没这行它会在历史里凭空消失
+    if (!content.trim() && attachments.length === 0) return;
     const createdAt = m.createdAt || m.ts || session?.updatedAt || session?.createdAt || '';
     out.push({
-      id: `${sessionId}-m${index}`,
+      id: messageId,
       role: m.role,
       content,
       createdAt: String(createdAt),
+      ...(attachments.length ? { attachments } : {}),
     });
   });
   return out;
@@ -321,7 +381,11 @@ export function createRelayHandlers({
 
   async function chat(params = {}, ctx = {}) {
     const text = String(params?.text ?? '').trim();
-    if (!text) throw new RelayRequestError('消息内容不能为空', 400, 'empty_message');
+    // 图片/附件：网页端把选中的图片压成 dataURL 放在 attachments 里（见 splitChatAttachments）
+    const { images, files } = splitChatAttachments(params?.attachments);
+    if (!text && images.length === 0 && files.length === 0) {
+      throw new RelayRequestError('消息内容不能为空', 400, 'empty_message');
+    }
     const sessionIdInput = params.sessionId ? String(params.sessionId).trim() : '';
     const projectPath = params.projectPath ? String(params.projectPath).trim() : '';
     // 网页端（模型中心 /my）选定的引擎与模型：原样转给本机 /api/agent/chat。
@@ -393,6 +457,8 @@ export function createRelayHandlers({
             userMessage: text,
             ...(sessionIdInput ? { sessionId: sessionIdInput } : {}),
             ...(projectPath ? { projectPath } : {}),
+            ...(images.length ? { images } : {}),
+            ...(files.length ? { attachments: files } : {}),
             ...(requestedEngine ? { engine: requestedEngine } : {}),
             ...(requestedModel ? { model: requestedModel } : {}),
             cloudRelay: true,
