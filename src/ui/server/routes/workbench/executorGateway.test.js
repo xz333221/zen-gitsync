@@ -14,6 +14,7 @@ import {
   buildOpencodeHubConfig,
   resolveHubBaseUrl,
   resolveHubApiBase,
+  resolveDirectModelEndpoint,
   applyExternalEngineEnv,
 } from './executorGateway.js';
 
@@ -230,6 +231,75 @@ test('buildExternalEngineEnv:dsh 无网关 → 空对象（保持 dsh 自己的�
     engine: 'dsh',
     rawConfig: { modelHub: { url: '', apiKey: 'ak' }, models: [{ model: 'alpha-model' }] },
   }), {});
+});
+
+test('buildExternalEngineGateway:模型条目自带 baseURL+apiKey → OpenAI 面引擎直连厂商，不绕模型中心', () => {
+  // 「下拉不选 = 跟默认模型」：默认模型自己的 baseURL/apiKey 就该被用上
+  const cfg = {
+    modelHub: { enabled: false, url: 'https://ai.flowdash.cn', apiKey: 'ak_test' },
+    models: [
+      { name: 'Alpha', model: 'alpha-model' },
+      { name: 'VendorDefault', model: 'vendor-model', baseURL: 'https://api.vendor.example/v1/', apiKey: 'vk_1', isDefault: true },
+    ],
+  };
+
+  // codebuddy：缺模型 → 默认模型 → 直连厂商（baseURL 尾部斜杠归一）
+  const cb = buildExternalEngineGateway({ engine: 'codebuddy', rawConfig: cfg });
+  assert.equal(cb.via, 'direct');
+  assert.equal(cb.model, 'vendor-model');
+  assert.equal(cb.apiBase, 'https://api.vendor.example/v1');
+  assert.equal(cb.apiKey, 'vk_1');
+  assert.equal(cb.env.CODEBUDDY_BASE_URL, 'https://api.vendor.example/v1');
+  assert.equal(cb.env.CODEBUDDY_API_KEY, 'vk_1');
+
+  // opencode：自定义 provider 的 baseURL 也是厂商地址
+  const oc = buildExternalEngineGateway({ engine: 'opencode', rawConfig: cfg, model: 'VendorDefault' });
+  assert.equal(oc.via, 'direct');
+  const ocCfg = JSON.parse(oc.env.OPENCODE_CONFIG_CONTENT);
+  assert.equal(ocCfg.provider.hub.options.baseURL, 'https://api.vendor.example/v1');
+  assert.equal(ocCfg.provider.hub.options.apiKey, 'vk_1');
+
+  // pi：apiBase 交给 launcher 写 models.json
+  const pi = buildExternalEngineGateway({ engine: 'pi', rawConfig: cfg, model: 'vendor-model' });
+  assert.equal(pi.via, 'direct');
+  assert.equal(pi.apiBase, 'https://api.vendor.example/v1');
+  assert.equal(pi.apiKey, 'vk_1');
+
+  // 模型条目缺 baseURL / apiKey → 回落模型中心
+  const fallback = buildExternalEngineGateway({ engine: 'codebuddy', rawConfig: cfg, model: 'alpha-model' });
+  assert.equal(fallback.via, 'hub');
+  assert.equal(fallback.env.CODEBUDDY_BASE_URL, 'https://ai.flowdash.cn/v1');
+  assert.equal(fallback.env.CODEBUDDY_API_KEY, 'ak_test');
+  const noKey = buildExternalEngineGateway({
+    engine: 'codebuddy',
+    rawConfig: { ...cfg, models: [{ model: 'x', baseURL: 'https://api.vendor.example/v1' }] },
+    model: 'x',
+  });
+  assert.equal(noKey.via, 'hub');
+});
+
+test('buildExternalEngineGateway:claude / codex 即使模型自带厂商地址也仍走模型中心（协议面不同）', () => {
+  const cfg = {
+    modelHub: { url: 'https://hub.example', apiKey: 'ak_test' },
+    models: [{ model: 'vendor-model', baseURL: 'https://api.vendor.example/v1', apiKey: 'vk_1', isDefault: true }],
+  };
+  const claude = buildExternalEngineGateway({ engine: 'claude', rawConfig: cfg });
+  assert.equal(claude.via, 'hub');
+  assert.equal(claude.env.ANTHROPIC_BASE_URL, 'https://hub.example');
+  assert.equal(claude.env.ANTHROPIC_AUTH_TOKEN, 'ak_test');
+
+  const codex = buildExternalEngineGateway({ engine: 'codex', rawConfig: cfg });
+  assert.equal(codex.via, 'hub');
+  assert.equal(codex.apiBase, 'https://hub.example/v1');
+});
+
+test('resolveDirectModelEndpoint:baseURL 与 apiKey 都在才算可直连，路径后缀不补 /v1', () => {
+  assert.equal(resolveDirectModelEndpoint({ baseURL: 'https://a/v2/x', apiKey: 'k' }).apiBase, 'https://a/v2/x');
+  assert.equal(resolveDirectModelEndpoint({ baseURL: ' https://a/v3/ ', apiKey: ' k ' }).apiBase, 'https://a/v3');
+  assert.equal(resolveDirectModelEndpoint({ baseURL: 'https://a/v1' }), null);
+  assert.equal(resolveDirectModelEndpoint({ apiKey: 'k' }), null);
+  assert.equal(resolveDirectModelEndpoint({ baseURL: '   ', apiKey: 'k' }), null);
+  assert.equal(resolveDirectModelEndpoint(null), null);
 });
 
 test('nodeSupportsUseSystemCa / appendNodeOption', () => {

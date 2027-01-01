@@ -33,6 +33,16 @@
 //      **不看 modelHub.enabled**（enabled 是"模型中心同步"开关，与网关可用性无关）。
 //      没有 url/apiKey 时返回空 env，claude 仍走自己的登录态。
 //
+// 直连优先（2027-01-01）：
+//   选了哪个模型，就打哪个模型自己的厂商地址。config.models 每条都带 baseURL + apiKey，
+//   对说 OpenAI 兼容面的引擎（opencode / codebuddy / pi）直接用它们，**不再绕模型中心**；
+//   只有模型条目缺 baseURL 或 apiKey 时才回落 modelHub 网关。
+//   背景：派发设置里模型留空 = 跟默认模型，但旧实现里「默认模型」只决定 --model 名字，
+//   URL 永远是 modelHub.url（ai.flowdash.cn），于是默认模型也照样打模型中心，
+//   撞上那边通配证书换根（ISRG Root YR）就整队 502 起不来。
+//   claude / dsh（Anthropic Messages 协议）、codex（/v1/responses）不在此列 ——
+//   厂商一般不提供这两种兼容面，只能继续走模型中心的中转层。
+//
 // 扩展点：其它引擎（opencode/codex/codebuddy/...）接模型中心时，在
 // EXTERNAL_ENGINE_ENV_BUILDERS 里加一个 builder 即可 —— 调用方已经统一走
 // buildExternalEngineEnv / applyExternalEngineEnv，不需要再改 spawn 链路。
@@ -79,6 +89,29 @@ export function resolveHubApiBase(rawConfig) {
   const base = resolveHubBaseUrl(rawConfig);
   if (!base) return '';
   return /\/v1$/i.test(base) ? base : `${base}/v1`;
+}
+
+/**
+ * 说 OpenAI chat/completions 的引擎：模型条目自带 baseURL + apiKey 时直连厂商。
+ * claude / dsh 要 Anthropic Messages 协议、codex 要 /v1/responses —— 厂商一般不提供
+ * 这两种兼容面，只能继续走模型中心；qoder / codearts / mcode 没接网关，不在表里。
+ */
+export const DIRECT_OPENAI_ENGINES = Object.freeze(['opencode', 'codebuddy', 'pi']);
+
+/**
+ * 模型条目自带的厂商接入信息（直连用）：baseURL 与 apiKey 都在才算「可直连」。
+ * baseURL 是厂商的 OpenAI 兼容根地址（如 https://api.minimaxi.com/v1），原样用、不再补 /v1 ——
+ * 各家路径后缀不统一（/v1、/v3、/compatible-mode/v1…），乱补必坏。
+ *
+ * @param {object|null} model config.models 里的模型条目
+ * @returns {{ apiBase: string, apiKey: string } | null}
+ */
+export function resolveDirectModelEndpoint(model) {
+  if (!model || typeof model !== 'object') return null;
+  const base = typeof model.baseURL === 'string' ? model.baseURL.trim().replace(/\/+$/, '') : '';
+  const key = typeof model.apiKey === 'string' ? model.apiKey.trim() : '';
+  if (!base || !key) return null;
+  return { apiBase: base, apiKey: key };
 }
 
 function pickDefaultModel(models) {
@@ -295,26 +328,45 @@ export function resolveExternalSessionModel(rawConfig, requestedModel) {
  *
  * 不只是 env：pi 需要把 hub 地址/key/模型写进隔离目录下的 models.json，codex 需要把
  * base_url 放进 -c 覆盖参数，所以统一返回 { engine, env, model, hubUrl, apiBase,
- * apiKey, provider }；调用方（runExternalTurn / workbench）把它当 launcher 的第 4 个
- * 参数传下去。网关不可用 / 引擎尚未接入时返回 null（保持老三参数调用）。
+ * apiKey, provider, via }；via='direct' 表示直连厂商（apiBase/apiKey 来自模型条目本身），
+ * via='hub' 表示走模型中心网关。调用方（runExternalTurn / workbench）把它当 launcher
+ * 的第 4 个参数传下去。网关不可用 / 引擎尚未接入时返回 null（保持老三参数调用）。
  */
 export function buildExternalEngineGateway({ engine, rawConfig, model } = {}) {
   const builder = Object.prototype.hasOwnProperty.call(EXTERNAL_ENGINE_ENV_BUILDERS, engine)
     ? EXTERNAL_ENGINE_ENV_BUILDERS[engine]
     : null;
   if (!builder) return null;
-  if (!isModelHubAvailable(rawConfig)) return null;
   const resolved = resolveExternalModel(rawConfig, model);
   const modelName = typeof resolved?.model === 'string' ? resolved.model.trim() : '';
   if (!modelName) return null;
-  const hubUrl = resolveHubBaseUrl(rawConfig);
-  const apiBase = resolveHubApiBase(rawConfig);
-  const apiKey = String(rawConfig.modelHub.apiKey || '').trim();
-  if (!hubUrl || !apiBase || !apiKey) return null;
+
+  // 直连优先：模型条目自己的 baseURL + apiKey 就在 config.models 里，选中哪个模型
+  //（含"没选 → 默认模型"）就打哪个厂商；只有条目缺 baseURL/apiKey 才回落模型中心。
+  const direct = DIRECT_OPENAI_ENGINES.includes(engine) ? resolveDirectModelEndpoint(resolved) : null;
+
+  let hubUrl = '';
+  let apiBase = '';
+  let apiKey = '';
+  let via = 'hub';
+  if (direct) {
+    hubUrl = direct.apiBase;
+    apiBase = direct.apiBase;
+    apiKey = direct.apiKey;
+    via = 'direct';
+  } else {
+    if (!isModelHubAvailable(rawConfig)) return null;
+    hubUrl = resolveHubBaseUrl(rawConfig);
+    apiBase = resolveHubApiBase(rawConfig);
+    apiKey = String(rawConfig.modelHub.apiKey || '').trim();
+    if (!hubUrl || !apiBase || !apiKey) return null;
+  }
+
   const env = builder({ hubUrl, apiBase, apiKey, modelName });
   return {
     engine,
     provider: HUB_PROVIDER_ID,
+    via,
     model: modelName,
     hubUrl,
     apiBase,
