@@ -1039,6 +1039,25 @@ export function useAgentChat() {
     return Boolean(runs.get(sessionId)?.isStreaming)
   }
 
+  /**
+   * 当前会话是否「正在生成中」—— 给输入框的光圈动效用（组件库 ChatInput 的 `generating`）。
+   *
+   * 口径必须与左栏那条「正在生成中...」徽标一致（agentConversations 里
+   * `s.isGenerating || isSessionGenerating(id)`），也就是**含后台轮次**：
+   * 飞书 / 远端 peer 提问 / 定时任务在服务端环回跑的那一轮，本窗口并没有那条 SSE，
+   * `isStreaming` 永远是 false —— 早先只把 isStreaming 喂给 `generating`，
+   * 于是出现「左栏写着正在生成中、右边输入框毫无反应」（用户 2027-01-01 反馈）。
+   *
+   * 服务端会话列表已经把闸里的忙碌状态带在 isGenerating 上（agentRoutes 的
+   * isSessionBusy），轮次开跑/结束时由会话事件触发 loadSessions 刷新，这里直接读它。
+   */
+  const currentSessionGenerating = computed<boolean>(() => {
+    if (isStreaming.value) return true
+    const id = currentSessionId.value
+    if (!id) return false
+    return Boolean(sessions.value.find(s => s.sessionId === id)?.isGenerating)
+  })
+
   // ── 加载会话列表(按当前项目隔离) ─────────────────────
   // 服务端只返回已落盘的会话；正在后台流式、以及刚被停止但还没写完盘的会话要补回列表，
   // 否则并发/切会话/点停止时刷新列表会把还在生成的那条"吞掉"。
@@ -2367,6 +2386,8 @@ export function useAgentChat() {
     questionPanel,
     answeringQuestion,
     isSessionGenerating,
+    // 当前会话是否在生成（含飞书 / peer / 定时任务的后台轮次）—— 输入框光圈动效读它
+    currentSessionGenerating,
     // 上下文占用：当前会话最近一次请求的实测/估算值（服务端 measureContextUsage 的形状）
     contextUsage,
     // 组件库 ChatInput 的 `contextUsage` prop 形状（库不替你算，这里做翻译）

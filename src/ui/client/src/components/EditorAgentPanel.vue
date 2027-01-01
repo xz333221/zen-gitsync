@@ -170,7 +170,7 @@
       >
         <ChatInput
           ref="inputRef"
-          :generating="isStreaming"
+          :generating="currentSessionGenerating"
           :color-theme="configStore.ui.colorTheme"
           :allow-queue="true"
           :queued="queuedMessages"
@@ -306,6 +306,8 @@ const {
   questionPanel,
   answeringQuestion,
   isSessionGenerating,
+  // 输入框光圈动效的判定（含服务端后台轮次），口径同 AgentView
+  currentSessionGenerating,
   currentEngine,
   pendingEngine,
   isEngineLocked,

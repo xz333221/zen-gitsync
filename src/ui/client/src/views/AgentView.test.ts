@@ -32,6 +32,9 @@ const agent = vi.hoisted(() => ({
   isEngineLocked: null as any,
   pickEngine: null as any,
   messages: null as any,
+  // 「当前会话在生成」开关（含飞书 / peer / 定时任务的服务端后台轮次）：
+  // 输入框光圈动效读它，用例要能来回拨
+  sessionGenerating: null as any,
 }))
 
 vi.mock('@/composables/useNarrowPane', async () => {
@@ -65,6 +68,7 @@ vi.mock('@/composables/useAgentChat', async () => {
   agent.isEngineLocked = ref(false)
   agent.pickEngine = vi.fn()
   agent.messages = ref([])
+  agent.sessionGenerating = ref(false)
   return {
     AGENT_UPLOAD_ACCEPT: 'image/*',
     useAgentChat: () => ({
@@ -88,6 +92,7 @@ vi.mock('@/composables/useAgentChat', async () => {
       questionPanel: ref(null),
       answeringQuestion: ref(false),
       isSessionGenerating: () => false,
+      currentSessionGenerating: agent.sessionGenerating,
       currentEngine: agent.currentEngine,
       pendingEngine: agent.pendingEngine,
       currentEngineModel: agent.currentEngineModel,
@@ -224,6 +229,7 @@ beforeEach(() => {
   agent.pickEngine.mockClear()
   agent.sendMessage.mockClear()
   agent.messages.value = []
+  agent.sessionGenerating.value = false
   configState.models = []
   configState.modelHubAvailable = false
   configState.ui.externalEngineModels = {}
@@ -501,6 +507,32 @@ describe('AgentView 生成中排队（接线）', () => {
 
     expect(agent.removeQueuedMessage).toHaveBeenCalledWith('q1')
     expect(agent.flushQueued).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('AgentView 输入框光圈动效（当前会话正在生成）', () => {
+  // 组件库 ChatInput 的 `.acu-input-ring` 只在 `.acu-input-wrap.is-generating` 下点亮，
+  // 也就是 `generating` prop 为真才转。飞书 / 远端 peer 提问 / 定时任务在服务端环回跑的
+  // 那一轮，本窗口没有那条 SSE（isStreaming 恒 false），只喂 isStreaming 的话
+  // 左栏写着「正在生成中...」而输入框毫无反应（用户 2027-01-01 反馈）。
+  it('currentSessionGenerating 为真时 generating prop 跟着亮，占位符仍走 isStreaming', async () => {
+    agent.sessionGenerating.value = true
+    const w = mountView()
+    await setNarrow(false)
+    await nextTick()
+
+    const chat = w.findComponent({ name: 'ChatContainer' })
+    expect(chat.props('generating')).toBe(true)
+    // 后台轮次里从网页发消息会撞服务端的闸（SESSION_BUSY），不能骗用户说「会排队」
+    expect(chat.props('placeholder')).toBe('@AGENT:输入消息，Enter 发送')
+  })
+
+  it('没有在生成时 generating 为假（光圈不转）', async () => {
+    const w = mountView()
+    await setNarrow(false)
+    await nextTick()
+
+    expect(w.findComponent({ name: 'ChatContainer' }).props('generating')).toBe(false)
   })
 })
 

@@ -202,6 +202,9 @@ const {
   answeringQuestion,
   answerQuestion,
   isSessionGenerating,
+  // 输入框光圈动效的判定：含飞书 / peer / 定时任务在服务端后台跑的那一轮
+  // （口径与左栏「正在生成中...」徽标一致，见 useAgentChat 里的注释）
+  currentSessionGenerating,
   currentEngine,
   pendingEngine,
   currentEngineModel,
@@ -1348,7 +1351,7 @@ defineExpose({
                 :assistant-avatar="assistantAvatar"
                 :theme="chatTheme"
                 :color-theme="configStore.ui.colorTheme"
-                :generating="isStreaming"
+                :generating="currentSessionGenerating"
                 :allow-queue="true"
                 :queued="queuedMessages"
                 :queue-paused="queuePaused"

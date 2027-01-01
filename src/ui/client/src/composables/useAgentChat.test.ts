@@ -583,6 +583,62 @@ describe('useAgentChat parallel sessions', () => {
     expect(n1[0].title).toBe('服务端标题')
   })
 
+  // ── 输入框光圈动效：当前会话是否「正在生成中」（含服务端后台轮次） ────────
+  // 飞书 / 远端 peer 提问 / 定时任务在服务端环回跑的那一轮，本窗口根本没有那条 SSE
+  // （isStreaming 恒 false），只有服务端会话列表上的 isGenerating（agentRoutes 的
+  // isSessionBusy）。输入框光圈若只认 isStreaming，就会「左栏写着正在生成中、
+  // 右边输入框毫无反应」（用户 2027-01-01 反馈）—— 所以两个口径必须合一。
+  test('currentSessionGenerating：本窗口没 SSE 但服务端标了 isGenerating → 为真', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.startsWith('/api/agent/sessions?')) {
+        return json({
+          success: true,
+          sessions: [
+            { ...sessionMeta('A', '会话 A'), isGenerating: true },
+            { ...sessionMeta('B', '会话 B'), isGenerating: false },
+          ],
+        })
+      }
+      if (url === '/api/agent/sessions/A') {
+        return json({ success: true, session: { ...sessionMeta('A', '会话 A'), version: 1, messages: [] } })
+      }
+      if (url === '/api/agent/sessions/B') {
+        return json({ success: true, session: { ...sessionMeta('B', '会话 B'), version: 1, messages: [] } })
+      }
+      return json({ success: true })
+    }))
+    const chat = useAgentChat()
+    await chat.loadSessions()
+
+    await chat.loadSession('A')
+    expect(chat.isStreaming.value).toBe(false)
+    expect(chat.currentSessionGenerating.value).toBe(true)
+
+    // 切到没在生成的那条：光圈跟着灭
+    await chat.loadSession('B')
+    expect(chat.currentSessionGenerating.value).toBe(false)
+  })
+
+  test('currentSessionGenerating：本窗口自己那一轮流式时同样为真（不等服务端列表）', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+    expect(chat.currentSessionGenerating.value).toBe(false)
+
+    const sendPromise = chat.sendMessage('跑个长命令')
+    await flush()
+    chatStreams[0].send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    chatStreams[0].send({ type: 'content', delta: '写了一半' })
+    await flush()
+    expect(chat.currentSessionGenerating.value).toBe(true)
+
+    chatStreams[0].send({ type: 'done' })
+    chatStreams[0].close()
+    await sendPromise
+    await flush()
+    expect(chat.currentSessionGenerating.value).toBe(false)
+  })
+
   // ── 定时任务「查看会话」：按 id 打开的会话，列表里未必有 ──────────
   // 这条会话的 cwd 属于别的项目 —— 列表接口按当前项目过滤，服务端永远不会返回它。
   function stubFetchWithForeignSession() {

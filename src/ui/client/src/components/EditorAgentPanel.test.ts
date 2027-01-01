@@ -87,6 +87,8 @@ vi.mock('@/composables/useAgentChat', async () => {
       questionPanel: ref(null),
       answeringQuestion: ref(false),
       isSessionGenerating: () => false,
+      // 输入框光圈动效读它（含服务端后台轮次）；这些用例只看本地流式，钉成 false
+      currentSessionGenerating: ref(false),
       currentEngine: agent.currentEngine,
       pendingEngine: agent.pendingEngine,
       isEngineLocked: agent.isEngineLocked,
