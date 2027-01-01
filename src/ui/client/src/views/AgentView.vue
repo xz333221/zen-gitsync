@@ -1659,7 +1659,12 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
 /* 触发器做成库那颗模型牌（.acu-input-chip.is-model）的样子：24px 高的无边框胶囊，
    透明底、hover 出一层淡底；颜色/字号/圆角取库的变量，主题切换跟着走。 */
 .agent-model-select {
-  flex: 1 1 auto;
+  /* 触发器宽度必须「由内容撑开」：el-select 默认 --el-select-width:100%，而它的父锚点
+     .agent-model-slot 是 inline-flex（宽度也由内容决定），两者互相依赖，算到最后只剩
+     24px —— 刚好放得下箭头，模型名整条看不见。改成 auto，并把 EP 那个 absolute 的
+     选中项（.el-select__placeholder）拉回文档流，让它贡献宽度；名字太长照旧走 ellipsis。 */
+  --el-select-width: auto;
+  flex: 0 1 auto;
   min-width: 0;
 
   :deep(.el-select__wrapper) {
@@ -1684,10 +1689,18 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
     box-shadow: none;
   }
   :deep(.el-select__selection) {
+    flex: 0 1 auto;
     min-width: 0;
     font-weight: 500;
   }
   :deep(.el-select__selected-item) {
+    min-width: 0;
+  }
+  /* 选中的那一条 EP 默认是 position:absolute（不参与宽度计算），这里拉回正常流 */
+  :deep(.el-select__placeholder) {
+    position: static;
+    transform: none;
+    width: auto;
     min-width: 0;
   }
   /* 下拉箭头：收到芯片末尾当提示，颜色跟文字一个调 */
