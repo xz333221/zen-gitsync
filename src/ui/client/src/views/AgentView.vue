@@ -599,6 +599,36 @@ const inputModelName = computed(() => {
 const inputModelIcon = computed(() =>
   providerLogoUrlForBaseURL(inputModel.value?.baseURL, chatTheme.value)
 )
+// 有下拉可摆时（g ai 恒可；外部引擎要网关可用），工具条那一格由宿主自己的 el-select 顶上，
+// 库的只读模型牌就别再画了（否则工具条里会并排两份模型）。摆不了才交回库的只读牌兜底。
+const inputModelProp = computed(() => (showExternalModelPicker.value ? '' : inputModelName.value))
+const inputModelIconProp = computed(() => (showExternalModelPicker.value ? '' : inputModelIcon.value))
+
+/** 选择器触发器文案：与原来那颗模型牌同一口径 —— 自动切换过就摆实际在用的那个并标注 */
+function modelTriggerLabel(label: string, value: unknown) {
+  if (value === FOLLOW_OWN_MODEL) return ownCliTriggerLabel.value
+  if (switchedModel.value && switchedModelLabel.value) {
+    return $t('@AGENT:{name}（自动切换）', { name: switchedModelLabel.value })
+  }
+  return String(label || '')
+}
+/** 触发器图标：自动切换过时跟模型牌一样，摆实际在用那个模型的服务商标 */
+function modelTriggerLogo(value: unknown) {
+  if (!value || value === FOLLOW_OWN_MODEL) return ''
+  if (switchedModel.value) {
+    return providerLogoUrlForBaseURL((switchedModel.value as any).baseURL, chatTheme.value)
+  }
+  return modelOptionLogo(value)
+}
+function modelTriggerFamilyLogo(value: unknown) {
+  if (!value || value === FOLLOW_OWN_MODEL) return ''
+  if (switchedModel.value) {
+    const m: any = switchedModel.value
+    return modelLogoUrlForModel(String(m?.name || m?.model || ''), m?.baseURL, chatTheme.value)
+      || modelLogoUrlForModel(String(m?.model || ''), m?.baseURL, chatTheme.value)
+  }
+  return modelOptionFamilyLogo(value)
+}
 
 // ── 文件空间（会话级可选工作区）────────────────────────────
 // 候选清单来自 /api/workbench/projects（与工作台 / 最近项目同一份清单）；
@@ -701,12 +731,58 @@ function syncContextSlot() {
   contextSlot.value = slot
 }
 
+// ── 模型切换下拉：锚点插进库输入框工具条，摆在原来那颗模型牌的位置 ──────
+// 组件库的 ChatContainer / ChatInput 没有任何插槽，模型牌是 `:model` prop 画出来的
+// 只读 <span class="acu-input-chip is-model">。所以和上面的上下文卡同一套做法：
+// 往 `.acu-input-toolbar` 插一个空锚点 .agent-model-slot，再把 el-select Teleport 进去。
+// 落点：上下文占用圆环（.acu-input-usage）之后、发送按钮之前 —— 就是库原来摆模型牌的
+// 那一格（见 ChatInput 模板里工具栏的节点顺序）。
+const modelSlot = ref<HTMLElement | null>(null)
+
+function syncModelSlot() {
+  const host = chatHostRef.value
+  const wrap = host?.querySelector('.acu-input-wrap') as HTMLElement | null | undefined
+  const existing = wrap?.querySelector('.agent-model-slot') as HTMLElement | null
+
+  // 摆不了下拉（没配模型 / 外部引擎网关不可用）：锚点摘干净，交回库的只读模型牌兜底
+  if (!showExternalModelPicker.value || !wrap) {
+    if (!existing) return
+    modelSlot.value = null            // 先让 Teleport 卸载选择器
+    nextTick(() => existing.remove()) // 再摘锚点（等 Vue 把节点收走）
+    return
+  }
+
+  const toolbar = wrap.querySelector('.acu-input-toolbar') as HTMLElement | null
+  if (!toolbar) return
+
+  let slot = modelSlot.value && toolbar.contains(modelSlot.value) ? modelSlot.value : existing
+  if (!slot) {
+    slot = document.createElement('div')
+    slot.className = 'agent-model-slot'
+  }
+  // 圆环之后；圆环没渲染（没传 contextUsage）就退到库的模型牌位置 / 工具条末尾
+  const usage = toolbar.querySelector('.acu-input-usage') as HTMLElement | null
+  const chip = toolbar.querySelector('.acu-input-chip.is-model') as HTMLElement | null
+  const anchor = (usage && usage.parentElement === toolbar ? usage : null)
+    ?? (chip && chip.parentElement === toolbar ? chip : null)
+  if (slot.parentElement !== toolbar) {
+    toolbar.appendChild(slot)
+  }
+  if (anchor && slot.previousElementSibling !== anchor) {
+    anchor.insertAdjacentElement('afterend', slot)
+  }
+  modelSlot.value = slot
+}
+
 /** 锚点住在那条输入框里，盯着它：库在有/无附件时会动态增删附件行，锚点得跟着搬进搬出 */
 function watchChatDom() {
   const host = chatHostRef.value
   if (!host || typeof MutationObserver === 'undefined') return
   slotObserver?.disconnect()
-  slotObserver = new MutationObserver(() => syncContextSlot())
+  slotObserver = new MutationObserver(() => {
+    syncContextSlot()
+    syncModelSlot()
+  })
   slotObserver.observe(host, { childList: true, subtree: true })
 }
 
@@ -715,6 +791,7 @@ onMounted(() => {
   void ensureFileSpacesLoaded()
   nextTick(() => {
     syncContextSlot()
+    syncModelSlot()
     watchChatDom()
   })
 })
@@ -724,6 +801,13 @@ onBeforeUnmount(() => {
   slotObserver = null
   // 锚点是插进库 DOM 的，随组件一起卸载；这里只清引用，别去 remove
   contextSlot.value = null
+  modelSlot.value = null
+})
+
+// 能不能摆下拉（模型清单 / 网关可用性 / 引擎）会变：锚点跟着来去
+// （MutationObserver 只负责"位置"，不负责"有没有"）
+watch(showExternalModelPicker, (show) => {
+  if (show) nextTick(syncModelSlot)
 })
 
 // 换了个打开的文档 → 之前点掉的 ✕ 作废，新的文档要重新带上下文
@@ -1169,60 +1253,9 @@ defineExpose({
           @select="handleEngineSelect"
         />
 
-        <!-- 模型选择：g ai 恒可切；外部引擎要模型中心网关可用才出现（选项来自 configStore.models）。
-             下拉选项带供应商名 + 供应商 logo（按模型的 baseURL 认，见 utils/providerLogo）；
-             触发器（#label 插槽）也带 logo，跟工具条上的模型片一个样。
-             外部引擎额外有一条「跟随 CLI 自带模型」（选它 = 不注入模型中心网关，CLI 用自己的模型）。
-             外部引擎会话落盘后模型锁死并置灰（续聊沿用同一个）；g ai 会话允许中途换。 -->
-        <el-select
-          v-if="activeTab === 'chat' && showExternalModelPicker"
-          class="agent-model-select"
-          :model-value="externalModelSelection"
-          :disabled="isEngineLocked && !isGaiEngine"
-          size="small"
-          :title="$t('@AGENT:选择模型')"
-          :aria-label="$t('@AGENT:选择模型')"
-          @update:model-value="onExternalModelSelect"
-          @visible-change="onModelDropdownVisible"
-        >
-          <template #label="{ label, value }">
-            <span class="agent-model-option agent-model-option--selected">
-              <span class="agent-model-icon">
-                <img v-if="modelOptionLogo(value)" class="agent-model-logo" :src="modelOptionLogo(value)" alt="" @error="hideBrokenModelImage" />
-                <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(label || '?').slice(0, 1).toUpperCase() }}</span>
-                <span v-if="modelOptionFamilyLogo(value)" class="agent-model-badge" aria-hidden="true">
-                  <img class="agent-model-badge-logo" :src="modelOptionFamilyLogo(value)" alt="" @error="hideBrokenModelImage" />
-                </span>
-              </span>
-              <span class="agent-model-label">{{ value === FOLLOW_OWN_MODEL ? ownCliTriggerLabel : label }}</span>
-            </span>
-          </template>
-          <el-option
-            v-for="opt in externalModelOptions"
-            :key="opt.value"
-            :label="opt.label"
-            :value="opt.value"
-          >
-            <span class="agent-model-option">
-              <span class="agent-model-icon">
-                <img v-if="opt.logo" class="agent-model-logo" :src="opt.logo" alt="" @error="hideBrokenModelImage" />
-                <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(opt.label || '?').slice(0, 1).toUpperCase() }}</span>
-                <span v-if="opt.familyLogo" class="agent-model-badge" aria-hidden="true">
-                  <img class="agent-model-badge-logo" :src="opt.familyLogo" alt="" @error="hideBrokenModelImage" />
-                </span>
-              </span>
-              <span class="agent-model-label">{{ opt.label }}</span>
-              <!-- 跟随 CLI 自带模型：把它自己配置的模型摆出来（探不到就不显示） -->
-              <span v-if="opt.ownCli && opt.ownModel" class="agent-model-own" :title="opt.ownModelDetail">{{ opt.ownModel }}</span>
-              <span v-if="!opt.ownCli" class="agent-model-status" :title="modelHealthView(opt.id).title">
-                <span class="agent-model-status-dot" :class="modelHealthView(opt.id).dotClass" />
-                {{ modelHealthView(opt.id).text }}
-                <span v-if="modelHealthView(opt.id).latency" class="agent-model-latency">{{ modelHealthView(opt.id).latency }}</span>
-              </span>
-              <span v-if="opt.provider" class="agent-model-provider">{{ opt.provider }}</span>
-            </span>
-          </el-option>
-        </el-select>
+        <!-- 模型切换下拉已搬进底部输入框工具条（摆在那颗模型牌的位置）：
+             见下面 chat pane 里的 <Teleport :to="modelSlot"> 与 script 的 syncModelSlot。
+             Tab 栏右端现在只剩引擎选择器 / 复制会话 / 静默徽标。 -->
 
         <!-- 复制整条会话（默认精简范围，小箭头可选全量）——与工作台的「复制执行内容」同一套口径。
              没有任何消息时（欢迎页 / 刚新建的空会话）不摆：那里没有"这条会话"可复制。 -->
@@ -1359,8 +1392,8 @@ defineExpose({
                 :upload-config="{ accept: AGENT_UPLOAD_ACCEPT }"
                 :context-usage="inputContextUsage"
                 :git-branch="gitStore.currentBranch || undefined"
-                :model="inputModelName || undefined"
-                :model-icon="inputModelIcon || undefined"
+                :model="inputModelProp || undefined"
+                :model-icon="inputModelIconProp || undefined"
                 :file-space="currentFileSpace"
                 :file-spaces="fileSpaces"
                 :file-space-labels="fileSpaceLabels"
@@ -1413,6 +1446,68 @@ defineExpose({
                 </svg>
               </button>
             </div>
+          </Teleport>
+
+          <!--
+            模型切换下拉：住在输入框工具条里、库原来那颗模型牌的那一格（锚点由
+            syncModelSlot 插进 .acu-input-toolbar）。
+            g ai 恒可切；外部引擎要模型中心网关可用才出现（选项来自 configStore.models）。
+            下拉选项带供应商名 + 供应商 logo（按模型的 baseURL 认，见 utils/providerLogo）；
+            触发器做成模型牌的 chip 样子（透明底无边框），跟工具条上其余几片同一套观感。
+            外部引擎额外有一条「跟随 CLI 自带模型」（选它 = 不注入模型中心网关，CLI 用自己的模型）。
+            外部引擎会话落盘后模型锁死并置灰（续聊沿用同一个）；g ai 会话允许中途换。
+          -->
+          <Teleport v-if="modelSlot" :to="modelSlot">
+            <el-select
+              v-if="activeTab === 'chat' && showExternalModelPicker"
+              class="agent-model-select"
+              popper-class="agent-model-popper"
+              :model-value="externalModelSelection"
+              :disabled="isEngineLocked && !isGaiEngine"
+              size="small"
+              :title="$t('@AGENT:选择模型')"
+              :aria-label="$t('@AGENT:选择模型')"
+              @update:model-value="onExternalModelSelect"
+              @visible-change="onModelDropdownVisible"
+            >
+              <template #label="{ label, value }">
+                <span class="agent-model-option agent-model-option--selected">
+                  <span class="agent-model-icon">
+                    <img v-if="modelTriggerLogo(value)" class="agent-model-logo" :src="modelTriggerLogo(value)" alt="" @error="hideBrokenModelImage" />
+                    <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(label || '?').slice(0, 1).toUpperCase() }}</span>
+                    <span v-if="modelTriggerFamilyLogo(value)" class="agent-model-badge" aria-hidden="true">
+                      <img class="agent-model-badge-logo" :src="modelTriggerFamilyLogo(value)" alt="" @error="hideBrokenModelImage" />
+                    </span>
+                  </span>
+                  <span class="agent-model-label">{{ modelTriggerLabel(label, value) }}</span>
+                </span>
+              </template>
+              <el-option
+                v-for="opt in externalModelOptions"
+                :key="opt.value"
+                :label="opt.label"
+                :value="opt.value"
+              >
+                <span class="agent-model-option">
+                  <span class="agent-model-icon">
+                    <img v-if="opt.logo" class="agent-model-logo" :src="opt.logo" alt="" @error="hideBrokenModelImage" />
+                    <span v-else class="agent-model-logo agent-model-logo--fallback" aria-hidden="true">{{ String(opt.label || '?').slice(0, 1).toUpperCase() }}</span>
+                    <span v-if="opt.familyLogo" class="agent-model-badge" aria-hidden="true">
+                      <img class="agent-model-badge-logo" :src="opt.familyLogo" alt="" @error="hideBrokenModelImage" />
+                    </span>
+                  </span>
+                  <span class="agent-model-label">{{ opt.label }}</span>
+                  <!-- 跟随 CLI 自带模型：把它自己配置的模型摆出来（探不到就不显示） -->
+                  <span v-if="opt.ownCli && opt.ownModel" class="agent-model-own" :title="opt.ownModelDetail">{{ opt.ownModel }}</span>
+                  <span v-if="!opt.ownCli" class="agent-model-status" :title="modelHealthView(opt.id).title">
+                    <span class="agent-model-status-dot" :class="modelHealthView(opt.id).dotClass" />
+                    {{ modelHealthView(opt.id).text }}
+                    <span v-if="modelHealthView(opt.id).latency" class="agent-model-latency">{{ modelHealthView(opt.id).latency }}</span>
+                  </span>
+                  <span v-if="opt.provider" class="agent-model-provider">{{ opt.provider }}</span>
+                </span>
+              </el-option>
+            </el-select>
           </Teleport>
 
           <!-- 派发执行器：dock 的对话就是"主 Agent"—— 聊着聊着可以直接把活派到看板
@@ -1550,10 +1645,76 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   margin-left: auto;
 }
 
+/* ── 模型切换器（住在输入框工具条里，原来那颗模型牌的位置） ──────────
+   锚点 .agent-model-slot 是 JS 插进库工具栏 DOM 的（dynamic 创建、没 scoped 属性），
+   所以定位/尺寸规则走 :deep()；选择器本体是 Teleport 进来的、带 scoped 属性。 */
+.agent-chat-host :deep(.acu-input-toolbar) > .agent-model-slot {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  flex: 0 1 auto;
+  max-width: 62%;
+}
+
+/* 触发器做成库那颗模型牌（.acu-input-chip.is-model）的样子：24px 高的无边框胶囊，
+   透明底、hover 出一层淡底；颜色/字号/圆角取库的变量，主题切换跟着走。 */
 .agent-model-select {
-  width: 162px;
-  flex: none;
-  margin-left: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+
+  :deep(.el-select__wrapper) {
+    min-height: 24px;
+    height: 24px;
+    padding: 0 4px;
+    gap: 4px;
+    border: 0;
+    border-radius: var(--acu-radius-full, 9999px);
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--acu-font-size-xs, 12px);
+    line-height: 1;
+    color: var(--acu-text-secondary, var(--text-secondary));
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  :deep(.el-select__wrapper:hover),
+  :deep(.el-select__wrapper.is-focused),
+  :deep(.el-select.is-focused .el-select__wrapper) {
+    background: var(--acu-surface-hover, var(--bg-hover));
+    color: var(--acu-text, inherit);
+    box-shadow: none;
+  }
+  :deep(.el-select__selection) {
+    min-width: 0;
+    font-weight: 500;
+  }
+  :deep(.el-select__selected-item) {
+    min-width: 0;
+  }
+  /* 下拉箭头：收到芯片末尾当提示，颜色跟文字一个调 */
+  :deep(.el-select__suffix) {
+    gap: 0;
+    color: currentColor;
+  }
+  :deep(.el-select__caret) {
+    font-size: 12px;
+    color: currentColor;
+  }
+  /* 会话落盘后外部引擎的模型锁死：置灰但仍然看得出是哪个模型 */
+  :deep(.el-select__wrapper.is-disabled) {
+    background: transparent;
+    box-shadow: none;
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+  /* 触发器里那颗 logo 别比芯片里的大 */
+  :deep(.agent-model-icon) {
+    width: 16px;
+    height: 16px;
+  }
+  :deep(.agent-model-logo) {
+    width: 16px;
+    height: 16px;
+  }
 }
 
 /* 模型下拉的选项（下拉列表与触发器 #label 插槽共用）：logo + 模型名 + 供应商名。

@@ -131,8 +131,21 @@ vi.mock('zen-ai-chat-ui', async () => {
       setup() {
         return { draft: ref('') }
       },
-      // 库里真输入框的根节点类名：上下文卡的锚点要住进它（syncContextSlot 查询它）
-      template: '<div class="stub-chat"><div class="acu-input-wrap" /><input class="stub-chat-input" v-model="draft" /></div>',
+      // 库里真输入框的根节点类名：上下文卡的锚点要住进 .acu-input-wrap，
+      // 模型切换器的锚点要住进工具条 .acu-input-toolbar（syncModelSlot 查询它）。
+      // 工具条内部节点顺序对齐真实 ChatInput：spacer → 上下文占用圆环 → 模型牌 → 发送按钮。
+      template:
+        '<div class="stub-chat">'
+        + '<div class="acu-input-wrap">'
+        + '<div class="acu-input-toolbar">'
+        + '<div class="acu-input-toolbar-spacer" />'
+        + '<div class="acu-input-usage" />'
+        + '<span v-if="model" class="acu-input-chip is-model">{{ model }}</span>'
+        + '<button class="acu-input-send" />'
+        + '</div>'
+        + '</div>'
+        + '<input class="stub-chat-input" v-model="draft" />'
+        + '</div>',
       methods: { scrollToBottom() {} },
     },
     ConversationList: {
@@ -201,6 +214,19 @@ vi.mock('@stores/configStore', () => ({
 }))
 
 import AgentView from './AgentView.vue'
+
+/**
+ * 模型切换器的落点：输入框工具条里的锚点（syncModelSlot 插的 .agent-model-slot），
+ * 不再是顶部 Tab 栏。有下拉时它里面就该坐着那颗 el-select。
+ */
+function modelPickerSlot(w: any) {
+  return w.find('.acu-input-toolbar > .agent-model-slot')
+}
+
+/** 模型切换器是 Teleport 进工具条锚点的（anchor 在 mounted 之后插、插入后再渲染一遍）：多等几个 tick */
+async function flushDom() {
+  for (let i = 0; i < 3; i += 1) await nextTick()
+}
 
 function mountView(props: Record<string, unknown> = {}) {
   pane.refs.length = 0
@@ -765,8 +791,10 @@ describe('AgentView 外部引擎模型选择', () => {
     configState.modelHubAvailable = false
     agent.pendingEngine.value = 'claude'
     const w = mountView()
-    await nextTick()
+    await flushDom()
     expect(w.find('.agent-model-select').exists()).toBe(false)
+    // 摆不了下拉就不往工具条里插锚点，由库的只读模型牌兜底
+    expect(w.find('.agent-model-slot').exists()).toBe(false)
     const chat = w.findComponent({ name: 'ChatContainer' })
     expect(chat.props('model')).toBe('DeepSeek Flash')
   })
@@ -776,12 +804,16 @@ describe('AgentView 外部引擎模型选择', () => {
     configState.modelHubAvailable = true
     agent.pendingEngine.value = 'claude'
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const select = w.findComponent({ name: 'ElSelect' })
     expect(select.exists()).toBe(true)
     expect(select.props('modelValue')).toBe('deepseek-flash')
+    // 选择器住在输入框工具条里（原来那颗模型牌的位置），触发器上写着模型名
+    expect(modelPickerSlot(w).find('.agent-model-select').exists()).toBe(true)
+    expect(modelPickerSlot(w).text()).toContain('DeepSeek Flash')
+    // 库那颗只读模型牌让位（不然工具条里并排两份模型）
     const chat = w.findComponent({ name: 'ChatContainer' })
-    expect(chat.props('model')).toBe('DeepSeek Flash')
+    expect(chat.props('model')).toBeUndefined()
   })
 
   it('持久化的引擎选择优先生效：显示并发送 ui.externalEngineModels.claude', async () => {
@@ -790,10 +822,10 @@ describe('AgentView 外部引擎模型选择', () => {
     configState.ui.externalEngineModels = { claude: 'agnes-3.0-flash' }
     agent.pendingEngine.value = 'claude'
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const select = w.findComponent({ name: 'ElSelect' })
     expect(select.props('modelValue')).toBe('agnes-3.0-flash')
-    expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
+    expect(modelPickerSlot(w).text()).toContain('Agnes 3.0')
 
     const chat = w.findComponent({ name: 'ChatContainer' })
     await chat.vm.$emit('send', { text: '你好', files: [] })
@@ -806,15 +838,15 @@ describe('AgentView 外部引擎模型选择', () => {
     configState.modelHubAvailable = true
     agent.pendingEngine.value = 'claude'
     const w = mountView()
-    await nextTick()
+    await flushDom()
     w.findComponent({ name: 'ElSelect' }).vm.$emit('update:modelValue', 'agnes-3.0-flash')
     await nextTick()
     expect(configState.setExternalEngineModel).toHaveBeenCalledWith('claude', 'agnes-3.0-flash')
 
     const w2 = mountView()
-    await nextTick()
+    await flushDom()
     expect(w2.findComponent({ name: 'ElSelect' }).props('modelValue')).toBe('agnes-3.0-flash')
-    expect(w2.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
+    expect(modelPickerSlot(w2).text()).toContain('Agnes 3.0')
   })
 
   it('已落盘的会话引擎锁死：显示会话自己的 engineModel 且选择器禁用', async () => {
@@ -825,11 +857,11 @@ describe('AgentView 外部引擎模型选择', () => {
     agent.currentEngineModel.value = 'agnes-3.0-flash'
     configState.ui.externalEngineModels = { claude: 'deepseek-flash' }
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const select = w.findComponent({ name: 'ElSelect' })
     expect(select.props('modelValue')).toBe('agnes-3.0-flash')
     expect(select.props('disabled')).toBe(true)
-    expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
+    expect(modelPickerSlot(w).text()).toContain('Agnes 3.0')
   })
 
   it('外部引擎下拉带「跟随 CLI 自带模型」：选它持久化哨兵，重挂载后显示并随请求发送哨兵', async () => {
@@ -837,7 +869,7 @@ describe('AgentView 外部引擎模型选择', () => {
     configState.modelHubAvailable = true
     agent.pendingEngine.value = 'codex'
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const opts = w.findAllComponents({ name: 'ElOption' })
     expect(opts.length).toBe(MODELS.length + 1)
     expect(opts[0].props('value')).toBe('__cli_own__')
@@ -849,10 +881,10 @@ describe('AgentView 外部引擎模型选择', () => {
     expect(configState.setExternalEngineModel).toHaveBeenCalledWith('codex', '__cli_own__')
 
     const w2 = mountView()
-    await nextTick()
+    await flushDom()
     const select = w2.findComponent({ name: 'ElSelect' })
     expect(select.props('modelValue')).toBe('__cli_own__')
-    expect(w2.findComponent({ name: 'ChatContainer' }).props('model')).toContain('跟随 CLI 自带模型')
+    expect(modelPickerSlot(w2).text()).toContain('跟随 CLI 自带模型')
 
     await w2.findComponent({ name: 'ChatContainer' }).vm.$emit('send', { text: '你好', files: [] })
     expect(agent.sendMessage.mock.calls[0][2].model).toBe('__cli_own__')
@@ -861,7 +893,7 @@ describe('AgentView 外部引擎模型选择', () => {
   it('g ai 下拉没有「跟随 CLI 自带模型」选项（g ai 没有自带模型，必须选）', async () => {
     configState.models = MODELS
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const opts = w.findAllComponents({ name: 'ElOption' })
     expect(opts.length).toBe(MODELS.length)
     expect(opts.map(o => o.props('value'))).not.toContain('__cli_own__')
@@ -874,11 +906,11 @@ describe('AgentView 外部引擎模型选择', () => {
     agent.currentEngine.value = 'codex'
     agent.currentEngineModel.value = '__cli_own__'
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const select = w.findComponent({ name: 'ElSelect' })
     expect(select.props('modelValue')).toBe('__cli_own__')
     expect(select.props('disabled')).toBe(true)
-    expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toContain('跟随 CLI 自带模型')
+    expect(modelPickerSlot(w).text()).toContain('跟随 CLI 自带模型')
   })
 })
 
@@ -893,12 +925,12 @@ describe('AgentView g ai 模型选择', () => {
     configState.models = GAI_MODELS
     configState.modelHubAvailable = false
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const select = w.findComponent({ name: 'ElSelect' })
     expect(select.exists()).toBe(true)
     expect(select.props('modelValue')).toBe('deepseek-v4.1-flash-1214')
+    expect(modelPickerSlot(w).text()).toContain('deepseek-v4.1-flash-1214(百炼 Token Plan)')
     const chat = w.findComponent({ name: 'ChatContainer' })
-    expect(chat.props('model')).toBe('deepseek-v4.1-flash-1214(百炼 Token Plan)')
 
     await chat.vm.$emit('send', { text: '你好', files: [] })
     expect(agent.sendMessage.mock.calls[0][2].model).toBe('deepseek-v4.1-flash-1214')
@@ -908,10 +940,10 @@ describe('AgentView g ai 模型选择', () => {
     configState.models = GAI_MODELS
     configState.ui.externalEngineModels = { gai: 'agnes-3.0-flash' }
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const select = w.findComponent({ name: 'ElSelect' })
     expect(select.props('modelValue')).toBe('agnes-3.0-flash')
-    expect(w.findComponent({ name: 'ChatContainer' }).props('model')).toBe('Agnes 3.0')
+    expect(modelPickerSlot(w).text()).toContain('Agnes 3.0')
     await w.findComponent({ name: 'ChatContainer' }).vm.$emit('send', { text: '你好', files: [] })
     expect(agent.sendMessage.mock.calls[0][2].model).toBe('agnes-3.0-flash')
   })
@@ -921,7 +953,7 @@ describe('AgentView g ai 模型选择', () => {
     agent.isEngineLocked.value = true
     agent.currentEngine.value = 'gai'
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const select = w.findComponent({ name: 'ElSelect' })
     expect(select.props('disabled')).toBe(false)
     select.vm.$emit('update:modelValue', 'agnes-3.0-flash')
@@ -929,10 +961,45 @@ describe('AgentView g ai 模型选择', () => {
     expect(configState.setExternalEngineModel).toHaveBeenCalledWith('gai', 'agnes-3.0-flash')
   })
 
+  it('选择器住在输入框工具条里（库原来摆模型牌的那一格），Tab 栏里不再有模型下拉', async () => {
+    configState.models = GAI_MODELS
+    const w = mountView()
+    await flushDom()
+    const slot = modelPickerSlot(w)
+    expect(slot.find('.agent-model-select').exists()).toBe(true)
+    // 顶部 Tab 行里已经没有模型下拉
+    expect(w.find('.agent-tabs .agent-model-select').exists()).toBe(false)
+    // 落点：上下文占用圆环之后、发送按钮之前
+    const toolbar = w.find('.acu-input-toolbar').element
+    const usage = toolbar.querySelector('.acu-input-usage')
+    expect(usage?.nextElementSibling).toBe(slot.element)
+    // 有下拉时库那颗只读模型牌不渲染（工具条里只有一份模型）
+    expect(w.find('.acu-input-chip.is-model').exists()).toBe(false)
+  })
+
+  it('模型被自动切换过：触发器摆实际在用的那个并标注（与原来的模型牌同口径）', async () => {
+    configState.models = GAI_MODELS
+    agent.modelSwitchNotice.value = {
+      from: 'deepseek-v4.1-flash-1214(百炼 Token Plan)',
+      to: 'Agnes 3.0',
+      fromModel: 'deepseek-v4.1-flash-1214',
+      toModel: 'agnes-3.0-flash',
+      reason: 'HTTP 500',
+    }
+    try {
+      const w = mountView()
+      await flushDom()
+      // 测试环境的 $t 是直通桩，只会拿到 key 原文（与文件里其它断言 i18n 的写法一致）
+      expect(modelPickerSlot(w).text()).toContain('@AGENT:{name}（自动切换）')
+    } finally {
+      agent.modelSwitchNotice.value = null
+    }
+  })
+
   it('下拉选项标出供应商名（按 baseURL 认）', async () => {
     configState.models = GAI_MODELS
     const w = mountView()
-    await nextTick()
+    await flushDom()
     const opts = w.findAllComponents({ name: 'ElOption' })
     expect(opts.length).toBe(2)
     expect(opts[0].text()).toContain('阿里云百炼 Token Plan')
@@ -967,7 +1034,7 @@ describe('AgentView g ai 模型选择', () => {
     vi.stubGlobal('fetch', fetchMock)
     try {
       const w = mountView()
-      await nextTick()
+      await flushDom()
       w.findComponent({ name: 'ElSelect' }).vm.$emit('visible-change', true)
       for (let i = 0; i < 4; i += 1) {
         await new Promise(r => setTimeout(r, 0))
