@@ -1338,6 +1338,7 @@ export function registerWorkbenchRoutes({
   //   GET  /api/workbench/project-icon           项目自己的图标（favicon）
   //   POST /api/workbench/projects/remove        从清单里移除一个项目条目
   //   GET  /api/workbench/orchestrator           指令存档 + 活动流 + 预设提示词
+  //   GET  /api/workbench/running-count          轻量活跃执行计数（左栏工作台角标全局轮询用）
   //   POST /api/workbench/orchestrator/dispatch  派发一条人类干预指令
   //   POST /api/workbench/orchestrator/default-prompt   写全局预设提示词
   //   POST /api/workbench/orchestrator/project-prompt   写某个项目的预设提示词
@@ -1785,6 +1786,24 @@ export function registerWorkbenchRoutes({
       activity: buildActivityFeed({ jobs: jobsSnap, tasks, instructions: state.instructions }),
       running: buildRunningAgents({ jobs: jobsSnap, tasks }),
     });
+  }));
+
+  /**
+   * 轻量活跃执行计数 —— 左栏「工作台」图标角标的全局常驻轮询专用。
+   *
+   * 为什么不在 App 层直接轮询 /api/workbench/orchestrator：
+   * 那个接口实测响应 217KB（52 条指令 + 110 条活动流），5 秒一轮地全局轮询太浪费；
+   * 角标只需要一个数字。这里口径必须与 /orchestrator 的 running.length 完全一致
+   * （= buildRunningAgents 的结果：status 为 running | pending 的 job，含别的 g ui
+   * 实例跑出来的 job）—— 所以复用同一个 buildRunningAgents 和 refreshJobsFromDisk
+   * （它自带 mtime 短路），不要另写一套计数逻辑。
+   * 顺带返回 running 数组（体积很小）；instructions / activity / tasks 绝不塞进来。
+   */
+  app.get('/api/workbench/running-count', asyncRoute(async (_req, res) => {
+    await refreshJobsFromDisk();
+    const jobsSnap = snapshotJobs();
+    const running = buildRunningAgents({ jobs: jobsSnap });
+    res.json({ success: true, count: running.length, running });
   }));
 
   // ════════════════════════════════════════════════════════════════════════

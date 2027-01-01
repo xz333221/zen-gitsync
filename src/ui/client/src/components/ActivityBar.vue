@@ -313,8 +313,9 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
           <rect x="23" y="8" width="3.8" height="3.4" rx="1.1" style="fill: var(--bg-container); stroke: var(--ic-3)" stroke-width="1.2" />
           <path d="M23.4 16.2l1.5 1.5 2.6-3" style="stroke: var(--ic-3)" stroke-width="1.8" />
         </svg>
-        <!-- 活跃执行数：与看板表头同源（useOrchestrator 投喂，口径 = running | pending，
-             含别的 g ui 实例正在跑的 job）。别改回"本地 jobs 里数 running"——见 stores/workbenchStatus.ts -->
+        <!-- 活跃执行数：与看板表头同源（口径 = running | pending，含别的 g ui 实例正在跑的 job）。
+             两个写者：全局常驻的 useWorkbenchBadgeWatch（不依赖工作台视图是否打开过）+ useOrchestrator。
+             别改回"本地 jobs 里数 running"——见 stores/workbenchStatus.ts -->
         <span
           v-if="wbStatus.runningCount > 0"
           class="wb-running-badge"

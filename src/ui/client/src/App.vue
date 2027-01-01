@@ -82,6 +82,7 @@ import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { ALL_AI_CONTEXT_SECTIONS, refreshAiContext, refreshAiContextForView } from '@/composables/useAiContextSync'
 import { useThemeObserver } from '@/composables/useThemeObserver'
 import { useTaskNotifier } from '@/composables/useTaskNotifier'
+import { useWorkbenchBadgeWatch } from '@/composables/useWorkbenchBadgeWatch'
 import { notificationPermission, requestNotificationPermission } from '@/utils/taskNotify'
 import { useServerLifecycle } from '@/composables/useServerLifecycle'
 import { useAppRole } from '@/composables/useAppRole'
@@ -134,6 +135,8 @@ let backgroundStartTimer: number | null = null
 // 只把「跑着 → 结束」的跃迁翻译成系统通知 / 应用内提示。
 // 开关在 设置 → 通用设置 → 任务完成提示（默认开），每次事件实时读取。
 const taskNotifier = useTaskNotifier()
+// 左栏工作台角标的全局常驻数源（与是否打开过工作台视图解耦）
+const workbenchBadgeWatch = useWorkbenchBadgeWatch()
 
 // 宿主服务端生命周期：检出服务端退出后尝试关标签页，关不掉则亮全屏遮罩。
 // 判定/关页逻辑在 composable 内，这里只负责「已确认退出」后的收尾——
@@ -147,6 +150,7 @@ watch(serverGone, (gone) => {
   toolsStore.stopPolling()
   stopHeaderMonitor()
   taskNotifier.stop()
+  workbenchBadgeWatch.stop()
 })
 
 // ── 浏览器通知权限：首次用户手势时申请一次（2026-12-09 默认值改为开） ──
@@ -260,6 +264,8 @@ onMounted(async () => {
 
   // 启动任务结束提示的 SSE 订阅（同样全局常驻：任务跑完时用户多半不在工作台视图）
   taskNotifier.start()
+  // 启动左栏工作台角标的全局常驻轮询（不依赖工作台视图是否打开过）
+  workbenchBadgeWatch.start()
 
   try {
     // 目录信息与配置并行拉取：loadConfig 内部会等目录先落地再套用「按项目布局」（waitFor），
@@ -377,6 +383,7 @@ onBeforeUnmount(() => {
 
   // 断开任务结束提示的 SSE 订阅（停掉后不再自动重连）
   taskNotifier.stop()
+  workbenchBadgeWatch.stop()
 
   // 主题 observer 由 useThemeObserver 自动清理
 

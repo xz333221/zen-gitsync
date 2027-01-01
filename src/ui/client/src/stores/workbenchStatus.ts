@@ -17,7 +17,11 @@ import { computed, ref } from 'vue'
 
 // 跨组件共享的 Workbench「活跃执行」数：ActivityBar 读它显示工作台图标角标。
 //
-// **写者只有一个**：useOrchestrator 每次拉到 /api/workbench/orchestrator 后写 running.length。
+// **有两个写者、同一口径**：
+//   1. useWorkbenchBadgeWatch（App.vue 全局常驻，5s 轮询 /api/workbench/running-count）——
+//      不依赖工作台视图是否打开过，左栏角标从页面启动时就跟着跑；
+//   2. useOrchestrator.loadOrchestrator()（WorkbenchBoard 挂载/激活时轮询 /api/workbench/orchestrator）
+//      写 running.length —— 与第 1 条同源同值，工作台打开时两边写同一个数，不冲突。
 // 这一个数就是看板表头那个「活跃执行」——服务端 buildRunningAgents 的口径（running | pending，
 // 含别的 g ui 实例正在跑的 job），所以左栏角标与表头永远同源同值。
 //
