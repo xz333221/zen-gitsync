@@ -2813,6 +2813,7 @@ export default {
   '@AGENT:无标题': '(无标题)',
   '@AGENT:远端': '远端',
   '@AGENT:飞书消息': '飞书消息',
+  '@AGENT:小爱音箱': '小爱音箱',
   '@AGENT:跨机器提问': '跨机器提问',
   '@AGENT:来自 {name}': '来自 {name}',
   '@AGENT:跨机器 g ai': '跨机器 g ai',

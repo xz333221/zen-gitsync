@@ -475,6 +475,18 @@ describe('buildConversationItems · 条目图标', () => {
     expect(fallback[0].icon?.title).toBe($t('@AGENT:来自 {name}', { name: 'xz_GT16' }))
   })
 
+  test('小爱音箱提问的会话（对端 xiaoai-speaker）→ 音箱图标，不是通用 🌐', () => {
+    const speakerTitle = '〔跨机器提问 · 来自另一台机器「xiaoai-speaker」(系统未知),不是你本机〕 放首歌'
+    const items = buildConversationItems(
+      [{ sessionId: 'sp1', title: speakerTitle, source: 'peer', updatedAt: '2027-01-01T06:00:00.000Z', messageCount: 2 }],
+      () => false
+    )
+    expect(items[0].icon?.src).toBeTruthy()
+    expect(items[0].icon?.src).not.toBe('🌐')
+    expect(items[0].icon?.title).toBe($t('@AGENT:小爱音箱'))
+    expect(items[0].icon?.text).toBeUndefined()
+  })
+
   test('缺省 engine 的普通会话 → g ai 图标 + 产品名 title', () => {
     const items = buildConversationItems(
       [{ sessionId: 'w1', title: '普通对话', source: 'web', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],

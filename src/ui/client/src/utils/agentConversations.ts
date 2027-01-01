@@ -3,6 +3,7 @@
 // 两处的标题兜底、时间格式、生成中徽标、来源角标与文案保持一致，不会各自漂移。
 import { $t } from '@/lang/static'
 import feishuIcon from '@/assets/icons/feishu.png'
+import speakerIcon from '@/assets/icons/svg/speaker.svg'
 import gAiIcon from '@/assets/icons/svg/g-ai.svg'
 import type { ConversationItem, ConversationListLabels, FileSpaceOption, MessageMetaConfig, MessageRailConfig, SummaryConfig } from 'zen-ai-chat-ui'
 import { fileSpaceDisplayFor } from '@/utils/agentFileSpaces'
@@ -93,6 +94,17 @@ const FEISHU_TITLE_PREFIX = '〔飞书消息'
 const PEER_TITLE_PREFIX = '〔跨机器提问'
 
 /**
+ * 「音箱对话」的对端：小爱音箱的语音网关（xiaoai-gateway）提问时 from 填的是
+ * `xiaoai-speaker`，会话标题里就是「…来自另一台机器「xiaoai-speaker」…」。
+ * 这类会话不用通用的 🌐，单独给一枚音箱图标（用户要求）。
+ */
+const SPEAKER_PEER_RE = /xiaoai[\s_-]*speaker|^speaker$|小爱|音箱/i
+
+function isSpeakerPeer(name: string): boolean {
+  return !!name && SPEAKER_PEER_RE.test(name)
+}
+
+/**
  * 会话条目左侧图标：
  *   · 飞书消息 → 飞书图标
  *   · 跨机器提问 → 那台对端自己的头像（「跨机器」里设的动物图 / 上传图 / emoji），
@@ -128,6 +140,10 @@ export function conversationIconOf(
       const resolved = resolveAvatar(avatar)
       if (resolved.kind === 'image') return { src: resolved.src, title: tip }
       if (resolved.kind === 'text') return { text: resolved.text, title: tip }
+    }
+    // 小爱音箱的对话（对端名/id 是 xiaoai-speaker）不用通用 🌐，用音箱图标
+    if (isSpeakerPeer(peerName) || isSpeakerPeer(peerId)) {
+      return { src: speakerIcon, title: $t('@AGENT:小爱音箱') }
     }
     return { text: '🌐', title: tip }
   }

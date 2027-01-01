@@ -2809,6 +2809,7 @@ export default {
   '@AGENT:无标题': '(Untitled)',
   '@AGENT:远端': 'Remote',
   '@AGENT:飞书消息': 'Feishu message',
+  '@AGENT:小爱音箱': 'Xiaoai speaker',
   '@AGENT:跨机器提问': 'Cross-machine question',
   '@AGENT:来自 {name}': 'From {name}',
   '@AGENT:跨机器 g ai': 'Remote g ai',
