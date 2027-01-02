@@ -184,3 +184,45 @@ describe('WorkbenchProjectPanel · 项目图标', () => {
     expect(rowIcon(w, 'retry').img).toBeTruthy()
   })
 })
+
+// ── 列表形态切换（简洁 / 详情） ───────────────────────────────────────
+//   M1 默认简洁：不挂 is-detail；点「详情」切到详情并写入 localStorage
+//   M2 读取已保存的详情偏好；再点「简洁」切回并写回 compact
+describe('WorkbenchProjectPanel · 列表形态切换', () => {
+  const MODE_KEY = 'wb.projListMode.v1'
+
+  test('M1 默认简洁；点「详情」切到详情并持久化', async () => {
+    localStorage.removeItem(MODE_KEY)
+    const w = mountPanel([proj({ name: 'alpha' })])
+    expect(w.find('.proj').classes()).not.toContain('is-detail')
+    const btns = w.findAll('.proj__mode-btn')
+    expect(btns).toHaveLength(2)
+    expect(btns[0].attributes('aria-pressed')).toBe('true')
+    await btns[1].trigger('click')
+    expect(w.find('.proj').classes()).toContain('is-detail')
+    expect(btns[1].attributes('aria-pressed')).toBe('true')
+    expect(localStorage.getItem(MODE_KEY)).toBe('detail')
+  })
+
+  test('M2 读取已保存的详情偏好，可切回简洁', async () => {
+    localStorage.setItem(MODE_KEY, 'detail')
+    const w = mountPanel([proj({ name: 'beta' })])
+    expect(w.find('.proj').classes()).toContain('is-detail')
+    await w.findAll('.proj__mode-btn')[0].trigger('click')
+    expect(w.find('.proj').classes()).not.toContain('is-detail')
+    expect(localStorage.getItem(MODE_KEY)).toBe('compact')
+    localStorage.removeItem(MODE_KEY)
+  })
+
+  test('M3 进度行与筛选按钮的悬停说明写清口径', () => {
+    const w = mountPanel([
+      proj({ name: 'gamma', stats: stats({ total: 9, todo: 2, doing: 1, done: 6, progress: 67 }) }),
+    ])
+    const row3 = rowOf(w, 'gamma')!.querySelector('.proj-item__row3') as HTMLElement
+    expect(row3.getAttribute('title')).toBe('@WORKBENCH:共 {total} 个任务（待处理 {todo} / 进行中 {doing} / 已完成 {done}）')
+    const filter = w.find('.proj__filter-btn')
+    expect(filter.attributes('title')).toContain('筛选项目列表')
+    const allRow = w.find('.proj-item--all .proj-item__row3')
+    expect(allRow.attributes('title')).toContain('只统计项目列表里这些项目名下的任务')
+  })
+})

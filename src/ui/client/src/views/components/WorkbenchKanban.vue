@@ -189,7 +189,11 @@ const columns = computed(() => {
   const raw = COLUMNS.map(c => {
     let all = c.key === 'done'
       ? filtered.value.filter(t => t.column === c.key).sort(byDoneAtDesc)
-      : filtered.value.filter(t => t.column === c.key)
+      : c.key === 'todo'
+        // 待处理列：正常待办在前、已取消沉底（同状态内保持 tasks.json 原序）。
+        // 不改变列归属 —— 列仍由服务端 deriveTaskColumn 推导，这里只排展示顺序。
+        ? sortTodoTasks(filtered.value.filter(t => t.column === c.key))
+        : filtered.value.filter(t => t.column === c.key)
     return { ...c, all }
   })
   /* 空列**宽度归零、整个不展示**，有内容了再展开。
@@ -284,6 +288,22 @@ function doneAt(t: BoardTask): string {
 function byDoneAtDesc(a: BoardTask, b: BoardTask): number {
   // ISO 字符串直接字典序比较即可（与后端 laterOf 同一口径）
   return doneAt(b).localeCompare(doneAt(a))
+}
+
+/** 待处理列里「最近一次执行已取消」的卡：沉到该列末尾并整体弱化（hover 恢复） */
+function isCancelledTodo(t: BoardTask): boolean {
+  return t.column === 'todo' && t.lastJobStatus === 'cancelled'
+}
+
+/**
+ * 待处理列排序：正常待办在前，已取消的统一排到末尾。
+ * 两组内部都保持传入顺序（显式带原始下标，不依赖引擎 sort 稳定性）。
+ */
+function sortTodoTasks(list: BoardTask[]): BoardTask[] {
+  return list
+    .map((t, i) => ({ t, i, cancelled: isCancelledTodo(t) ? 1 : 0 }))
+    .sort((a, b) => a.cancelled - b.cancelled || a.i - b.i)
+    .map(x => x.t)
 }
 
 /* ── 「时间 / 用时」三件套：口径本身在 utils/taskTime.ts ──────────────────
@@ -609,6 +629,7 @@ function coverTitle(img: BoardImage): string {
               'is-running': t.runningJobs > 0,
               'has-error': hasError(t),
               'is-opened': t.id === openedTaskId,
+              'is-cancelled': isCancelledTodo(t),
             }"
             :data-task-id="t.id"
             :aria-current="t.id === openedTaskId ? 'true' : undefined"
@@ -726,7 +747,10 @@ function coverTitle(img: BoardImage): string {
               基线对齐时一枚比另一枚高 8px（实测 auto top=4068 / awaiting top=4060）——
               两枚并列的状态标高低不齐，看着像没对齐的故障，而不是两件事。
             -->
-            <div v-if="t.autoCompleted || t.awaitingReply" class="kb-card__marks">
+            <div
+              v-if="t.autoCompleted || t.awaitingReply || isCancelledTodo(t)"
+              class="kb-card__marks"
+            >
               <p v-if="t.autoCompleted" class="kb-card__auto-done" :title="autoDoneTitle(t)">
                 {{ $t('@WORKBENCH:AI 判定完成') }}
               </p>
@@ -752,6 +776,14 @@ function coverTitle(img: BoardImage): string {
               <p v-if="t.awaitingReply" class="kb-card__awaiting" :title="awaitingTitle(t)">
                 {{ $t('@WORKBENCH:等你回话') }}
               </p>
+
+              <!-- 已取消：待处理列里最近一次执行被用户取消的卡，沉底并弱化，标出来
+                   免得和"还没跑过"混为一谈；悬停解释含义与出口（重新执行） -->
+              <p
+                v-if="isCancelledTodo(t)"
+                class="kb-card__cancelled"
+                :title="$t('@WORKBENCH:最近一次执行已取消，可重新执行')"
+              >{{ $t('@WORKBENCH:已取消') }}</p>
             </div>
 
             <!--
@@ -1394,6 +1426,7 @@ function coverTitle(img: BoardImage): string {
   transition:
     background var(--transition-fast) var(--ease-custom),
     box-shadow var(--transition-fast) var(--ease-custom),
+    opacity var(--transition-fast) var(--ease-custom),
     transform var(--transition-fast) var(--ease-custom);
 }
 .kb-card:hover {
@@ -1402,6 +1435,11 @@ function coverTitle(img: BoardImage): string {
   box-shadow: var(--shadow-card-lift);
   transform: translateY(-1px);
 }
+/* 已取消的待处理卡：整体弱化（0.72），hover / 键盘聚焦时恢复满不透明以便阅读 */
+.kb-card.is-cancelled { opacity: 0.72; }
+.kb-card.is-cancelled:hover,
+.kb-card.is-cancelled:focus-visible,
+.kb-card.is-cancelled:has(:focus-visible) { opacity: 1; }
 /* 卡片状态与列状态是同一套角色 —— "进行中"的卡和"进行中"的列必然同色，
    而不是靠两处各写一遍数值凑巧一致。
 
@@ -1526,7 +1564,23 @@ function coverTitle(img: BoardImage): string {
 }
 /* 行内的两枚标不再自己带外边距（间距归上面的 gap / margin 管） */
 .kb-card__marks .kb-card__auto-done,
-.kb-card__marks .kb-card__awaiting { margin: 0; }
+.kb-card__marks .kb-card__awaiting,
+.kb-card__marks .kb-card__cancelled { margin: 0; }
+/* 「已取消」标：中性灰，不与成功 / 告警色抢语义；形状沿用同一套圆角矩形 */
+.kb-card__cancelled {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 5px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-base);
+  background: var(--bg-subtle);
+  color: var(--text-meta);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 /*
  * 「AI 判定完成」：卡片上紧跟「用时 x」的那一枚小标（模板那段的理由写在那里）。
