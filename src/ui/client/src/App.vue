@@ -550,9 +550,11 @@ function onHeaderMenuWindowScroll(event: Event) {
 
 function bindHeaderMenuListeners(bind: boolean) {
   const fn = bind ? 'addEventListener' : 'removeEventListener'
-  document[fn]('mousedown', onHeaderMenuDocMouseDown, true)
-  document[fn]('contextmenu', onHeaderMenuDocContextMenu, true)
-  document[fn]('keydown', onHeaderMenuDocKeydown, true)
+  // 处理器参数是具体事件类型（MouseEvent / KeyboardEvent），DOM 的 addEventListener 签名
+  // 只认 EventListener —— 断言一下，省得 TS2345（运行时行为不变）
+  document[fn]('mousedown', onHeaderMenuDocMouseDown as EventListener, true)
+  document[fn]('contextmenu', onHeaderMenuDocContextMenu as EventListener, true)
+  document[fn]('keydown', onHeaderMenuDocKeydown as EventListener, true)
   document[fn]('scroll', onHeaderMenuWindowScroll, true)
   window[fn]('resize', closeHeaderContextMenu)
   window[fn]('blur', closeHeaderContextMenu)

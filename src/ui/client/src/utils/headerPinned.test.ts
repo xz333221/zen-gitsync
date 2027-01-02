@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
   HEADER_INSTANCE_KEY,
-  HEADER_APPEARANCE_KEY,
   canToggleHeaderItem,
   isHeaderItemPinned,
   shouldRenderFooterProjectContent,
