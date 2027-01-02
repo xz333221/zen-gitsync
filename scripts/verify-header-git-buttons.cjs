@@ -83,7 +83,9 @@ const COUNT_FN = () => {
   return {
     header: true,
     brand: !!header.querySelector('.header-brand-link, h1'),
-    monitor: !!header.querySelector('.header-monitor'),
+    // 2027-01-02：CPU/MEM 指示器改成「常态不渲染、≥80% 才出现」，拿 .header-monitor
+    // 当 header 渲染探针会常态化假红 —— 改探右侧区容器 .header-info 本身
+    headerInfo: !!header.querySelector('.header-info'),
     userInfo: !!header.querySelector('.user-info-card'),
     gitOps: gitOps.length,
     history: history.length,
@@ -131,8 +133,8 @@ function report(m) {
   const { gitState: g, nonGitState: n } = m
 
   // H2 先看：白屏 / header 没渲染时 H1 的 0 计数是假绿
-  const h2 = n.header && n.brand && n.monitor && n.userInfo
-  if (h2) ok('H2 非 Git 目录下顶栏本体正常（品牌 / 监控 / 用户区都在）')
+  const h2 = n.header && n.brand && n.headerInfo && n.userInfo
+  if (h2) ok('H2 非 Git 目录下顶栏本体正常（品牌 / 右侧区 / 用户区都在）')
   else bad('H2 非 Git 目录下顶栏没渲染出来', JSON.stringify(n))
 
   // H1 非 Git 目录：两颗都不在

@@ -1,26 +1,26 @@
 /**
- * 顶栏 CPU / MEM 常驻指示器 —— 2026-12-31 降噪重写后的契约（对应 App.vue 的 `.header-monitor`）。
+ * 顶栏 CPU / MEM 告警指示器 —— 2027-01-02「常态不渲染」契约(对应 App.vue 的 `.header-monitor`)。
  *
- * 历史：2026-10-05 那版是「两行数字 + 两条进度条」（旧契约 H1~H3：进度条任何占用下都在、
- * 填充宽度 = 轨道 × 读数、低于阈值走绿档）。2026-12-31 用户实测后明确要求把常驻读数
- * 降噪：常态只留 16–20px 的低存在感小圆点，负载高（≥80%）才变色并展开百分比，完整
- * 详情留给 hover tooltip，点击跳系统监控视图。旧 H1~H3 的进度条契约随之作废 ——
- * 「任何时候都要有进度条」不再成立，**别再照旧版把条加回来**。
+ * 历史:
+ *   2026-10-05  两行数字 + 两条进度条(旧契约 H1~H3,已作废)
+ *   2026-12-31  降噪成两颗 8px 小圆点(常态也在)
+ *   2027-01-02  用户反馈「置灰的话,就可以不用展示了」—— 常态(CPU、内存都 <80%)
+ *               整块 v-if 不渲染、不占位;只有真的高了(≥80%)才把高负载的那一颗
+ *               连同百分比读数显示出来。**别再照旧版把灰点常驻加回来**。
  *
- * 新契约：
- *   M1  顶栏常驻 `.header-monitor__button`（真 button，可聚焦，可点击），里面两颗
- *       `.header-monitor__item`（CPU / MEM），各自带一颗 `.header-monitor__dot`（8px 圆点）。
- *   M2  常态（CPU 8% / MEM 61%）：圆点是中性灰（--text-meta，opacity 0.55），
- *       `.header-monitor__value` 不显示（display:none 不占位），整块没有 `.is-high-load`。
- *   M3  ≥80%（CPU 85%）走 warn 档：圆点 --role-active-bar、展开的百分比走 --color-warning-dark；
- *       ≥90%（MEM 95%）走 danger 档：圆点 --role-error-bar、百分比走 --color-danger-dark。
- *       （圆点是实心色块走 --role-*-bar，文字走 --color-*-dark 主题翻转档。）
- *   M4  aria-label 常态也带 CPU / 内存读数（读屏用户不用 hover 就能听到水位）。
- *   M5  hover 的 tooltip 保留完整详情：CPU 型号 / 核数 / 内存 / 空闲 四行。
- *   M6  点击按钮 → 切到系统监控视图（activeView = 'monitor'，`.monitor-view` 出现）。
+ * 契约:
+ *   M0  常态(CPU 8% / MEM 61%):顶栏不存在 `.header-monitor` / `.header-monitor__button`
+ *       —— 是「不渲染」而不是 display:none(不能留隐藏占位)。
+ *   M1  单个高负载(CPU 85% / MEM 61%):只显示 CPU 一项(is-warn),MEM 不出现
+ *       (它没到阈值,不该跟着出来)。
+ *   M2  两个都高(CPU 85% / MEM 95%):CPU is-warn(圆点 --role-active-bar,
+ *       读数 --color-warning-dark);MEM is-danger(圆点 --role-error-bar,
+ *       读数 --color-danger-dark)。百分比读数直接显示(不折叠、不占位隐藏)。
+ *   M3  显示时 aria-label 带 CPU / 内存读数。
+ *   M4  hover 的 tooltip 保留完整详情:CPU 型号 / 核数 / 内存 / 空闲 四行。
+ *   M5  点击按钮 → 切到系统监控视图(activeView = 'monitor',`.monitor-view` 出现)。
  *
- * ⚠️ 本脚本没有 `--reverse`：每一条都是"新元素在不在 / 颜色对不对"，旧版源码改源才
- *   能反向；元素不在时 waitForSelector 直接超时失败，天然会红，不需要稻草人。
+ * 本脚本没有 `--reverse`:每条都是「该在的在、该没的没」,旧源码跑必然红。
  */
 const path = require('node:path')
 const os = require('node:os')
@@ -37,7 +37,7 @@ const check = (name, ok, extra = '') => {
   console.log(`${ok ? '  PASS' : '  FAIL'}  ${name}${extra ? '  :: ' + extra : ''}`)
 }
 
-/** 本机没有 playwright 自带 chromium 时退回系统 Edge / Chrome（与其它 verify 脚本一致） */
+/** 本机没有 playwright 自带 chromium 时退回系统 Edge / Chrome(与其它 verify 脚本一致) */
 async function launchBrowser() {
   const attempts = [
     ['chromium', {}],
@@ -57,7 +57,7 @@ async function launchBrowser() {
   throw new Error('没有可用的浏览器:\n  ' + errors.join('\n  '))
 }
 
-// 主题会改变中性文字和角色色实际色值，按当前主题的语义令牌逐项比对。
+// 主题会改变中性文字和角色色实际色值,按当前主题的语义令牌逐项比对。
 const readHeader = (page) =>
   page.evaluate(() => {
     const sample = document.createElement('span')
@@ -69,7 +69,6 @@ const readHeader = (page) =>
     sample.style.color = 'var(--text-meta)'
     const colors = {
       meta: getComputedStyle(sample).color,
-      normal: resolveColor('--text-primary'),
       amber: resolveColor('--role-active-bar'),
       red: resolveColor('--role-error-bar'),
       warningInk: resolveColor('--color-warning-dark'),
@@ -79,6 +78,7 @@ const readHeader = (page) =>
     const btn = document.querySelector('.header-monitor__button')
     const items = [...document.querySelectorAll('.header-monitor__item')]
     return {
+      hasMonitor: !!document.querySelector('.header-monitor'),
       hasButton: !!btn,
       buttonClass: btn ? btn.className : '',
       ariaLabel: btn ? btn.getAttribute('aria-label') || '' : '',
@@ -123,85 +123,128 @@ const stubMonitor = (page, { cpu, mem }) =>
     }),
   )
 
+/** 等 header 的监控轮询落地(拿到过一次 /api/monitor/system 响应 + 给 Vue 一点渲染时间) */
+async function waitMonitorSettled(page) {
+  await page.waitForSelector('.main-header:has(.appearance-trigger:enabled)', { timeout: 60000 })
+  await page.waitForResponse((r) => r.url().includes('/api/monitor/system'), { timeout: 30000 }).catch(() => {})
+  await page.waitForTimeout(1000)
+}
+
 ;(async () => {
   fs.mkdirSync(SHOT_DIR, { recursive: true })
   const browser = await launchBrowser()
 
-  // ── 场景 1：真实读数（可能是任意一档）──
+  // ── 场景 1:真实读数(可能是任意一档)── 显示与否必须跟「页面自己拿到的那份读数」一致
+  // CPU 是瞬时采样,不能事后另 fetch 一次来比(那是另一个时刻的值)。所以这里把页面
+  // 轮询拿到的 /api/monitor/system 响应记下来,拿最后一条当期望值去对渲染结果。
   const page = await browser.newPage({ viewport: { width: 1440, height: 300 } })
+  const samples = []
+  await page.route('**/api/monitor/system', async (route) => {
+    try {
+      const res = await route.fetch()
+      const json = await res.json().catch(() => ({}))
+      const d = json?.data
+      if (d) samples.push({ cpu: d.cpu.usage, mem: d.memory.usagePercent })
+      await route.fulfill({ response: res, json })
+    } catch {
+      await route.continue().catch(() => {})
+    }
+  })
   await page.goto(BASE, { waitUntil: 'domcontentloaded' })
-  await page.waitForSelector('.main-header:has(.appearance-trigger:enabled) .header-monitor__button', { timeout: 60000 })
-  await page.waitForTimeout(1200)
-  const real = await readHeader(page)
-  console.log('── 场景 1：真实读数 ──')
-  check('real · 顶栏有 .header-monitor__button', real.hasButton)
-  check('real · CPU / MEM 两颗读数都在', real.items.length === 2, `count=${real.items.length}`)
-  check('real · 读数是 CPU / MEM', real.items[0]?.label === 'CPU' && real.items[1]?.label === 'MEM',
-    real.items.map((d) => d.label).join('/'))
-  check('real · aria-label 带 CPU 与内存读数',
-    /CPU\s*\d+%/.test(real.ariaLabel) && /内存占用\s*\d+%/.test(real.ariaLabel), real.ariaLabel)
-  for (const d of real.items) {
-    check(`real · ${d.label} 有 8px 圆点`, d.hasDot && Math.round(d.dotW) === 8 && Math.round(d.dotH) === 8,
-      `${d.dotW}x${d.dotH}`)
-    check(`real · ${d.label} 不渲染旧版进度条`, !(d.dotW === 0))
+  await waitMonitorSettled(page)
+  let real = null
+  let realSys = null
+  for (let i = 0; i < 5; i++) {
+    await page.waitForTimeout(500)
+    const before = samples.length
+    real = await readHeader(page)
+    realSys = samples[samples.length - 1] || null
+    await page.waitForTimeout(100)
+    if (samples.length === before && realSys) break // 读的过程中没来新样本 = 渲染与样本对齐
   }
-  check('real · 不再有旧版进度条元素（.header-monitor__bar/.header-monitor__fill）',
+  console.log('── 场景 1:真实读数 ──', realSys ? `CPU ${realSys.cpu}% / MEM ${realSys.mem}%` : '接口没值')
+  if (realSys && real) {
+    const cpuHigh = realSys.cpu >= 80
+    const memHigh = realSys.mem >= 80
+    const expectHigh = cpuHigh || memHigh
+    check('real · 常态不渲染、高负载才出现(与页面拿到的读数一致)',
+      real.hasButton === expectHigh, `cpu=${realSys.cpu.toFixed(1)} mem=${realSys.mem.toFixed(1)} hasButton=${real.hasButton}`)
+    if (expectHigh) {
+      check('real · 高负载项在、未高负载项不出现',
+        real.items.length === (cpuHigh ? 1 : 0) + (memHigh ? 1 : 0),
+        real.items.map((d) => d.label).join('/'))
+    } else {
+      check('real · 常态下连 .header-monitor 容器都不在(不占位)', !real.hasMonitor)
+    }
+  } else {
+    check('real · 页面拿到过 /api/monitor/system 读数', false)
+  }
+  check('real · 不再有旧版进度条元素(.header-monitor__bar/.header-monitor__fill)',
     (await page.locator('.header-monitor__bar, .header-monitor__fill').count()) === 0)
   await page.screenshot({ path: path.join(SHOT_DIR, 'real.png'), clip: { x: 900, y: 0, width: 540, height: 60 } })
 
-  // ── 场景 2：常态（CPU 8% / MEM 61%）── 低存在感：灰点 + 读数隐藏 + 无高负载态
+  // ── 场景 2:常态(CPU 8% / MEM 61%)── 整块不渲染、不占位
   const page2 = await browser.newPage({ viewport: { width: 1440, height: 300 } })
   await stubMonitor(page2, { cpu: 8, mem: 61 })
   await page2.goto(BASE, { waitUntil: 'domcontentloaded' })
-  await page2.waitForSelector('.main-header:has(.appearance-trigger:enabled) .header-monitor__button', { timeout: 60000 })
-  await page2.waitForTimeout(1200)
+  await waitMonitorSettled(page2)
   const low = await readHeader(page2)
-  console.log('── 场景 2：常态 stub（8% / 61%）──')
-  check('low · 两颗读数都在', low.items.length === 2, `count=${low.items.length}`)
-  check('low · aria-label 带 CPU 8% 与内存 61%',
-    low.ariaLabel.includes('CPU 8%') && low.ariaLabel.includes('内存占用 61%'), low.ariaLabel)
-  check('low · 整块不是高负载态', !String(low.buttonClass).includes('is-high-load'), low.buttonClass)
-  for (const d of low.items) {
-    check(`low · ${d.label} 圆点是中性灰（--text-meta）`, d.dotBg === low.colors.meta, `${d.dotBg} vs ${low.colors.meta}`)
-    check(`low · ${d.label} 圆点压暗（opacity 0.55）`, Math.abs((d.dotOpacity ?? 0) - 0.55) < 0.02, String(d.dotOpacity))
-    check(`low · ${d.label} 百分比读数隐藏（不占位）`, d.valueDisplay === 'none', String(d.valueDisplay))
-    check(`low · ${d.label} 不挂 warn/danger 类`,
-      !String(d.className).includes('is-warn') && !String(d.className).includes('is-danger'), d.className)
-  }
+  console.log('── 场景 2:常态 stub(8% / 61%)──')
+  check('low · 顶栏没有 .header-monitor 容器', !low.hasMonitor)
+  check('low · 顶栏没有 .header-monitor__button', !low.hasButton)
+  check('low · 没有任何 .header-monitor__item 残留', low.items.length === 0, `count=${low.items.length}`)
   await page2.screenshot({ path: path.join(SHOT_DIR, 'low.png'), clip: { x: 900, y: 0, width: 540, height: 60 } })
 
-  // ── 场景 3：越阈值（CPU 85% 走 warn / MEM 95% 走 danger）── 变色 + 展开读数 + hover 详情 + 点击跳转
+  // ── 场景 3:只高一个(CPU 85% / MEM 61%)── 只显示 CPU 一颗,MEM 不跟着出来
+  const page3a = await browser.newPage({ viewport: { width: 1440, height: 300 } })
+  await stubMonitor(page3a, { cpu: 85, mem: 61 })
+  await page3a.goto(BASE, { waitUntil: 'domcontentloaded' })
+  await page3a.waitForSelector('.main-header:has(.appearance-trigger:enabled) .header-monitor__button', { timeout: 60000 })
+  await page3a.waitForTimeout(1200)
+  const onlyCpu = await readHeader(page3a)
+  console.log('── 场景 3:单高 stub(85% / 61%)──')
+  check('onlycpu · 只显示一颗', onlyCpu.items.length === 1, `count=${onlyCpu.items.length} ${onlyCpu.items.map((d) => d.label).join('/')}`)
+  check('onlycpu · 显示的是 CPU 且走 warn 档', onlyCpu.items[0]?.label === 'CPU' && String(onlyCpu.items[0]?.className).includes('is-warn'),
+    onlyCpu.items[0]?.label + ' / ' + onlyCpu.items[0]?.className)
+  check('onlycpu · CPU 读数展开且为 85%', onlyCpu.items[0]?.valueDisplay !== 'none' && onlyCpu.items[0]?.percent === 85,
+    `display=${onlyCpu.items[0]?.valueDisplay} text=${onlyCpu.items[0]?.valueText}`)
+  check('onlycpu · 页面上没有 MEM 项', (await page3a.locator('.header-monitor__item--mem').count()) === 0)
+  await page3a.screenshot({ path: path.join(SHOT_DIR, 'onlycpu.png'), clip: { x: 900, y: 0, width: 540, height: 60 } })
+  await page3a.close()
+
+  // ── 场景 4:两个都越阈值(CPU 85% 走 warn / MEM 95% 走 danger)── 颜色 + 读数 + tooltip + 点击跳转
   const page3 = await browser.newPage({ viewport: { width: 1440, height: 600 } })
   await stubMonitor(page3, { cpu: 85, mem: 95 })
   await page3.goto(BASE, { waitUntil: 'domcontentloaded' })
   await page3.waitForSelector('.main-header:has(.appearance-trigger:enabled) .header-monitor__button', { timeout: 60000 })
   await page3.waitForTimeout(1200)
   const high = await readHeader(page3)
-  console.log('── 场景 3：越阈值 stub（85% / 95%）──')
+  console.log('── 场景 4:双越阈值 stub(85% / 95%)──')
   check('high · 两颗读数都在', high.items.length === 2, `count=${high.items.length}`)
   check('high · 整块进入高负载态', String(high.buttonClass).includes('is-high-load'), high.buttonClass)
 
   const [cpu, mem] = high.items
-  check('high · CPU 82~89% 走 warn 档类', String(cpu?.className).includes('is-warn'), cpu?.className)
+  check('high · CPU 走 warn 档类', String(cpu?.className).includes('is-warn'), cpu?.className)
   check('high · CPU 圆点走 --role-active-bar', cpu?.dotBg === high.colors.amber, `${cpu?.dotBg} vs ${high.colors.amber}`)
-  check('high · CPU 圆点恢复不透明', cpu?.dotOpacity === 1, String(cpu?.dotOpacity))
-  check('high · CPU 读数展开且为 85%', cpu?.valueDisplay !== 'none' && cpu?.percent === 85,
+  check('high · CPU 圆点不透明', cpu?.dotOpacity === 1, String(cpu?.dotOpacity))
+  check('high · CPU 有 8px 圆点', cpu?.hasDot && Math.round(cpu?.dotW) === 8 && Math.round(cpu?.dotH) === 8, `${cpu?.dotW}x${cpu?.dotH}`)
+  check('high · CPU 读数显示且为 85%', cpu?.valueDisplay !== 'none' && cpu?.percent === 85,
     `display=${cpu?.valueDisplay} text=${cpu?.valueText}`)
   check('high · CPU 读数文字走 --color-warning-dark', cpu?.valueColor === high.colors.warningInk,
     `${cpu?.valueColor} vs ${high.colors.warningInk}`)
 
   check('high · MEM 95% 走 danger 档类', String(mem?.className).includes('is-danger'), mem?.className)
   check('high · MEM 圆点走 --role-error-bar', mem?.dotBg === high.colors.red, `${mem?.dotBg} vs ${high.colors.red}`)
-  check('high · MEM 读数展开且为 95%', mem?.valueDisplay !== 'none' && mem?.percent === 95,
+  check('high · MEM 读数显示且为 95%', mem?.valueDisplay !== 'none' && mem?.percent === 95,
     `display=${mem?.valueDisplay} text=${mem?.valueText}`)
   check('high · MEM 读数文字走 --color-danger-dark', mem?.valueColor === high.colors.dangerInk,
     `${mem?.valueColor} vs ${high.colors.dangerInk}`)
 
-  // M4：高负载态 aria-label 同样带读数
+  // M3:显示时 aria-label 带读数
   check('high · aria-label 带 CPU 85% 与内存 95%',
     high.ariaLabel.includes('CPU 85%') && high.ariaLabel.includes('内存占用 95%'), high.ariaLabel)
 
-  // M5：hover 的 tooltip 保留完整详情（CPU 型号 / 核数 / 内存 / 空闲）
+  // M4:hover 的 tooltip 保留完整详情(CPU 型号 / 核数 / 内存 / 空闲)
   await page3.hover('.header-monitor__button')
   let tipText = ''
   try {
@@ -213,7 +256,7 @@ const stubMonitor = (page, { cpu, mem }) =>
   check('high · tooltip 带内存与空闲详情', tipText.includes('内存') && tipText.includes('空闲'), tipText)
   await page3.screenshot({ path: path.join(SHOT_DIR, 'high.png'), clip: { x: 900, y: 0, width: 540, height: 60 } })
 
-  // M6：点击按钮 → 切到系统监控视图（桩掉 ports，避免依赖真实 netstat/后端）
+  // M5:点击按钮 → 切到系统监控视图(桩掉 ports,避免依赖真实 netstat/后端)
   await page3.route('**/api/monitor/ports**', (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, data: [] }) }),
   )
@@ -227,7 +270,7 @@ const stubMonitor = (page, { cpu, mem }) =>
 
   await browser.close()
   const bad = results.filter((r) => !r.ok).length
-  console.log(`\n用例 ${results.length}，通过 ${results.length - bad}，失败 ${bad}`)
+  console.log(`\n用例 ${results.length},通过 ${results.length - bad},失败 ${bad}`)
   console.log(`截图: ${SHOT_DIR}`)
   process.exit(bad === 0 ? 0 : 1)
 })().catch((e) => {

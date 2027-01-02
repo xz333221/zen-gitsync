@@ -601,16 +601,17 @@ function formatBytes(bytes: number): string {
 }
 
 /**
- * 2026-12-31：顶栏 CPU/MEM 从「两行数字 + 两条进度条」收成**低存在感的两颗小圆点**
- * （见模板 .header-monitor）。
+ * 顶栏 CPU/MEM 告警指示器（见模板 .header-monitor）。
  *
- * 为什么改：顶栏是页面最贵的位置，原来 42px 高的两行彩色读数 + 30px 进度条
- * 常驻在右上角，属于"平时没人盯着、但每时每刻都在抢眼"的信息。用户的要求是
- * 常态只留 16–20px 的灰点，hover 给完整详情（tooltip 文案原样保留），
- * 只有负载真的高了（≥80%）才变色并展开读数，点击跳到系统监控视图。
+ * 演进：2026-12-31 从「两行数字 + 两条进度条」收成两颗 8px 小圆点；
+ * 2027-01-02 用户反馈「置灰的话就可以不用展示了」—— 常态（两颗都是中性灰）
+ * 连点带字整块不渲染、不占位，顶栏右侧只剩实例切换器 / 外观 / 用户卡；
+ * 只有 CPU 或内存真的高了（≥80%）才把**那一颗**（warn 琥珀 / danger 红）
+ * 连同百分比读数显示出来，hover 给完整详情，点击跳到系统监控视图。
+ * 负载回落（<80%）后自动消失。
  *
  * 阈值口径：≥90% 红（--role-error-bar / --color-danger-dark），
- * ≥80% 琥珀（--role-active-bar / --color-warning-dark），其余走中性灰。
+ * ≥80% 琥珀（--role-active-bar / --color-warning-dark），其余不显示。
  * 颜色仍走 --role-*-bar（实心点，不继承文字对比度预算）与 --color-*-dark
  * （主题翻转档，浅色=深档、暗色=亮档），与 docs/ui-audit/README.md 第四轮一致。
  */
@@ -646,7 +647,7 @@ const monitorMemPercent = computed(() => monitorStore.overview?.memory.usagePerc
 const monitorCpuLevel = computed(() => monitorLevel(monitorCpuPercent.value))
 const monitorMemLevel = computed(() => monitorLevel(monitorMemPercent.value))
 const monitorHighLoad = computed(() => !!monitorCpuLevel.value || !!monitorMemLevel.value)
-/** 顶栏按钮的无障碍名字：常态也给读数，读屏用户不用 hover 就能听到水位 */
+/** 告警按钮的无障碍名字：出现时带 CPU / 内存读数（读屏用户不用 hover 就能听到水位） */
 const headerMonitorAriaLabel = computed(() => {
   const o = monitorStore.overview
   if (!o) return $t('@MONITOR:系统监控')
@@ -850,11 +851,11 @@ function stopVResize() {
            "基本不怎么用，不用放 header"）：Git 操作挂回 GitStatus 头部右侧，命令历史
            收进 Git 操作抽屉顶部。它们仍不在自动收起的提交表单里，工作区干净时也有入口。 -->
       <AppearanceMenu />
-      <!-- 系统监控指示器：header 右侧常驻的紧凑状态点（2026-12-31 降噪）
-           常态只有两颗 8px 中性灰圆点（不抢眼）；hover 的 tooltip 保留完整详情
-           （CPU 型号/核数/内存/空闲）；CPU 或内存 ≥80% 才染色并展开百分比读数；
-           点击跳系统监控视图。 -->
-      <div v-if="monitorStore.overview" class="header-monitor">
+      <!-- 系统监控告警指示器：常态（CPU / 内存都 <80%）整块不渲染、不占位
+           （2027-01-02 用户反馈：置灰的就不用展示了）；只有负载真的高了才把
+           高负载的那一颗（≥80% 琥珀 / ≥90% 红）连百分比读数显示出来，
+           hover 的 tooltip 给完整详情（CPU 型号/核数/内存/空闲），点击跳系统监控视图。 -->
+      <div v-if="monitorStore.overview && monitorHighLoad" class="header-monitor">
         <el-tooltip placement="bottom" effect="dark" :show-after="200">
           <template #content>
             <div class="header-monitor__tooltip">
@@ -866,22 +867,23 @@ function stopVResize() {
           </template>
           <button
             type="button"
-            class="header-monitor__button"
-            :class="{ 'is-high-load': monitorHighLoad }"
+            class="header-monitor__button is-high-load"
             :aria-label="headerMonitorAriaLabel"
             @click="activeView = 'monitor'"
           >
             <span
+              v-if="monitorCpuLevel"
               class="header-monitor__item header-monitor__item--cpu"
-              :class="monitorCpuLevel ? `is-${monitorCpuLevel}` : ''"
+              :class="`is-${monitorCpuLevel}`"
             >
               <span class="header-monitor__dot" :style="monitorDotStyle(monitorCpuPercent)" aria-hidden="true"></span>
               <span class="header-monitor__label">CPU</span>
               <span class="header-monitor__value" :style="monitorValueStyle(monitorCpuPercent)">{{ monitorCpuPercent.toFixed(0) }}%</span>
             </span>
             <span
+              v-if="monitorMemLevel"
               class="header-monitor__item header-monitor__item--mem"
-              :class="monitorMemLevel ? `is-${monitorMemLevel}` : ''"
+              :class="`is-${monitorMemLevel}`"
             >
               <span class="header-monitor__dot" :style="monitorDotStyle(monitorMemPercent)" aria-hidden="true"></span>
               <span class="header-monitor__label">MEM</span>
@@ -1795,15 +1797,17 @@ h1 {
   gap: var(--spacing-base);
 }
 
-/* header 右侧系统监控指示器（CPU/内存）—— 2026-12-31 降噪重写
-   原先是两行 42px 高的数字 + 30×4 进度条常驻右上角（随时在抢注意力）。
-   现在常态只是两颗 8px 中性灰圆点（--text-meta 压暗），不加边框/底色容器
-   （顶栏右侧已有实例切换器与用户卡两个盒子，再加第三个会变成一列方盒）。
-   - hover：保留完整详情 tooltip（CPU 型号 / 核数 / 内存 / 空闲，文案原样）
-   - ≥80%：对应圆点染琥珀 / ≥90% 红，并把这颗的百分比数字展开出来
-     （常态 .header-monitor__value 不占位；高负载才显示——"出问题时才需要读数字"）
+/* header 右侧系统监控告警指示器（CPU/内存）—— 2027-01-02 改为「常态不渲染」
+   2026-12-31 降噪成两颗 8px 灰点；用户随后反馈「置灰的话就可以不用展示了」，
+   于是常态（两项都 <80%）整块 v-if 不渲染、不占位，顶栏右侧只留实例切换器 /
+   外观菜单 / 用户卡。只有负载真的高了才把**高负载的那一颗**连同百分比读数显示出来
+   （模块 v-if="monitorHighLoad"，item 各自 v-if="monitorXxxLevel"）。
+   - ≥80%：圆点染琥珀（--role-active-bar）/ ≥90% 红（--role-error-bar），
+     百分比数字用主题翻转档 --color-warning-dark / --color-danger-dark
+   - hover：完整详情 tooltip（CPU 型号 / 核数 / 内存 / 空闲，文案原样）
    - 点击：跳转系统监控视图（activeView = 'monitor'）
-   命中区按 --hit-target-min（28px）给，整块是一个真 button（键盘可达）。 */
+   命中区按 --hit-target-min（28px）给，整块是一个真 button（键盘可达）。
+   圆点默认值仍是中性灰，仅作 defensive default —— 常态不会走到这里。 */
 .header-monitor {
   display: flex;
   align-items: center;
@@ -1844,8 +1848,8 @@ h1 {
   min-width: 0;
 }
 
-/* 常态中和：小圆点 = 水位指示（灰 = 正常，琥珀 = ≥80%，红 = ≥90%）。
-   圆点本身是实心色块，仍走 --role-*-bar 口径（见 monitorDotStyle）。 */
+/* 小圆点 = 水位指示。常态不渲染（见模板 v-if）；显示了就一定是 warn/danger，
+   圆点实心色走 --role-*-bar（见 monitorDotStyle），默认灰仅作 defensive default。 */
 .header-monitor__dot {
   width: 8px;
   height: 8px;
@@ -1864,22 +1868,14 @@ h1 {
   opacity: 0.8;
 }
 
-/* 百分比读数：常态收掉（display:none 不占位），高负载那颗才展开 */
+/* 百分比读数：只在有高负载项时整块才渲染，所以这里直接内联显示 */
 .header-monitor__value {
-  display: none;
+  display: inline;
   font-size: var(--font-size-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   min-width: 28px;
   text-align: right;
-}
-
-.header-monitor__item.is-warn .header-monitor__value {
-  display: inline;
-}
-
-.header-monitor__item.is-danger .header-monitor__value {
-  display: inline;
 }
 
 .header-monitor__item.is-warn .header-monitor__label,
@@ -2397,8 +2393,8 @@ h1 {
    工具行最后两三枚图标直接压在 CPU/MEM 上。
    所以 ≤1680 把网格改成「左聚合 + 右聚合」——中列贴住 logo，空档留在右区前面，
    不再按视口中心摆；1680 以上窗口够宽，保持原来的居中排布。
-   再往下按「丢失代价从低到高」收，别把 CPU/MEM 也收掉 ——
-   它们有 verify-header-monitor 的常驻契约（用户明确要求过"任何时候都在"）。
+   再往下按「丢失代价从低到高」收。CPU/MEM 已改为「常态不渲染、≥80% 才出现」
+   （2027-01-02），不再占顶栏，这里也就不必再为它预留宽度。
      1. ≤1360：品牌文字收掉，只留 logo（无障碍名字挂在链接的 aria-label 上）
      2. ≤1200：目录胶囊后的工具行整排收掉（左聚合后 1280 的笔记本刚好放得下，
         阈值按 1300 收会让顶栏中间空掉一大块、编辑器/终端入口也一起消失）
