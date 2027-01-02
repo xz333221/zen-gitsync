@@ -93,8 +93,10 @@ export interface GitFileStatus {
   oldPath?: string
   indexStatus?: string
   workTreeStatus?: string
-  staged: boolean
-  unstaged: boolean
+  // 真实 porcelain 解析出来的条目恒带这两个标志；允许可选以兼容调用方手写 { path, type } 夹具，
+  // 读取时走 isStatusFileStaged / isStatusFileUnstaged 的兜底判据。
+  staged?: boolean
+  unstaged?: boolean
 }
 
 // POST /api/commit 的 paths 协议：普通路径字符串，或重命名 { path: 新路径, from: 旧路径 }

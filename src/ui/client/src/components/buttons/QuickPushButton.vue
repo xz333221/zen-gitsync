@@ -82,9 +82,11 @@ const hasAnyChanges = computed(() => {
 
 // 选择模式下是否有可暂存/提交的勾选文件
 const hasSelectedToStage = computed(() => {
-  return gitStore.isSelectionMode
-    && (gitStore.selectedFiles?.size ?? 0) > 0
-    && (gitStore.selectedUnstagedPaths?.length ?? 0) > 0
+  if (!gitStore.isSelectionMode) return false
+  // 只选「已暂存」文件也能直接提交推送（与 gitStore.stageSelectedAndCommit 同口径）
+  const committable = gitStore.hasSelectedCommittable
+  if (typeof committable === 'boolean') return committable
+  return (gitStore.selectedUnstagedPaths?.length ?? 0) > 0
 });
 
 // 纯推送：本地没有待提交的改动，只有领先远程的提交。
@@ -130,7 +132,7 @@ const tooltipText = computed(() => {
     if (gitStore.selectedFiles.size === 0) {
       return $t('@2E184:请先勾选要推送的文件');
     }
-    if (gitStore.selectedUnstagedPaths.length === 0) {
+    if (!hasSelectedToStage.value) {
       return $t('@2E184:所选文件无需暂存或被锁定');
     }
     if (!props.hasUserCommitMessage) {

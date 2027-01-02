@@ -45,8 +45,11 @@ const hasAnyChanges = computed(() => {
 });
 
 const hasSelectedToStage = computed(() => {
-  return gitStore.isSelectionMode && gitStore.selectedFiles.size > 0
-    && gitStore.selectedUnstagedPaths.length > 0;
+  if (!gitStore.isSelectionMode) return false;
+  // 只选「已暂存」文件也能提交推送
+  const committable = gitStore.hasSelectedCommittable;
+  if (typeof committable === 'boolean') return committable;
+  return gitStore.selectedUnstagedPaths.length > 0;
 });
 
 // 纯推送：本地已提交、只差推送。这条路径不生成提交信息（见 CommitForm.handleAiQuickPush），

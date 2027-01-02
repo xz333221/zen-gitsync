@@ -295,11 +295,13 @@ const hasUserCommitMessage = computed(() => {
 const quickPushHasAnyChanges = computed(() =>
   gitStore.fileList.some((file) => !isFilePathLocked(file.path, configStore.lockedFiles))
 );
-const quickPushHasSelectedToStage = computed(() =>
-  gitStore.isSelectionMode
-  && (gitStore.selectedFiles?.size ?? 0) > 0
-  && (gitStore.selectedUnstagedPaths?.length ?? 0) > 0
-);
+const quickPushHasSelectedToStage = computed(() => {
+  if (!gitStore.isSelectionMode) return false;
+  // 与 QuickPushButton 同口径：只选已暂存文件也允许提交
+  const committable = gitStore.hasSelectedCommittable;
+  if (typeof committable === "boolean") return committable;
+  return (gitStore.selectedUnstagedPaths?.length ?? 0) > 0;
+});
 const quickPushIsPushOnly = computed(() =>
   !gitStore.isSelectionMode && !quickPushHasAnyChanges.value && (gitStore.branchAhead ?? 0) > 0
 );
