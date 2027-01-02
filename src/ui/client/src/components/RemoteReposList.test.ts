@@ -138,6 +138,10 @@ function stubFetch(
       bodies.push(JSON.parse(init?.body || '{}'))
       return json({ success: true, message: '安装命令已在新终端中启动' })
     }
+    if (url.includes('/api/open-project-gui')) {
+      guiBodies.push(JSON.parse(init?.body || '{}'))
+      return json({ success: true, url: 'http://127.0.0.1:45678', port: 45678 })
+    }
     if (url.includes('/api/open-new-tab-gui')) {
       guiBodies.push(JSON.parse(init?.body || '{}'))
       return json({ success: true })
@@ -1097,7 +1101,7 @@ describe('RemoteReposList.vue', () => {
       '本地已克隆：D:/workspace/github_workspace/zen-gitsync',
     )
     // 快捷键说明只能挂在这里 —— 徽标 hover 时会淡出给操作按钮让位,挂上去就看不见了
-    expect(cloned.attributes('title')).toContain('按住 Ctrl 点击用 g ui 打开')
+    expect(cloned.attributes('title')).toContain('按住 Ctrl 点击在新标签页打开 Git 面板')
     expect(notCloned.attributes('title')).not.toContain('按住 Ctrl')
   })
 
@@ -1112,9 +1116,9 @@ describe('RemoteReposList.vue', () => {
     expect(w.text()).not.toContain('失败')
   })
 
-  test('Ctrl+点卡片 → 在本地那个目录里新开标签页跑 g ui,且不走"浏览器打开主页"', async () => {
+  test('Ctrl+点卡片 → 后台静默启动本地 Git 面板并在浏览器新标签页打开 url，不走"浏览器打开主页"', async () => {
     const localDir = 'D:/workspace/github_workspace/zen-gitsync'
-    const { guiBodies } = stubFetch(
+    const { guiBodies, calls } = stubFetch(
       [payload({ repos: [repo()] })],
       undefined,
       { [localDir]: 'git@github.com:xz333221/zen-gitsync.git' },
@@ -1127,7 +1131,10 @@ describe('RemoteReposList.vue', () => {
 
     // 路径必须是本地那个真实落点(不是仓库名、也不是当前工作目录)
     expect(guiBodies).toEqual([{ path: localDir }])
-    expect(window.open).not.toHaveBeenCalled()
+    expect(calls.some((u) => u.includes('/api/open-project-gui'))).toBe(true)
+    expect(calls.some((u) => u.includes('/api/open-new-tab-gui'))).toBe(false)
+    expect(window.open).toHaveBeenCalledTimes(1)
+    expect(window.open).toHaveBeenCalledWith('http://127.0.0.1:45678', '_blank', 'noopener,noreferrer')
   })
 
   test('Cmd+点卡片同理(macOS 上 Cmd 才是"新开一个"的惯用键)', async () => {
@@ -1144,6 +1151,63 @@ describe('RemoteReposList.vue', () => {
     await flushAll()
 
     expect(guiBodies).toEqual([{ path: localDir }])
+    expect(window.open).toHaveBeenCalledWith('http://127.0.0.1:45678', '_blank', 'noopener,noreferrer')
+  })
+
+  test('普通左键点「打开 Git 面板」按钮 → 调 open-project-gui 并新标签页打开，不触发卡片主页跳转', async () => {
+    const localDir = 'D:/workspace/github_workspace/zen-gitsync'
+    const { guiBodies, calls } = stubFetch(
+      [payload({ repos: [repo()] })],
+      undefined,
+      { [localDir]: 'git@github.com:xz333221/zen-gitsync.git' },
+    )
+    const w = mount()
+    await flushAll()
+
+    const btn = w.find('.repo-card__git-open')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('打开 Git 面板')
+    expect(btn.attributes('title')).toBe('在本机浏览器新标签页打开项目 Git 面板')
+    // 不能嵌在卡片主按钮 .repo-card__btn 里（HTML 不允许 button 套 button）
+    expect(w.find('.repo-card__btn .repo-card__git-open').exists()).toBe(false)
+
+    await btn.trigger('click')
+    await flushAll()
+
+    expect(guiBodies).toEqual([{ path: localDir }])
+    expect(calls.some((u) => u.includes('/api/open-new-tab-gui'))).toBe(false)
+    expect(window.open).toHaveBeenCalledTimes(1)
+    expect(window.open).toHaveBeenCalledWith('http://127.0.0.1:45678', '_blank', 'noopener,noreferrer')
+  })
+
+  test('未克隆的仓库不渲染「打开 Git 面板」按钮', async () => {
+    stubFetch([payload({ repos: [repo()] })], undefined, {})
+    const w = mount()
+    await flushAll()
+
+    expect(w.find('.repo-card__git-open').exists()).toBe(false)
+  })
+
+  test('多处克隆时点「打开 Git 面板」弹出位置菜单供选择，不直接替用户挑第一处', async () => {
+    const localA = 'D:/w/zen-a'
+    const localB = 'D:/w/zen-b'
+    const { guiBodies } = stubFetch(
+      [payload({ repos: [repo()] })],
+      undefined,
+      {
+        [localA]: 'git@github.com:xz333221/zen-gitsync.git',
+        [localB]: 'git@github.com:xz333221/zen-gitsync.git',
+      },
+    )
+    const w = mount()
+    await flushAll()
+
+    await w.find('.repo-card__git-open').trigger('click')
+    await flushAll()
+
+    expect(guiBodies).toEqual([])
+    const choices = w.findAll('.repo-clone-choice__item')
+    expect(choices.length).toBe(2)
   })
 
   test('普通点卡片不跑 g ui —— 仍旧是在浏览器打开仓库主页', async () => {
@@ -1193,13 +1257,13 @@ describe('RemoteReposList.vue', () => {
       undefined,
       { 'D:/w/zen-gitsync': 'git@github.com:xz333221/zen-gitsync.git' },
     )
-    // 让 /api/open-new-tab-gui 明确失败(服务端会说清是目录没了还是终端拉不起来)
+    // 让 /api/open-project-gui 明确失败(服务端会说清是目录没了还是实例没起来)
     const spy = vi.mocked(globalThis.fetch)
     const original = spy.getMockImplementation()!
     spy.mockImplementation(async (input: any, init: any) => {
       const url = typeof input === 'string' ? input : input.url
-      if (url.includes('/api/open-new-tab-gui')) {
-        return json({ success: false, error: '目标目录已不存在' })
+      if (url.includes('/api/open-project-gui')) {
+        return json({ success: false, error: '目标目录已不存在' }, 400)
       }
       return original(input, init)
     })
@@ -1210,8 +1274,23 @@ describe('RemoteReposList.vue', () => {
     await w.find('.repo-card__btn').trigger('click', { ctrlKey: true })
     await flushAll()
 
-    // 服务端给的原因优先于笼统的兜底文案
+    // 服务端给的原因优先于笼统的兜底文案，且失败时不弹空白新标签页
     expect(ElMessage.error).toHaveBeenCalledWith('目标目录已不存在')
+    expect(window.open).not.toHaveBeenCalled()
+  })
+
+  test('星标胶囊与 Fork 标签带含义说明，星标标签使用中性色而非蓝色胶囊', async () => {
+    stubFetch([payload({ repos: [repo({ stars: 12, isFork: true })] })])
+    const w = mount()
+    await flushAll()
+
+    const starTag = w.find('.repo-card__tag--star')
+    expect(starTag.exists()).toBe(true)
+    expect(starTag.attributes('title')).toContain('星标数 12')
+    expect(starTag.attributes('title')).toContain('收藏')
+
+    const forkTag = w.findAll('.repo-card__tag').find((t) => t.text() === 'Fork')
+    expect(forkTag?.attributes('title')).toBeTruthy()
   })
 })
 
@@ -1243,5 +1322,21 @@ describe('RemoteReposList.vue CSS 守卫', () => {
     const actions = rules.slice(rules.indexOf('.repo-card__actions'))
     const body = actions.slice(actions.indexOf('{') + 1, actions.indexOf('}'))
     expect(body).toContain('pointer-events: none')
+  })
+
+  test('星标标签用中性底色与次级文字色（不再用蓝色 --tint-primary / --color-primary）', () => {
+    const star = rules.slice(rules.indexOf('.repo-card__tag--star'))
+    const body = star.slice(star.indexOf('{') + 1, star.indexOf('}'))
+    expect(body).toContain('background: var(--bg-hover)')
+    expect(body).toContain('color: var(--text-secondary)')
+    expect(body).not.toContain('--color-primary')
+    expect(body).not.toContain('--tint-primary')
+  })
+
+  test('「打开 Git 面板」按钮有自己的 class，不被混进 .repo-card__tag（避免徽标计数与文案匹配串台）', () => {
+    const gitOpen = rules.slice(rules.indexOf('.repo-card__git-open {'))
+    const body = gitOpen.slice(gitOpen.indexOf('{') + 1, gitOpen.indexOf('}'))
+    expect(body).toContain('cursor: pointer')
+    expect(body).not.toContain('--color-primary')
   })
 })

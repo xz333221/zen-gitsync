@@ -180,8 +180,36 @@ describe('InstanceSwitcher.vue 结构', () => {
     const btn = w.find('button.instance-close-all')
     expect(btn.exists()).toBe(true)
     // $t 在测试里被 mock 成 identity(不插值),所以断言的是文案 key
-    expect(btn.attributes('title')).toBe('@INSSW:关闭所有实例 {count}')
-    expect(btn.text()).toContain('@INSSW:关闭所有实例 {count}')
+    expect(btn.attributes('title')).toBe('@OPENGUI:关闭所有实例（含当前窗口，共 {count} 个）')
+    expect(btn.text()).toContain('@OPENGUI:关闭所有实例（含当前窗口，共 {count} 个）')
+    // 旧的「关闭所有实例 (1)」不再出现（括号数字含义不明）
+    expect(btn.text()).not.toContain('@INSSW:关闭所有实例 {count}')
+  })
+
+  test('ISSW-15b: 数字开头的项目名(如 000000)不再在头像块里显示裸数字 0，改画文件夹图标', () => {
+    setInstances(100, [makeInstance(100, '000000', 5599)])
+    const w = mountSwitcher()
+
+    const avatar = currentRow(w).find('.instance-avatar')
+    expect(avatar.exists()).toBe(true)
+    expect(avatar.find('svg.instance-avatar-icon').exists()).toBe(true)
+    expect(avatar.text().trim()).toBe('')
+    // 当前实例名、当前标识、目录、端口仍清晰可见
+    expect(currentRow(w).find('.instance-name').text()).toBe('000000')
+    expect(currentRow(w).find('.instance-current-label').text()).toBe('@INSSW:当前')
+    expect(currentRow(w).find('.instance-path').text()).toContain('000000')
+    expect(currentRow(w).find('.port-badge').text()).toBe(':5599')
+  })
+
+  test('ISSW-15c: 字母开头的项目名头像仍显示首字母', () => {
+    setInstances(100, [makeInstance(100, 'zen-gitsync', 433), makeInstance(200, '000000', 5599)])
+    const w = mountSwitcher()
+
+    expect(currentRow(w).find('.instance-avatar').text()).toBe('Z')
+    expect(currentRow(w).find('.instance-avatar svg').exists()).toBe(false)
+    const otherAvatar = otherRows(w)[0].find('.instance-avatar')
+    expect(otherAvatar.find('svg.instance-avatar-icon').exists()).toBe(true)
+    expect(otherAvatar.text().trim()).toBe('')
   })
 })
 
@@ -212,9 +240,9 @@ describe('InstanceSwitcher.vue 关闭流程', () => {
     expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
     const [content, title] = vi.mocked(ElMessageBox.confirm).mock.calls[0] as [string, string]
     // $t 在测试里被 mock 成 identity(不插值),所以拿到的是文案 key。
-    // isSelf 分支用的是「关闭当前实例确认内容」,与关闭他人(「关闭实例确认内容」)区分。
+    // isSelf 分支明确写明「当前窗口」与结束后台进程/任务中断风险
     expect(title).toBe('@INSSW:关闭当前实例')
-    expect(content).toBe('@INSSW:关闭当前实例确认内容')
+    expect(content).toBe('@OPENGUI:将结束后台实例进程（当前窗口 {name}）并关闭本页，当前窗口正在运行的任务可能会中断。确定继续吗？')
 
     expect(fakeStore.closeInstance).toHaveBeenCalledWith(100)
     // isSelf 分支才会尝试关当前 tab
@@ -229,8 +257,9 @@ describe('InstanceSwitcher.vue 关闭流程', () => {
     await otherRows(w)[0].find('button.instance-close').trigger('click')
     await flush()
 
-    const [, title] = vi.mocked(ElMessageBox.confirm).mock.calls[0] as [string, string]
+    const [content, title] = vi.mocked(ElMessageBox.confirm).mock.calls[0] as [string, string]
     expect(title).toBe('@INSSW:关闭实例')
+    expect(content).toBe('@OPENGUI:将结束后台实例进程（{name}，端口 {port}），该窗口正在运行的任务可能会中断。确定继续吗？')
     expect(fakeStore.closeInstance).toHaveBeenCalledWith(200)
     expect(closeSpy).not.toHaveBeenCalled()
   })
@@ -305,9 +334,8 @@ describe('InstanceSwitcher.vue 关闭流程', () => {
     expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
     const [content, title] = vi.mocked(ElMessageBox.confirm).mock.calls[0] as [string, string]
     expect(title).toBe('@INSSW:关闭所有实例')
-    // 确认文案必须说清「包括当前实例」——这是与旧行为的唯一区别,
-    // 不写清楚用户会以为只关别人。
-    expect(content).toBe('@INSSW:关闭所有实例确认内容')
+    // 确认文案必须说清「含当前窗口」与「将结束后台实例进程、正在运行的任务可能会中断」
+    expect(content).toBe('@OPENGUI:将结束后台实例进程（含当前窗口，共 {count} 个实例），正在这些窗口运行的任务可能会中断。确定继续吗？')
 
     expect(fakeStore.closeAllInstances).toHaveBeenCalledTimes(1)
     // 走的是与「关闭当前实例」同一条收尾:先试 window.close
@@ -321,6 +349,20 @@ describe('InstanceSwitcher.vue 关闭流程', () => {
     expect(document.querySelector('.self-closed-overlay')).not.toBeNull()
     expect(fakeStore.stop).toHaveBeenCalledTimes(1)
   }, 5000)
+
+  test('ISSW-16b: 「关闭所有实例」确认框里取消 → 不调 closeAllInstances、不关 tab', async () => {
+    setInstances(100, [makeInstance(100, 'self', 433), makeInstance(200, 'other', 5510)])
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => {})
+    const w = mountSwitcher()
+
+    await w.find('button.instance-close-all').trigger('click')
+    await flush()
+
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    expect(fakeStore.closeAllInstances).not.toHaveBeenCalled()
+    expect(closeSpy).not.toHaveBeenCalled()
+  })
 
   test('ISSW-17: selfClose 为假时(当前实例不在关闭批次里)不关 tab', async () => {
     setInstances(100, [makeInstance(100, 'self', 433)])

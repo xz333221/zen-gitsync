@@ -321,8 +321,11 @@ const byFullName = (a, b) => (a.fullName.toLowerCase() < b.fullName.toLowerCase(
     }
     return route.fulfill({ json: { success: true, scanning: false, scannedAt: 1, repos: localRepos } })
   })
-  // 别让"单处克隆"的反向分支真去开终端:这是探针,不该在机器上弹窗
+  // 别让"单处克隆"的反向分支真去开终端:这是探针,不该在机器上弹窗。
+  // Ctrl+点击现在走 /api/open-project-gui（后台静默起实例）并 window.open 返回的 url；
+  // 这里返回 about:blank，既不弹 cmd 也不去打真实后端端口。
   await page.route('**/api/open-new-tab-gui', (route) => route.fulfill({ json: { success: true } }))
+  await page.route('**/api/open-project-gui', (route) => route.fulfill({ json: { success: true, url: 'about:blank', port: 0 } }))
 
   // 清掉截图那步留在搜索框里的词,再点「刷新」—— 刷新走 force,绕过 60s 缓存取注入的这份
   await page.fill('.repo-list__search-input', '')

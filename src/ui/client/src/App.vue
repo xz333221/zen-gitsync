@@ -87,6 +87,16 @@ import { useWorkbenchBadgeWatch } from '@/composables/useWorkbenchBadgeWatch'
 import { notificationPermission, requestNotificationPermission } from '@/utils/taskNotify'
 import { useServerLifecycle } from '@/composables/useServerLifecycle'
 import { useAppRole } from '@/composables/useAppRole'
+import { TOOL_DISPLAY_NAMES } from '@/composables/useDirectoryOpenActions'
+import type { ToolId } from '@/stores/toolsStore'
+import {
+  HEADER_APPEARANCE_KEY,
+  HEADER_INSTANCE_KEY,
+  canToggleHeaderItem,
+  isHeaderItemPinned,
+  shouldRenderFooterProjectContent,
+  toggleHeaderItemPinned,
+} from '@/utils/headerPinned'
 import { modelLogoUrlForModel, providerLogoUrlForBaseURL } from '@/utils/providerLogo'
 import { buildMindmapAiNote } from '@/utils/mindmapAiNote'
 import { resolveViewAfterDirectoryLoad } from '@/utils/initialView'
@@ -450,6 +460,121 @@ const activeView = ref<'git' | 'console' | 'editor' | 'source-map' | 'workbench'
 // 而那个视图的数据全靠不存在的接口。hub 的默认板块不再是工作台。
 // remotes（远程仓库）不在重定向名单里：账号级内容，hub 下本来就要用。
 const { role: appRole } = useAppRole()
+// useAppRole 首帧默认 'project'，接口回来后才切成 'hub'，且不导出「已就绪」标记。
+// 若底栏直接跟 appRole 走，hub 会先挂载 BranchSelector / RemoteRepoCard 再卸载（触发一串 git 请求，
+// 窗口拉高时还出现过图标/文字溢出）。这里自己确认一次角色，确认前不挂载项目底栏内容，
+// 同时 .footer-left 保持固定高度，不会塌成 height: 0。超时/接口失败回落 project 不永久留白。
+const footerRoleResolved = ref(false)
+const footerResolvedRole = ref<string | null>(null)
+const footerEffectiveRole = computed(() => footerResolvedRole.value ?? appRole.value)
+const showFooterProjectContent = computed(() =>
+  shouldRenderFooterProjectContent(footerEffectiveRole.value, footerRoleResolved.value),
+)
+
+async function resolveFooterRole() {
+  const controller = new AbortController()
+  const timeout = window.setTimeout(() => controller.abort(), 2000)
+  try {
+    const resp = await fetch('/api/app-role', { signal: controller.signal })
+    const data = resp.ok ? await resp.json().catch(() => null) : null
+    footerResolvedRole.value =
+      data?.role === 'hub' || data?.role === 'full' ? data.role : 'project'
+  } catch {
+    footerResolvedRole.value = 'project'
+  } finally {
+    window.clearTimeout(timeout)
+    footerRoleResolved.value = true
+  }
+}
+void resolveFooterRole()
+
+// ── 顶栏右侧区右键：固定显示自定义菜单 ─────────────────────────────
+// 状态存在 config.ui.headerToolsHidden：
+//   '__instance' / '__appearance' 是特殊键（DirectorySelector 只按 ToolId 查表，不会受影响）；
+//   其余是真实 ToolId。每次写新数组引用，触发 configStore 已有的落盘 watch。
+// 「用户设置」不提供隐藏项，底部固定提示保留原因。
+const headerMenuVisible = ref(false)
+const headerMenuX = ref(0)
+const headerMenuY = ref(0)
+const headerMenuRef = ref<HTMLElement | null>(null)
+
+const headerToolPinItems = (Object.keys(TOOL_DISPLAY_NAMES) as ToolId[]).map((id) => ({
+  id: id as string,
+  name: TOOL_DISPLAY_NAMES[id],
+}))
+
+function isHeaderPinChecked(key: string): boolean {
+  return isHeaderItemPinned(configStore.ui.headerToolsHidden, key)
+}
+
+function toggleHeaderPin(key: string) {
+  if (!canToggleHeaderItem(key)) return
+  configStore.ui.headerToolsHidden = toggleHeaderItemPinned(configStore.ui.headerToolsHidden, key)
+}
+
+function onHeaderPinKeydown(event: KeyboardEvent, key: string) {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    toggleHeaderPin(key)
+  }
+}
+
+function closeHeaderContextMenu() {
+  headerMenuVisible.value = false
+}
+
+function onHeaderMenuDocMouseDown(event: MouseEvent) {
+  const el = headerMenuRef.value
+  if (el && event.target instanceof Node && el.contains(event.target)) return
+  closeHeaderContextMenu()
+}
+
+function onHeaderMenuDocContextMenu(event: MouseEvent) {
+  const el = headerMenuRef.value
+  if (el && event.target instanceof Node && el.contains(event.target)) {
+    event.preventDefault()
+    return
+  }
+  closeHeaderContextMenu()
+}
+
+function onHeaderMenuDocKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') closeHeaderContextMenu()
+}
+
+function onHeaderMenuWindowScroll(event: Event) {
+  const el = headerMenuRef.value
+  if (el && event.target instanceof Node && el.contains(event.target)) return
+  closeHeaderContextMenu()
+}
+
+function bindHeaderMenuListeners(bind: boolean) {
+  const fn = bind ? 'addEventListener' : 'removeEventListener'
+  document[fn]('mousedown', onHeaderMenuDocMouseDown, true)
+  document[fn]('contextmenu', onHeaderMenuDocContextMenu, true)
+  document[fn]('keydown', onHeaderMenuDocKeydown, true)
+  document[fn]('scroll', onHeaderMenuWindowScroll, true)
+  window[fn]('resize', closeHeaderContextMenu)
+  window[fn]('blur', closeHeaderContextMenu)
+}
+
+watch(headerMenuVisible, (visible) => bindHeaderMenuListeners(visible))
+onBeforeUnmount(() => bindHeaderMenuListeners(false))
+
+async function openHeaderContextMenu(event: MouseEvent) {
+  headerMenuX.value = event.clientX
+  headerMenuY.value = event.clientY
+  headerMenuVisible.value = true
+  await nextTick()
+  const el = headerMenuRef.value
+  if (!el) return
+  const margin = 8
+  const w = el.offsetWidth || 248
+  const h = el.offsetHeight || 420
+  headerMenuX.value = Math.max(margin, Math.min(event.clientX, window.innerWidth - w - margin))
+  headerMenuY.value = Math.max(margin, Math.min(event.clientY, window.innerHeight - h - margin))
+}
+
 watch(appRole, (r) => {
   if (r !== 'hub') return
   if (['git', 'console', 'editor', 'source-map'].includes(activeView.value)) {
@@ -844,13 +969,13 @@ function stopVResize() {
     <div class="header-center">
       <DirectorySelector v-if="appRole !== 'hub'" variant="header" />
     </div>
-    <div class="header-info">
+    <div class="header-info" @contextmenu.prevent="openHeaderContextMenu">
       <!-- 实例切换器：显示所有运行中的 GUI 项目 -->
-      <InstanceSwitcher />
+      <InstanceSwitcher v-if="!configStore.ui.headerToolsHidden.includes('__instance')" />
       <!-- 注：命令历史 / Git 操作两个低频入口已收回 Git 视图（2026-12-24 用户反馈
            "基本不怎么用，不用放 header"）：Git 操作挂回 GitStatus 头部右侧，命令历史
            收进 Git 操作抽屉顶部。它们仍不在自动收起的提交表单里，工作区干净时也有入口。 -->
-      <AppearanceMenu />
+      <AppearanceMenu v-if="!configStore.ui.headerToolsHidden.includes('__appearance')" />
       <!-- 系统监控告警指示器：常态（CPU / 内存都 <80%）整块不渲染、不占位
            （2027-01-02 用户反馈：置灰的就不用展示了）；只有负载真的高了才把
            高负载的那一颗（≥80% 琥珀 / ≥90% 红）连百分比读数显示出来，
@@ -1233,7 +1358,7 @@ function stopVResize() {
       <!-- hub 没有仓库概念：分支选择器与远程地址卡读的都是 hub 进程 cwd 的仓库，
            在跨项目常驻节点上永远停在「未配置远程仓库」。左列保留（底栏同样是三列
            grid，中列的「默认模型」要靠左右两列夹在正中间），hub 下不渲染内容。 -->
-      <template v-if="appRole !== 'hub'">
+      <template v-if="showFooterProjectContent">
         <BranchSelector @branch-changed="handleBranchChanged" />
         <RemoteRepoCard />
       </template>
@@ -1288,6 +1413,59 @@ function stopVResize() {
 
   <!-- 远程仓库管理对话框（可见性由 store 统一持有，多个入口共用） -->
   <RemoteManagerDialog />
+
+  <!-- 顶栏右侧区右键菜单：单层平面列表，点外部 / Esc / 滚动 / 缩放关闭 -->
+  <Teleport to="body">
+    <div
+      v-if="headerMenuVisible"
+      ref="headerMenuRef"
+      class="header-ctx-menu"
+      role="menu"
+      :aria-label="$t('@OPENGUI:顶栏显示自定义')"
+      :style="{ left: headerMenuX + 'px', top: headerMenuY + 'px' }"
+      @contextmenu.prevent
+    >
+      <button
+        type="button"
+        class="header-ctx-menu__item"
+        role="menuitemcheckbox"
+        :aria-checked="isHeaderPinChecked(HEADER_INSTANCE_KEY)"
+        @click="toggleHeaderPin(HEADER_INSTANCE_KEY)"
+        @keydown="onHeaderPinKeydown($event, HEADER_INSTANCE_KEY)"
+      >
+        <span class="header-ctx-menu__check" aria-hidden="true">{{ isHeaderPinChecked(HEADER_INSTANCE_KEY) ? '✓' : '' }}</span>
+        <span>{{ $t('@OPENGUI:固定显示：实例按钮') }}</span>
+      </button>
+      <button
+        type="button"
+        class="header-ctx-menu__item"
+        role="menuitemcheckbox"
+        :aria-checked="isHeaderPinChecked(HEADER_APPEARANCE_KEY)"
+        @click="toggleHeaderPin(HEADER_APPEARANCE_KEY)"
+        @keydown="onHeaderPinKeydown($event, HEADER_APPEARANCE_KEY)"
+      >
+        <span class="header-ctx-menu__check" aria-hidden="true">{{ isHeaderPinChecked(HEADER_APPEARANCE_KEY) ? '✓' : '' }}</span>
+        <span>{{ $t('@OPENGUI:固定显示：外观按钮') }}</span>
+      </button>
+      <div class="header-ctx-menu__sep" role="separator"></div>
+      <div class="header-ctx-menu__group">{{ $t('@OPENGUI:固定显示：顶部工具图标') }}</div>
+      <button
+        v-for="tool in headerToolPinItems"
+        :key="tool.id"
+        type="button"
+        class="header-ctx-menu__item"
+        role="menuitemcheckbox"
+        :aria-checked="isHeaderPinChecked(tool.id)"
+        @click="toggleHeaderPin(tool.id)"
+        @keydown="onHeaderPinKeydown($event, tool.id)"
+      >
+        <span class="header-ctx-menu__check" aria-hidden="true">{{ isHeaderPinChecked(tool.id) ? '✓' : '' }}</span>
+        <span>{{ $t('@OPENGUI:固定显示：{name}', { name: tool.name }) }}</span>
+      </button>
+      <div class="header-ctx-menu__sep" role="separator"></div>
+      <div class="header-ctx-menu__footer">{{ $t('@OPENGUI:用户设置按钮始终保留') }}</div>
+    </div>
+  </Teleport>
   </el-config-provider>
 </template>
 
@@ -1348,6 +1526,78 @@ body {
 .footer-left > *,
 .footer-right > * {
   min-width: 0;
+}
+
+/* 左列在角色未确认 / hub 无内容时也要占满 32px 底栏高度：
+   避免空 flex 项 height:0，加载前后图标/文字从 0 高度盒子里溢出成「幽灵残影」。 */
+.footer-left {
+  height: 100%;
+  min-height: 28px;
+  overflow: hidden;
+}
+
+/* 顶栏右键菜单：单层平面容器（ Teleport 到 body，需非 scoped 样式命中） */
+.header-ctx-menu {
+  position: fixed;
+  z-index: var(--z-menu-float);
+  width: 248px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 4px 0;
+  background: var(--bg-container);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-base);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+  font-size: var(--font-size-sm);
+  user-select: none;
+}
+
+.header-ctx-menu__item {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  width: 100%;
+  padding: 6px 12px 6px 8px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.header-ctx-menu__item:hover,
+.header-ctx-menu__item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.header-ctx-menu__check {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.header-ctx-menu__sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border-color-light, var(--border-color));
+}
+
+.header-ctx-menu__group {
+  padding: 4px 12px 2px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.header-ctx-menu__footer {
+  padding: 6px 12px 4px;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
 }
 
 .footer-right {

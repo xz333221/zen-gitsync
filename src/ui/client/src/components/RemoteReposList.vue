@@ -41,7 +41,7 @@ import { $t } from '@/lang/static'
 import { useConfigStore } from '@/stores/configStore'
 import { useLocaleStore } from '@/stores/localeStore'
 import { loadLocalClones, rescanLocalClones } from '@/utils/localClones'
-import { launchGuiInNewTab } from '@/composables/useDirectoryOpenActions'
+import { openProjectGuiWindow } from '@/composables/useDirectoryOpenActions'
 import { toRepoKey, toSshUrl } from '@/utils/remoteUrl'
 import {
   dropRemoteReposCache,
@@ -385,14 +385,6 @@ function repoMeta(repo: RemoteRepo) {
  *  这里要的是"能区分",不是"够鲜艳"。档位少还有个好处:相邻分组的块常撞色,
  *  看上去仍是同一套色系,而不是"同一屏里塞了好几套 UI"。
  */
-const AVATAR_HUES = [217, 199, 168, 262, 32, 340]
-
-/** 名字 → 稳定的色相档位:同一张卡刷新 / 换排序 / 换分组都不变色 */
-function avatarHue(seed: string) {
-  let h = 0
-  for (const ch of seed) h = (h * 31 + (ch.codePointAt(0) ?? 0)) % 9973
-  return AVATAR_HUES[h % AVATAR_HUES.length]
-}
 
 /** 字母块里放什么:仓库名 / 空间名的首字符。按码点取,别把 emoji 切成半个 */
 function avatarInitial(seed: string) {
@@ -448,11 +440,10 @@ function repoTooltip(repo: RemoteRepo) {
     for (const p of localPaths) lines.push(`  ${p}`)
   }
   if (localPaths.length) {
-    // 悬浮提示是这条快捷键唯一的说明处：徽标在 hover 时会淡出给操作按钮让位，
-    // 所以没法把提示挂在徽标上
+    // 悬浮提示同时说明 Ctrl+点击与新「打开 Git 面板」按钮的行为
     lines.push(localPaths.length > 1
-      ? $t('@REPOLIST:按住 Ctrl 点击选择要打开的位置')
-      : $t('@REPOLIST:按住 Ctrl 点击用 g ui 打开'))
+      ? $t('@OPENGUI:按住 Ctrl 点击选择要打开的位置')
+      : $t('@OPENGUI:按住 Ctrl 点击在新标签页打开 Git 面板'))
   }
   if (repo.description) lines.push(repo.description)
   const pushed = formatDate(repo.pushedAt)
@@ -626,21 +617,40 @@ function refreshAll() {
 }
 
 /**
- * Ctrl+点击「已克隆」徽标 → 在本地那个目录里**新开一个终端标签页跑 `g ui`**。
+ * 在本机后台以 project 角色静默启动该目录的 Git 面板（无 cmd 黑窗），
+ * 健康检查通过后在本机浏览器新标签页打开。
  *
- * 走 launchGuiInNewTab（useDirectoryOpenActions）：它复用服务端的 /api/open-new-tab-gui，
- * 那边负责平台差异（Windows 走 `start /D`、macOS 走 Terminal.app、Linux 走 gnome-terminal）
- * 并剥掉 PORT，让新实例自己挑空闲端口 —— 所以不会和当前这个实例抢 5545。
- *
- * 只给 error 提示、不给成功提示：新窗口弹出来本身就是反馈，再补一句 toast 是噪音
- * （与 RecentDirectoriesList 的「在新标签页打开」保持一致）。
+ * 走 openProjectGuiWindow → POST /api/open-project-gui：服务端挑空闲端口、剥掉 PORT
+ * 并等待实例就绪才返回 url。只给 error 提示、不给成功提示（新标签页本身就是反馈），
+ * 请求期间用 openingGuiPaths 防重复点击。
  */
+const openingGuiPaths = ref<Set<string>>(new Set())
+
 async function openClonedInGuiUi(dirPath: string) {
-  if (!dirPath) return
-  const result = await launchGuiInNewTab(dirPath)
-  if (!result.success) {
-    ElMessage.error(result.error || $t('@REPOLIST:无法在该目录启动 g ui'))
+  if (!dirPath || openingGuiPaths.value.has(dirPath)) return
+  const next = new Set(openingGuiPaths.value)
+  next.add(dirPath)
+  openingGuiPaths.value = next
+  try {
+    const result = await openProjectGuiWindow(dirPath)
+    if (result.success && result.url) {
+      window.open(result.url, '_blank', 'noopener,noreferrer')
+    } else if (!result.success) {
+      ElMessage.error(result.error || $t('@OPENGUI:无法打开项目 Git 面板'))
+    }
+  } finally {
+    const done = new Set(openingGuiPaths.value)
+    done.delete(dirPath)
+    openingGuiPaths.value = done
   }
+}
+
+/** 「打开 Git 面板」普通左键：单处克隆直开，多处克隆弹位置菜单让用户挑 */
+function openRepoGitPanel(repo: RemoteRepo, event: MouseEvent) {
+  const paths = clonedPathsOf(repo)
+  if (!paths.length) return
+  if (paths.length === 1) void openClonedInGuiUi(paths[0])
+  else openCloneChoiceMenu(paths, event)
 }
 
 // ── 多处克隆：Ctrl+点击先弹一处位置选择 ──────────────────────────────────
@@ -1146,11 +1156,7 @@ onBeforeUnmount(() => {
           <!-- 组头:空间名 + 该空间下的仓库数。只有一个组(含"不分组")时整块不渲染 ——
                那时它只是把每张卡片的前缀重复一遍。 -->
           <div v-if="showGroupHeaders" class="repo-group__head">
-            <span
-              class="repo-group__avatar"
-              :style="{ '--avatar-hue': avatarHue(group.owner) }"
-              aria-hidden="true"
-            >{{ avatarInitial(group.owner) }}</span>
+            <span class="repo-group__avatar" aria-hidden="true">{{ avatarInitial(group.owner) }}</span>
             <span class="repo-group__owner">{{ group.owner }}</span>
             <span class="repo-group__count">{{ group.repos.length }}</span>
           </div>
@@ -1160,7 +1166,6 @@ onBeforeUnmount(() => {
               v-for="repo in group.repos"
               :key="repo.fullName"
               class="repo-card"
-              :style="{ '--avatar-hue': avatarHue(repo.name) }"
               :title="repoTooltip(repo)"
             >
               <button
@@ -1190,7 +1195,11 @@ onBeforeUnmount(() => {
                     <el-icon aria-hidden="true"><CircleCheck /></el-icon>
                     {{ clonedBadgeLabel(repo) }}
                   </span>
-                  <span v-if="repo.isFork" class="repo-card__tag repo-card__tag--plain">{{ $t('@REPOLIST:Fork') }}</span>
+                  <span
+                    v-if="repo.isFork"
+                    class="repo-card__tag repo-card__tag--plain"
+                    :title="$t('@OPENGUI:复刻（Fork）自其他仓库的仓库')"
+                  >{{ $t('@REPOLIST:Fork') }}</span>
                   <span v-if="repo.isPrivate" class="repo-card__tag repo-card__tag--plain">{{ $t('@REPOLIST:私有') }}</span>
                   <!-- 语言色点用官方品牌色,算不出颜色的语言退回中性灰点(见 languageColor) -->
                   <span v-if="repo.language" class="repo-card__tag repo-card__tag--plain">
@@ -1200,11 +1209,31 @@ onBeforeUnmount(() => {
                       aria-hidden="true"
                     />{{ repo.language }}
                   </span>
-                  <!-- 星标只在有人 star 时才出现:满屏 ★0 是没有信息量的噪音 -->
-                  <span v-if="repo.stars > 0" class="repo-card__tag repo-card__tag--star">
+                  <!-- 星标只在有人 star 时才出现:满屏 ★0 是没有信息量的噪音。
+                       纯信息标签用中性色，不用蓝色胶囊（蓝色描边/蓝字容易被当成可点按钮）。 -->
+                  <span
+                    v-if="repo.stars > 0"
+                    class="repo-card__tag repo-card__tag--star"
+                    :title="$t('@OPENGUI:星标数 {count}：收藏（Star）该仓库的用户数', { count: repo.stars })"
+                  >
                     <el-icon aria-hidden="true"><Star /></el-icon>{{ repo.stars }}
                   </span>
                 </span>
+              </button>
+              <button
+                v-if="clonedPathsOf(repo).length"
+                type="button"
+                class="repo-card__git-open"
+                :disabled="openingGuiPaths.has(clonedPathsOf(repo)[0])"
+                :title="$t('@OPENGUI:在本机浏览器新标签页打开项目 Git 面板')"
+                :aria-label="`${$t('@OPENGUI:打开 Git 面板')} ${repo.fullName}`"
+                @click.stop="openRepoGitPanel(repo, $event)"
+              >
+                <el-icon :class="{ 'is-spinning': openingGuiPaths.has(clonedPathsOf(repo)[0]) }" aria-hidden="true">
+                  <Loading v-if="openingGuiPaths.has(clonedPathsOf(repo)[0])" />
+                  <FolderOpened v-else />
+                </el-icon>
+                <span>{{ $t('@OPENGUI:打开 Git 面板') }}</span>
               </button>
               <span class="repo-card__actions">
                 <button
@@ -1323,8 +1352,8 @@ onBeforeUnmount(() => {
    :global 里,靠 .repo-list 这个根类限定作用域,不会漏到别的面板。 */
 :global([data-theme="dark"] .repo-list .repo-card__avatar),
 :global([data-theme="dark"] .repo-list .repo-group__avatar) {
-  color: hsl(var(--avatar-hue, 217) 80% 74%);
-  background: color-mix(in srgb, hsl(var(--avatar-hue, 217) 65% 62%) 22%, transparent);
+  color: var(--text-secondary);
+  background: var(--bg-hover);
 }
 .repo-list {
   display: flex;
@@ -1874,8 +1903,7 @@ onBeforeUnmount(() => {
 }
 
 /* 左侧字母块:整屏几十张同构卡片,纯文字扫起来很慢 ——
-   一个等宽的彩色块就是"定位到某张卡"的锚点,顺便把卡片左侧的留白用起来。
-   色相由名字算(avatarHue),块与块之间能区分,整体仍是同一套色系。 */
+   用中性灰底 + 次级文字色，避免蓝/彩色小块被误认成标签或按钮。 */
 .repo-card__avatar,
 .repo-group__avatar {
   flex: none;
@@ -1886,8 +1914,8 @@ onBeforeUnmount(() => {
   font-weight: var(--font-weight-semibold);
   line-height: 1;
   user-select: none;
-  color: hsl(var(--avatar-hue, 217) 72% 38%);
-  background: color-mix(in srgb, hsl(var(--avatar-hue, 217) 70% 52%) 14%, transparent);
+  color: var(--text-secondary);
+  background: var(--bg-hover);
 }
 /* 深色下的配色见文件顶部 <style> 里的 :global 规则(scoped 的 data 属性
    会挡住 `[data-theme="dark"] .repo-card__avatar` 这种跨层选择器) */
@@ -1995,8 +2023,42 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
 }
 .repo-card__tag--star {
-  background: var(--tint-primary-08);
-  color: var(--color-primary);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+/* 「打开 Git 面板」轻量文字按钮：放在卡片右侧（.repo-card__btn 外，不是嵌套 button），
+   垂直居中，不跟右下角的 hover 操作按钮抢位置，也不进会随 hover 淡出的 tags 组。 */
+.repo-card__git-open {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: center;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-base);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.repo-card__git-open:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.repo-card__git-open:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+.repo-card__git-open:disabled {
+  cursor: default;
+  opacity: var(--disabled-opacity);
+}
+.repo-card__git-open .el-icon {
+  font-size: var(--font-size-sm);
 }
 /* 本地已有克隆:用成功色,和「这件事已经成了」的语义一致(它比 Fork / 私有
    更需要被看到)。底色取淡档,不做无边界强调 —— 它是个状态说明,不是荣誉标记,

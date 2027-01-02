@@ -32,6 +32,7 @@ import { resolveProjectIcons, projectIconUrl, getProjectIcon } from './workbench
 import { canonicalProjectPath } from './workbench/projectRegistry.js';
 import { invalidateCurrentProjectKey, invalidateRawConfigCache } from '../../../config.js';
 import { invalidateCwdCache } from '../../../utils/index.js';
+import { registerOpenProjectGuiRoutes } from './openProjectGui.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // /api/change_directory 路径白名单(SEC-PATH-2)
@@ -1216,6 +1217,10 @@ export function registerFsRoutes({
       res.status(500).json({ success: false, error: error.message });
     }
     }));
+
+  // 后台静默启动目标目录的 Git 面板（无 cmd 黑窗），就绪后返回 url 给前端新开标签页。
+  // 放在 registerFsRoutes 内：hub 角色不经过 projectOnly 过滤，可直接调用。
+  registerOpenProjectGuiRoutes({ app });
 
 
   // ========== 文件锁定相关 API ==========
