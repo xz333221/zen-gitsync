@@ -9,6 +9,10 @@ import {
   requestNotificationPermission,
   shouldUseSystemNotification,
   notifySystem,
+  shouldPromptNotifyPermission,
+  hasNotifyOptInChoice,
+  rememberNotifyOptInChoice,
+  NOTIFY_OPTIN_STORAGE_KEY,
 } from './taskNotify'
 
 type AnyNotification = typeof Notification
@@ -48,6 +52,43 @@ afterEach(() => {
   else (window as any).Notification = originalNotification
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+describe('shouldPromptNotifyPermission', () => {
+  const base = { running: true, prefEnabled: true, permission: 'default' as const, decided: false }
+
+  it('任务在跑 + 偏好开 + 权限 default + 未做过选择才显示', () => {
+    expect(shouldPromptNotifyPermission(base)).toBe(true)
+  })
+
+  it('任务没在跑时不显示', () => {
+    expect(shouldPromptNotifyPermission({ ...base, running: false })).toBe(false)
+  })
+
+  it('偏好关着时不显示', () => {
+    expect(shouldPromptNotifyPermission({ ...base, prefEnabled: false })).toBe(false)
+  })
+
+  it('已授权 / 已拒绝 / 不支持时不显示', () => {
+    for (const permission of ['granted', 'denied', 'unsupported'] as const) {
+      expect(shouldPromptNotifyPermission({ ...base, permission })).toBe(false)
+    }
+  })
+
+  it('用户已经做过选择（点过 / 关过）后不再显示', () => {
+    expect(shouldPromptNotifyPermission({ ...base, decided: true })).toBe(false)
+  })
+})
+
+describe('通知授权入口的本地选择记录', () => {
+  it('默认没记过；记住后读得出来', () => {
+    localStorage.removeItem(NOTIFY_OPTIN_STORAGE_KEY)
+    expect(hasNotifyOptInChoice()).toBe(false)
+    rememberNotifyOptInChoice()
+    expect(localStorage.getItem(NOTIFY_OPTIN_STORAGE_KEY)).toBe('1')
+    expect(hasNotifyOptInChoice()).toBe(true)
+    localStorage.removeItem(NOTIFY_OPTIN_STORAGE_KEY)
+  })
 })
 
 describe('notificationPermission', () => {

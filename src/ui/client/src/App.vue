@@ -37,6 +37,7 @@ import AppearanceMenu from '@/components/AppearanceMenu.vue'
 import InstanceSwitcher from '@/components/InstanceSwitcher.vue'
 import AppErrorBanner from '@/components/AppErrorBanner.vue'
 import ServerClosedOverlay from '@/components/ServerClosedOverlay.vue'
+import TaskNotifyOptIn from '@/components/TaskNotifyOptIn.vue'
 import RecentDirectoriesList from '@/components/RecentDirectoriesList.vue'
 // GitHub / Gitee 仓库列表面板(「远程仓库」视图的两个子 Tab,2026-11-25 从 Git 视图
 // 顶部 Tab 行拆出 —— 账号级内容不属于任何项目,活动栏里给了独立公共入口)。
@@ -84,7 +85,6 @@ import { ALL_AI_CONTEXT_SECTIONS, refreshAiContext, refreshAiContextForView } fr
 import { useThemeObserver } from '@/composables/useThemeObserver'
 import { useTaskNotifier } from '@/composables/useTaskNotifier'
 import { useWorkbenchBadgeWatch } from '@/composables/useWorkbenchBadgeWatch'
-import { notificationPermission, requestNotificationPermission } from '@/utils/taskNotify'
 import { useServerLifecycle } from '@/composables/useServerLifecycle'
 import { useAppRole } from '@/composables/useAppRole'
 import { TOOL_DISPLAY_NAMES } from '@/composables/useDirectoryOpenActions'
@@ -146,6 +146,8 @@ let backgroundStartTimer: number | null = null
 // 只把「跑着 → 结束」的跃迁翻译成系统通知 / 应用内提示。
 // 开关在 设置 → 通用设置 → 任务完成提示（默认开），每次事件实时读取。
 const taskNotifier = useTaskNotifier()
+// 有任务在跑时显示「完成后通知我」入口（权限默认态才出，点击才申请；不再拦截全局手势）
+const taskNotifyRunning = taskNotifier.hasLiveJob
 // 左栏工作台角标的全局常驻数源（与是否打开过工作台视图解耦）
 const workbenchBadgeWatch = useWorkbenchBadgeWatch()
 // 工作台未读完成角标：由 useTaskNotifier 在任务跑完时累加，进制工作台即清零（见下方 watch）
@@ -166,40 +168,12 @@ watch(serverGone, (gone) => {
   workbenchBadgeWatch.stop()
 })
 
-// ── 浏览器通知权限：首次用户手势时申请一次（2026-12-09 默认值改为开） ──
-//
-// 历史：2026-10-05 之前是"总开关默认开 + 页面内首次点击就申请"，用户反馈"每次开 GUI
-// 都被弹授权框"，于是改成默认关、只在设置里拨开时申请（见设置页的
-// onBrowserNotifyToggleChange）。2026-12-09 用户要求浏览器通知改回默认开启，于是两条
-// 约束要同时成立：
-//   · 不能在页面加载时申请 —— 那正是被投诉的形态；
-//   · 不能只剩"设置里拨开"这一个入口 —— 默认开却没人拨，开关一直没权限，后台静默失效。
-// 折中：等启动流程把配置读完（磁盘上的 false 会在这时覆盖初始值），挂**一次性**监听，
-// 用户第一次 pointerdown / keydown 时申请，申请完立刻摘掉；权限已不是 default
-// （授权过、或被拒过）就一个监听都不挂 —— 拒绝过的浏览器本来也不会再弹。
-//
+// ── 浏览器通知权限 ────────────────────────────────────────────────
+// 2026-01-02：以前在页面首次任意 pointerdown / keydown 就申请权限（默认开 → 点 Git
+// 就被弹授权框），现已移除该全局手势拦截。权限申请改为任务运行时由 TaskNotifyOptIn
+// 给出紧凑入口，用户点「通知我」才在 click 手势里同步 requestPermission。
 // 为什么必须落在手势里同步调用：浏览器只在用户手势里响应 requestPermission，
 // 在定时器 / SSE 回调里调只会拿回 'default'，然后永久卡住（见 utils/taskNotify）。
-function armNotifyPermissionPrompt() {
-  if (typeof window === 'undefined') return
-  // 到这一步才读开关：配置是异步加载的，太早读拿到的是初始值而不是磁盘上的值
-  if (!configStore.notifyBrowserOnTaskDone) return
-  if (notificationPermission() !== 'default') return
-
-  let armed = true
-  function onGesture() {
-    if (!armed) return
-    armed = false
-    window.removeEventListener('pointerdown', onGesture, true)
-    window.removeEventListener('keydown', onGesture, true)
-    // 再判一次：这把开关可能在第一次点击之前就被关掉了（设置页首屏就能打开）
-    if (!configStore.notifyBrowserOnTaskDone) return
-    // ⚠️ 这里不能 await 任何东西，否则 requestPermission 掉出用户手势、直接拿回 default
-    requestNotificationPermission().catch(() => {})
-  }
-  window.addEventListener('pointerdown', onGesture, true)
-  window.addEventListener('keydown', onGesture, true)
-}
 
 // 添加初始化完成状态
 const initCompleted = ref(false)
@@ -367,8 +341,6 @@ onMounted(async () => {
   } finally {
     // 标记初始化完成
     initCompleted.value = true
-    // 配置已经落地（磁盘上的 false 会覆盖默认值），这才轮到申请通知权限
-    armNotifyPermissionPrompt()
     console.log($t('@F13B4:---------- 页面初始化完成 ----------'))
 
     // 首屏后台探测错峰启动：等主界面挂载、Git 视图首批数据请求发出后再开始，
@@ -1354,6 +1326,9 @@ function stopVResize() {
        hub / full 形态下 g ai 已是活动栏里的独立 tab（见上面的 agent-pane），
        不再挂 dock —— 否则同一份会话会在页面上出现两套互不同步的 AgentView。 -->
   <AgentDock v-if="initCompleted && appRole === 'project'" :context-file="dockContextFile" :context-note="dockContextNote" :view="activeView" />
+
+  <!-- 任务运行中才出现的浏览器通知授权入口（不拦截全局手势，点击才申请权限） -->
+  <TaskNotifyOptIn :running="taskNotifyRunning" />
 
   <footer class="main-footer app-footer">
     <div class="footer-left">

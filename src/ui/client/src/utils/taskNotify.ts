@@ -25,8 +25,43 @@
 // 授权框"。之后浏览器通知改成设置里一个默认关的独立开关，权限只在拨开它时申请。
 // 2026-12-09：开关默认值改回**开**，权限改由"首次用户手势申请一次"（App.vue 的
 // armNotifyPermissionPrompt）—— 既不加载即弹，也不至于默认开却永远没权限。
+// 2026-01-02：首次任意手势太打扰（点 Git 就弹授权框），改为在任务真正开始运行时
+// 由 TaskNotifyOptIn 给出「完成后通知我」入口，只有点它才在 click 手势里申请权限。
 
 export type NotifyPermission = 'granted' | 'denied' | 'default' | 'unsupported'
+
+/** 任务运行时的「完成后通知我」提示：用户做过选择（点了 / 关了）后记在本地 */
+export const NOTIFY_OPTIN_STORAGE_KEY = 'zen-gitsync-notify-optin-choice'
+
+export function hasNotifyOptInChoice(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(NOTIFY_OPTIN_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function rememberNotifyOptInChoice(): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(NOTIFY_OPTIN_STORAGE_KEY, '1')
+  } catch {
+    /* 隐私模式等不可用场景：本次会话内仍由内存状态兜住 */
+  }
+}
+
+/**
+ * 任务刚开始跑时是否展示「完成后通知我」入口。
+ * 只在任务运行中、偏好开着、权限还是 default 且用户没做过选择时出现；
+ * 已授权 / 已拒绝 / 不支持一律不显示。
+ */
+export function shouldPromptNotifyPermission(opts: {
+  running: boolean
+  prefEnabled: boolean
+  permission: NotifyPermission
+  decided: boolean
+}): boolean {
+  return opts.running && opts.prefEnabled && opts.permission === 'default' && !opts.decided
+}
 
 /** 当前环境的通知能力（顺带把权限状态取回来，省得调用点自己判 typeof） */
 export function notificationPermission(): NotifyPermission {

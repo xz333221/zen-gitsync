@@ -36,7 +36,10 @@
 // 首次点击时自动申请权限 —— 用户反馈"每次开 GUI 都弹授权框"。拆成三个开关后浏览器
 // 通知先默认关了一阵（权限只在用户拨开它时申请）；2026-12-09 改回默认开，权限改由
 // "首次用户手势"申请一次（见 App.vue 的 armNotifyPermissionPrompt）。
+// 2026-01-02：不再拦截全局首次手势，改为跑任务时由 TaskNotifyOptIn 提供入口；
+// useTaskNotifier 顺带从 SSE 维护 hasLiveJob（是否有任务在跑），供 App 驱动该入口。
 
+import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { $t } from '@/lang/static'
 import { useConfigStore } from '@stores/configStore'
@@ -123,6 +126,19 @@ export function useTaskNotifier() {
   let stopped = false
   /** jobId → 上一次看到的状态。只做跃迁判定，不缓存 job 本体 */
   const lastStatus = new Map<string, string>()
+  /** 是否有任务正在跑（供 App 决定是否展示通知授权入口；只读观察，不影响提示逻辑） */
+  const hasLiveJob = ref(false)
+
+  function syncLiveJob() {
+    let live = false
+    for (const s of lastStatus.values()) {
+      if (isLiveJobStatus(s)) {
+        live = true
+        break
+      }
+    }
+    hasLiveJob.value = live
+  }
 
   /**
    * 发一条提示。系统通知发不出去（权限被拒 / 不支持）时退回应用内 toast。
@@ -162,6 +178,7 @@ export function useTaskNotifier() {
     const prev = lastStatus.get(job.id)
     const next = String(job.status || '')
     lastStatus.set(job.id, next)
+    syncLiveJob()
     if (!shouldAnnounce(prev, next)) return
     const kind = finishKind(next)
     if (!kind) return
@@ -193,6 +210,7 @@ export function useTaskNotifier() {
       for (const j of (Array.isArray(payload?.jobs) ? payload.jobs : [])) {
         if (j && typeof j.id === 'string') lastStatus.set(j.id, String(j.status || ''))
       }
+      syncLiveJob()
       return
     }
     if (evt === 'job:update') handleJob(payload)
@@ -208,7 +226,8 @@ export function useTaskNotifier() {
     stopped = true
     off?.()
     off = null
+    hasLiveJob.value = false
   }
 
-  return { start, stop }
+  return { start, stop, hasLiveJob }
 }
