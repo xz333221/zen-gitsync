@@ -3437,4 +3437,33 @@ export default {
   '@PROJM:浏览目录': 'Browse folders',
   '@PROJM:目录必须已经存在（克隆、创建完之后再来添加）': 'The folder must already exist (clone or create it first)',
   // @PROJM: file end
+
+  // @AGENT: 任务回执状态卡 + 项目上下文 chip（复审 C1/C2）
+  '@AGENT:项目上下文': 'Project context',
+  '@AGENT:不指定项目': 'No project',
+  '@AGENT:跟随看板': 'Follow board',
+  '@AGENT:未选项目': 'No project selected',
+  '@AGENT:固定到当前项目': 'Pin to current project',
+  '@AGENT:点击切换项目上下文来源（跟随看板 / 固定 / 不指定）': 'Click to switch where the project context comes from (board / pinned / none)',
+  '@AGENT:本次对话不带工作台项目上下文': 'This conversation carries no workbench project context',
+  '@AGENT:不带项目上下文': 'No project context',
+  '@AGENT:工作台任务回执': 'Workbench task receipt',
+  '@AGENT:工作台任务已完成': 'Workbench task completed',
+  '@AGENT:工作台任务执行出错': 'Workbench task failed',
+  '@AGENT:工作台任务已取消': 'Workbench task cancelled',
+  '@AGENT:收到工作台执行回执。': 'Received the workbench execution receipt.',
+  '@AGENT:执行器报告完成，等待主会话核验。': 'The executor reported success; awaiting verification in the main session.',
+  '@AGENT:执行器报告出错，可展开查看原因或打开任务处理。': 'The executor reported an error; expand for the reason or open the task.',
+  '@AGENT:这条任务已被取消，不会自动重跑。': 'This task was cancelled and will not re-run automatically.',
+  '@AGENT:打开任务': 'Open task',
+  '@AGENT:查看输出': 'View output',
+  '@AGENT:收起详情': 'Hide details',
+  '@AGENT:复制任务 ID': 'Copy task ID',
+  '@AGENT:已复制任务 ID': 'Task ID copied',
+  '@AGENT:错误信息': 'Error message',
+  '@AGENT:执行输出结尾（截取）': 'Output tail (truncated)',
+  '@AGENT:没有更多输出内容': 'No more output',
+  '@AGENT:任务 ID：{id}': 'Task ID: {id}',
+  '@WORKBENCH:未指定': 'Not set',
+  // @AGENT: file end (复审 C1/C2 收尾)
 }

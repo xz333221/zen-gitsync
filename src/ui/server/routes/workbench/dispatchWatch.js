@@ -94,9 +94,9 @@ const JOB_STATUS_LABELS = {
   cancelled: '已被用户取消',
 };
 
-/** 毫秒 → 「x分y秒」；不足一分钟只给秒。给唤醒通知里那句"用时"用 */
+/** 毫秒 → 「x分y秒」；不足一分钟只给秒。给唤醒通知里那句"用时"用（秒数先取整再拆，避免浮点小数尾巴） */
 export function formatDurationMs(ms) {
-  const total = Math.max(0, Math.floor(Number(ms) || 0) / 1000);
+  const total = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
   if (total < 60) return `${total}秒`;
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;

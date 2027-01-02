@@ -36,6 +36,9 @@ import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useChatModelOverrideStore } from '@/stores/chatModelOverride'
 import { useToolsStore } from '@/stores/toolsStore'
 import { useAgentActivityStore } from '@/stores/agentActivity'
+import type { ProjectFocusMode } from '@/stores/workspaceFocus'
+import { parseTaskReceipt, buildReceiptSummaryMarkdown, pathBasename, type TaskReceiptInfo } from '@/utils/taskReceipt'
+import TaskReceiptActions from '@/components/TaskReceiptActions.vue'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { useSessionDrafts } from '@/composables/useSessionDrafts'
 import {
@@ -835,14 +838,8 @@ function syncContextSlot() {
 
   const existing = wrap.querySelector('.agent-context-slot') as HTMLElement | null
 
-  // 不该显示（没打开文档 / 用户点了 ✕）：把锚点摘干净，别在输入框里留一行空白
-  if (!showContextCard.value) {
-    if (!existing) return
-    contextSlot.value = null          // 先让 Teleport 卸载卡片
-    nextTick(() => existing.remove()) // 再摘锚点（等 Vue 把卡片节点收走）
-    return
-  }
-
+  // 锚点常驻（复审 C1）：即使没有「当前打开的文档」卡，也要在这一行并列显示
+  // 「项目 B ×」和「文件空间 未指定」，让项目上下文与文件空间的区别一眼可见、可关可换。
   let slot = contextSlot.value && wrap.contains(contextSlot.value) ? contextSlot.value : existing
   if (!slot) {
     slot = document.createElement('div')
@@ -969,6 +966,137 @@ function syncContinueSlot() {
 function syncChatSlots() {
   syncContextSlot()
   syncContinueSlot()
+  syncReceiptSlots()
+}
+
+// ── C1 输入框旁的项目上下文 chip（跟随看板 / 固定到本会话 / 不指定） ──
+const workspaceFocusStore = useWorkspaceFocusStore()
+const sessionFocusKey = computed(() => currentSessionId.value || '__draft__')
+const projectFocusMode = computed(() => workspaceFocusStore.getMode(sessionFocusKey.value))
+const effectiveWorkspaceFocus = computed(() => workspaceFocusStore.effectiveFor(sessionFocusKey.value))
+const projectMenuOpen = ref(false)
+
+const boardFocusPath = computed(() => workspaceFocusStore.project?.path || '')
+const boardFocusName = computed(() => workspaceFocusStore.project?.name || (boardFocusPath.value ? pathBasename(boardFocusPath.value) : ''))
+const projectFocusDisplayName = computed(() => {
+  // 三种「没项目」要分清：会话里显式关掉 → 不指定项目；跟随看板但看板没选中 → 未选项目
+  if (projectFocusMode.value === 'none') return $t('@AGENT:不指定项目')
+  const f = effectiveWorkspaceFocus.value
+  if (!f?.path) return $t('@AGENT:未选项目')
+  return f.name || pathBasename(f.path)
+})
+const fileSpaceDisplayLabel = computed(() => {
+  const v = currentFileSpace.value
+  if (!v) return $t('@WORKBENCH:未指定')
+  return fileSpaces.value?.find(p => p.value === v)?.label || v
+})
+function setProjectFocusMode(mode: ProjectFocusMode) {
+  projectMenuOpen.value = false
+  if (mode === 'pinned') {
+    const p = effectiveWorkspaceFocus.value || workspaceFocusStore.project
+    workspaceFocusStore.setMode(sessionFocusKey.value, 'pinned', p ? { path: p.path, name: p.name } : null)
+    return
+  }
+  workspaceFocusStore.setMode(sessionFocusKey.value, mode)
+}
+
+// ── C2 任务回执：模型读服务端原始全文，前端只显示摘要 + 状态卡按钮 ──
+const receiptById = computed<Map<string, TaskReceiptInfo>>(() => {
+  const map = new Map<string, TaskReceiptInfo>()
+  for (const m of displayMessages.value) {
+    if (m.role !== 'user' || !m.content || m.content.charCodeAt(0) !== 0x3010) continue
+    const r = parseTaskReceipt(m.content)
+    if (r) map.set(m.id, r)
+  }
+  return map
+})
+const receiptTaskProjects = ref<Record<string, string>>({})
+let receiptTasksLoaded = false
+const receiptProjectsLoading = ref(false)
+async function ensureReceiptTaskProjects() {
+  if (receiptTasksLoaded || receiptProjectsLoading.value || receiptById.value.size === 0) return
+  receiptProjectsLoading.value = true
+  try {
+    const res = await fetch('/api/workbench/tasks', { cache: 'no-store' }).then(r => r.json()).catch(() => null)
+    const list = Array.isArray(res?.tasks) ? res.tasks : (Array.isArray(res) ? res : [])
+    const map: Record<string, string> = {}
+    for (const t of list) if (t?.id && t?.projectPath) map[String(t.id)] = String(t.projectPath)
+    receiptTaskProjects.value = map
+    receiptTasksLoaded = true
+  } finally {
+    receiptProjectsLoading.value = false
+  }
+}
+watch(receiptById, (m) => { if (m.size) void ensureReceiptTaskProjects() }, { immediate: true })
+
+const chatMessages = computed(() => {
+  const map = receiptById.value
+  if (!map.size) return displayMessages.value
+  let changed = false
+  const out = displayMessages.value.map(m => {
+    const r = map.get(m.id)
+    if (!r) return m
+    const projPath = receiptTaskProjects.value[r.taskId] || ''
+    const summary = buildReceiptSummaryMarkdown(r, projPath ? pathBasename(projPath) : '')
+    if (m.content === summary) return m
+    changed = true
+    return { ...m, content: summary }
+  })
+  return changed ? out : displayMessages.value
+})
+
+const receiptSlots = ref<Array<{ id: string; el: HTMLElement; receipt: TaskReceiptInfo }>>([])
+function syncReceiptSlots() {
+  const host = chatHostRef.value
+  const map = receiptById.value
+  if (!host || !map.size) {
+    if (receiptSlots.value.length) receiptSlots.value = []
+    host?.querySelectorAll('[data-receipt-slot-for]').forEach(el => el.remove())
+    return
+  }
+  const keep: Array<{ id: string; el: HTMLElement; receipt: TaskReceiptInfo }> = []
+  const rows = Array.from(host.querySelectorAll('[data-msg-id]')) as HTMLElement[]
+  for (const [msgId, receipt] of map) {
+    const row = rows.find(el => el.getAttribute('data-msg-id') === msgId)
+    if (!row || !row.parentElement) continue
+    const parent = row.parentElement
+    const next = row.nextElementSibling as HTMLElement | null
+    let anchor: HTMLElement | null = next
+      && next.classList?.contains('wb-receipt-slot')
+      && next.getAttribute('data-receipt-slot-for') === msgId ? next : null
+    if (!anchor) {
+      anchor = (host.querySelector(`[data-receipt-slot-for="${msgId.replace(/"/g, '')}"]`) as HTMLElement | null)
+      if (!anchor) {
+        anchor = document.createElement('div')
+        anchor.className = 'wb-receipt-slot'
+        anchor.setAttribute('data-receipt-slot-for', msgId)
+      }
+    }
+    if (row.nextSibling !== anchor) parent.insertBefore(anchor, row.nextSibling)
+    keep.push({ id: msgId, el: anchor, receipt })
+  }
+  for (const old of receiptSlots.value) {
+    if (!keep.some(k => k.id === old.id)) old.el.remove()
+  }
+  host.querySelectorAll('[data-receipt-slot-for]').forEach(el => {
+    const rid = (el as HTMLElement).getAttribute('data-receipt-slot-for') || ''
+    if (!map.has(rid)) el.remove()
+  })
+  // 没变化就别换数组：syncReceiptSlots 挂在 MutationObserver 上，每次赋新数组都会让
+  // <Teleport v-for> 重渲染一次，白跑还可能自激（DOM 变动 → 观察器 → 再赋值）。
+  const same = receiptSlots.value.length === keep.length
+    && keep.every((k, i) => receiptSlots.value[i]?.id === k.id
+      && receiptSlots.value[i]?.el === k.el
+      && receiptSlots.value[i]?.receipt === k.receipt)
+  if (!same) receiptSlots.value = keep
+}
+watch(chatMessages, () => { nextTick(syncReceiptSlots) })
+
+function onReceiptOpenTask(taskId: string) {
+  if (!taskId) return
+  window.dispatchEvent(new CustomEvent('zen-gitsync:open-workbench-task', {
+    detail: { taskId, projectPath: receiptTaskProjects.value[taskId] || '' }
+  }))
 }
 
 /** 上下文卡锚点住在输入框里、继续上次锚点住在欢迎页里，盯着宿主 DOM：库增删节点时锚点跟着归位 */
@@ -1138,16 +1266,11 @@ async function onSend(payload: { text: string; files: any[] }) {
   sessionDrafts.clearCurrent()
   const openFilePath = contextDismissed.value ? undefined : (props.contextFilePath || undefined)
   const docNote = contextDismissed.value ? undefined : (props.contextNote || undefined)
-  const workspaceFocus = useWorkspaceFocusStore()
   const ctx = {
     ...(openFilePath ? { openFilePath } : {}),
     ...(docNote ? { docNote } : {}),
-    // 看板左栏此刻选中的项目：用户说"这个项目 / 这儿"时模型要对得上号。
-    // 主 Agent 控制台的会话 cwd 是进程启动目录，跟左栏点谁无关（见 stores/workspaceFocus.ts）。
-    // 没选中（"全部项目"）时整条不出现 —— 其它入口的请求体保持原样。
-    ...(workspaceFocus.forRequest ? { workspaceFocus: workspaceFocus.forRequest } : {}),
-    ...(openFilePath ? { openFilePath } : {}),
-    ...(docNote ? { docNote } : {}),
+    // 工作台项目上下文按本会话选择（跟随看板 / 固定 / 不指定）：输入框旁 chip 同步显示与开关（复审 C1）。
+    ...(effectiveWorkspaceFocus.value ? { workspaceFocus: effectiveWorkspaceFocus.value } : {}),
     // 本会话选定的文件空间（空串 = 不设定，由 Agent 自行查找）：随这一轮带给服务端
     fileSpace: currentFileSpace.value,
     // 派活能力：内置 g ai 走内置工具 dispatch_task；外部 CLI 引擎通过 g mcp call
@@ -1610,7 +1733,7 @@ defineExpose({
               <ChatContainer
                 v-else
                 ref="chatContainerRef"
-                :messages="displayMessages"
+                :messages="chatMessages"
                 :preset-questions="presetQuestions"
                 :preset-loading="presetLoading"
                 :preset-loading-text="presetLoadingText"
@@ -1687,6 +1810,51 @@ defineExpose({
                 </svg>
               </button>
             </div>
+
+            <!-- 项目上下文 chip：与「文件空间」并列，显示当前会带上的项目，可 × 掉或换来源（复审 C1） -->
+            <div class="agent-project-focus-chip" :class="{ 'is-none': projectFocusMode === 'none' }" @keydown.esc="projectMenuOpen = false">
+              <span class="agent-project-focus-chip__label">{{ $t('@AGENT:项目上下文') }}</span>
+              <button
+                type="button"
+                class="agent-project-focus-chip__name"
+                :title="$t('@AGENT:点击切换项目上下文来源（跟随看板 / 固定 / 不指定）')"
+                @click="projectMenuOpen = !projectMenuOpen"
+              >{{ projectFocusDisplayName }}</button>
+              <button
+                v-if="projectFocusMode !== 'none' && effectiveWorkspaceFocus?.path"
+                type="button"
+                class="agent-project-focus-chip__close"
+                :title="$t('@AGENT:本次对话不带工作台项目上下文')"
+                :aria-label="$t('@AGENT:不带项目上下文')"
+                @click="setProjectFocusMode('none')"
+              >×</button>
+              <div v-if="projectMenuOpen" class="agent-project-focus-menu">
+                <button
+                  type="button"
+                  :class="{ active: projectFocusMode === 'follow' }"
+                  @click="setProjectFocusMode('follow')"
+                >{{ $t('@AGENT:跟随看板') }}（{{ boardFocusName || $t('@AGENT:未选项目') }}）</button>
+                <button
+                  type="button"
+                  :class="{ active: projectFocusMode === 'none' }"
+                  @click="setProjectFocusMode('none')"
+                >{{ $t('@AGENT:不指定项目') }}</button>
+                <button
+                  v-if="effectiveWorkspaceFocus?.path"
+                  type="button"
+                  :class="{ active: projectFocusMode === 'pinned' }"
+                  @click="setProjectFocusMode('pinned')"
+                >{{ $t('@AGENT:固定到当前项目') }}（{{ projectFocusDisplayName }}）</button>
+              </div>
+            </div>
+            <span class="agent-file-space-chip" :title="currentFileSpace || $t('@WORKBENCH:未指定')">
+              {{ $t('@AGENT:文件空间') }} {{ fileSpaceDisplayLabel }}
+            </span>
+          </Teleport>
+
+          <!-- 任务回执摘要下方的操作条（打开任务 / 查看输出 / 复制任务 ID），锚点贴在对应回执消息后（复审 C2） -->
+          <Teleport v-for="item in receiptSlots" :key="item.id" :to="item.el">
+            <TaskReceiptActions :receipt="item.receipt" @open-task="onReceiptOpenTask" />
           </Teleport>
 
           <!--
@@ -2436,6 +2604,82 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
 }
 .agent-chat-host :deep(.acu-input-attachments) > .agent-context-slot {
   display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 项目上下文 chip 与文件空间标签：整块浅底色、无描边（复审 C1） */
+.agent-project-focus-chip,
+.agent-file-space-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--color-fill-secondary, rgba(0, 0, 0, 0.05));
+  color: var(--text-secondary, #606266);
+}
+.agent-project-focus-chip {
+  position: relative;
+}
+.agent-project-focus-chip.is-none {
+  opacity: 0.8;
+}
+.agent-project-focus-chip__label {
+  color: var(--text-tertiary, #909399);
+}
+.agent-project-focus-chip__name {
+  border: none;
+  background: transparent;
+  padding: 0 2px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-primary, #303133);
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-project-focus-chip__close {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-tertiary, #909399);
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.agent-project-focus-chip__close:hover {
+  color: var(--text-primary, #303133);
+}
+.agent-project-focus-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 200px;
+  padding: 4px;
+  background: var(--bg-container, #fff);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+  border-radius: var(--radius-sm, 4px);
+  display: flex;
+  flex-direction: column;
+}
+.agent-project-focus-menu button {
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 6px 8px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-primary, #303133);
+}
+.agent-project-focus-menu button:hover,
+.agent-project-focus-menu button.active {
+  background: var(--color-fill-secondary, rgba(0, 0, 0, 0.06));
 }
 
 /* 卡片本体：逐项对齐库的 .acu-input-att-file（库的规则带 [data-v-...] 作用域，

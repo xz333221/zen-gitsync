@@ -13,7 +13,10 @@
 // limitations under the License.
 //
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
+
+/** 项目上下文模式：follow = 跟随工作台看板选中项；none = 不带工作台项目上下文；pinned = 固定到本会话选定的项目 */
+export type ProjectFocusMode = 'follow' | 'none' | 'pinned'
 
 /**
  * 「编排台左栏此刻选中的是哪一项」—— 只在一个页面会话内有效，不落盘。
@@ -48,5 +51,29 @@ export const useWorkspaceFocusStore = defineStore('workspaceFocus', () => {
     ? { path: project.value.path, name: project.value.name }
     : undefined))
 
-  return { project, forRequest, set, clear }
+  // 按会话记用户选择的项目上下文模式（复审 C1）：跟随看板 / 不指定 / 固定到本会话。
+  // 工作台看板在 KeepAlive 里切走也不会卸载，project 会留着上次选的 B —— 有了 mode 和输入框旁的
+  // 可见 chip，用户既能看清「这次带着项目 B」，也能一键点 × 或固定成别的项目。
+  const modes = reactive<Record<string, ProjectFocusMode>>({})
+  const pinned = reactive<Record<string, { path: string; name: string }>>({})
+
+  function getMode(sessionKey: string): ProjectFocusMode {
+    return modes[sessionKey] || 'follow'
+  }
+
+  function setMode(sessionKey: string, mode: ProjectFocusMode, pin?: { path: string; name: string } | null) {
+    modes[sessionKey] = mode
+    if (mode === 'pinned' && pin?.path?.trim()) {
+      pinned[sessionKey] = { path: pin.path.trim(), name: (pin.name || '').trim() }
+    }
+  }
+
+  function effectiveFor(sessionKey: string): { path: string; name: string } | undefined {
+    const mode = getMode(sessionKey)
+    if (mode === 'none') return undefined
+    if (mode === 'pinned' && pinned[sessionKey]?.path) return { ...pinned[sessionKey] }
+    return forRequest.value
+  }
+
+  return { project, forRequest, set, clear, getMode, setMode, effectiveFor }
 })

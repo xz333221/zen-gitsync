@@ -1161,8 +1161,9 @@ describe('AgentView 会话来源筛选条', () => {
     const filter = w.find('.agent-sidebar .agent-source-filter')
     expect(filter.exists()).toBe(true)
     const btns = filter.findAll('button.agent-source-filter__btn')
-    expect(btns).toHaveLength(4)
-    expect(btns.map(b => b.text())).toEqual(['@AGENT:全部', '@AGENT:本机', '@AGENT:跨机器', '@AGENT:飞书'])
+    // 4 个来源分段 + 第 5 个「生成中」（复审 A5 加的只看正在生成的会话开关）
+    expect(btns).toHaveLength(5)
+    expect(btns.map(b => b.text())).toEqual(['@AGENT:全部', '@AGENT:本机', '@AGENT:跨机器', '@AGENT:飞书', '@AGENT:生成中'])
     expect(btns[0].classes()).toContain('active')
 
     const list = () => w.find('.agent-sidebar').findComponent({ name: 'ConversationList' })
@@ -1183,6 +1184,13 @@ describe('AgentView 会话来源筛选条', () => {
     expect(list().props('items').map((i: any) => i.id)).toEqual(['s1'])
 
     await btns[0].trigger('click')
+    expect(list().props('items')).toHaveLength(4)
+
+    // 「生成中」开关：没有会话在生成时列表清空，再点一次恢复
+    await btns[4].trigger('click')
+    expect(btns[4].classes()).toContain('active')
+    expect(list().props('items')).toHaveLength(0)
+    await btns[4].trigger('click')
     expect(list().props('items')).toHaveLength(4)
   })
 
@@ -1218,7 +1226,8 @@ describe('AgentView 会话来源筛选条', () => {
     expect(w.find('.agent-list-page').exists()).toBe(true)
 
     const btns = w.findAll('.agent-list-page .agent-source-filter__btn')
-    expect(btns).toHaveLength(4)
+    // 4 个来源分段 + 「生成中」开关
+    expect(btns).toHaveLength(5)
     await btns[2].trigger('click') // 跨机器
     const items = w.find('.agent-list-page').findComponent({ name: 'ConversationList' }).props('items') as any[]
     expect(items.map(i => i.id)).toEqual(['peer-1', 'peer-2'])

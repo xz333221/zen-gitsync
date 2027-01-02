@@ -642,8 +642,20 @@ function handleOpenFileInEditor(e: Event) {
   }, 500)
 }
 window.addEventListener('zen-gitsync:open-file-in-editor', handleOpenFileInEditor)
+
+// 任务回执卡上的「打开任务」（复审 C2）：AgentView 派发事件 → 切到工作台视图，
+// 并把「打开哪条任务」交给 workbenchStatus store（WorkbenchView 是 KeepAlive 常驻的，
+// 由它自己 watch pendingOpenTask 去 openTaskFromBoard；这里只负责切视图）。
+function handleOpenWorkbenchTask(e: Event) {
+  const detail = (e as CustomEvent<{ taskId?: string; projectPath?: string }>).detail
+  if (!detail?.taskId) return
+  wbStatus.requestOpenTask(detail.taskId, detail.projectPath || '')
+  activeView.value = 'workbench'
+}
+window.addEventListener('zen-gitsync:open-workbench-task', handleOpenWorkbenchTask)
 onBeforeUnmount(() => {
   window.removeEventListener('zen-gitsync:open-file-in-editor', handleOpenFileInEditor)
+  window.removeEventListener('zen-gitsync:open-workbench-task', handleOpenWorkbenchTask)
 })
 
 // 用户设置对话框

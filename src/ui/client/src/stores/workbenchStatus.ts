@@ -59,6 +59,27 @@ export const useWorkbenchStatusStore = defineStore('workbenchStatus', () => {
 
   const hasDoneUnseen = computed(() => doneUnseenCount.value > 0)
 
+  // ── 「从别处跳到工作台某条任务」（2027-01-01，复审 C2 回执按钮「打开任务」）──
+  //
+  // g ai 对话里的任务回执卡点了「打开任务」：AgentView 派发 window 事件 → App.vue 切到
+  // 工作台视图并把请求写在这里 → WorkbenchView（KeepAlive 常驻）看到 nonce 变化就
+  // openTaskFromBoard 打开那条任务。nonce 递增是为了「同一条任务连点两次」也能再触发。
+  const pendingOpenTask = ref<{ taskId: string; projectPath: string; nonce: number } | null>(null)
+  let openTaskNonce = 0
+
+  function requestOpenTask(taskId: string, projectPath = '') {
+    const id = String(taskId || '').trim()
+    if (!id) return
+    openTaskNonce += 1
+    pendingOpenTask.value = { taskId: id, projectPath: String(projectPath || ''), nonce: openTaskNonce }
+  }
+
+  function clearPendingOpenTask(nonce?: number) {
+    if (!pendingOpenTask.value) return
+    if (nonce !== undefined && pendingOpenTask.value.nonce !== nonce) return
+    pendingOpenTask.value = null
+  }
+
   return {
     runningCount,
     hasRunning,
@@ -67,5 +88,8 @@ export const useWorkbenchStatusStore = defineStore('workbenchStatus', () => {
     hasDoneUnseen,
     markDoneUnseen,
     clearDoneUnseen,
+    pendingOpenTask,
+    requestOpenTask,
+    clearPendingOpenTask,
   }
 })

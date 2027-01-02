@@ -27,8 +27,10 @@ import { avatarForExecutor } from '@/utils/agentAvatar'
 import { MESSAGE_RAIL_CONFIG, agentFileChangeLabels, agentQueueLabels } from '@/utils/agentConversations'
 import { useConfigStore } from '@/stores/configStore'
 import { useToolsStore } from '@/stores/toolsStore'
+import { useWorkbenchStatusStore } from '@/stores/workbenchStatus'
 const configStore = useConfigStore()
 const toolsStore = useToolsStore()
+const wbStatusStore = useWorkbenchStatusStore()
 import ExecutionLogManager from '@components/ExecutionLogManager.vue'
 import { canonicalProjectPath } from '@/utils/path'
 import { relativeTimeFromIso } from '@/utils/relativeTime'
@@ -913,8 +915,23 @@ async function persistTask(showSuccess: boolean): Promise<boolean> {
 
 // ── 执行（其余执行函数来自 useWorkbenchExecution） ──
 
+/**
+ * g ai 对话里的任务回执卡点「打开任务」（复审 C2）：App.vue 已把 activeView 切到 workbench，
+ * 并把 { taskId, projectPath } 写进 workbenchStatus.pendingOpenTask。
+ * 这里取走请求 → openTaskFromBoard（重拉任务列表 + 选中 + 顶起编辑器）。
+ * nonce 递增，同一条任务连点两次也能再次触发；取走即清，避免之后切回工作台又弹一次。
+ */
+async function applyPendingOpenTask() {
+  const req = wbStatusStore.pendingOpenTask
+  if (!req) return
+  wbStatusStore.clearPendingOpenTask(req.nonce)
+  await openTaskFromBoard({ taskId: req.taskId, projectPath: req.projectPath })
+}
+watch(() => wbStatusStore.pendingOpenTask?.nonce, () => { void applyPendingOpenTask() })
+
 onMounted(async () => {
   await Promise.all([loadTasks(), loadCurrentProject(), loadJobs()])
+  await applyPendingOpenTask()
   // 首次加载清理遗留的空白草稿（只认 draft 标记，避免误删已有但被清空的任务）
   await pruneBlankTasks()
   connectSSE()

@@ -2380,6 +2380,7 @@ export function useAgentChat() {
       ...(run.lastSendOptions?.dirStatus?.length ? { dirStatus: run.lastSendOptions.dirStatus } : {}),
       ...(run.lastSendOptions?.dirSummary ? { dirSummary: run.lastSendOptions.dirSummary } : {}),
       ...(run.lastSendOptions?.fileSpace !== undefined ? { fileSpace: run.lastSendOptions.fileSpace } : {}),
+      ...(run.lastSendOptions?.workspaceFocus?.path ? { workspaceFocus: run.lastSendOptions.workspaceFocus } : {}),
       ...(run.lastSendOptions?.allowDispatch
         ? {
           allowDispatch: true,

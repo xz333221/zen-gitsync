@@ -183,10 +183,12 @@ test('buildWakeMessage：cancelled 带取消提示、error 带错误信息、输
   assert.ok(!withOutput.includes('a'.repeat(150)), '只给尾部');
 });
 
-test('formatDurationMs：秒 / 分秒 / 整分', () => {
+test('formatDurationMs：秒 / 分秒 / 整分（浮点毫秒先取整秒再拆，不出小数尾巴）', () => {
   assert.equal(formatDurationMs(45_000), '45秒');
   assert.equal(formatDurationMs(210_000), '3分30秒');
   assert.equal(formatDurationMs(180_000), '3分');
+  assert.equal(formatDurationMs(637_209), '10分37秒');
+  assert.equal(formatDurationMs(637_208.9999), '10分37秒');
 });
 
 test('唤醒轮有硬上限（无人值守必须兜底）', () => {
