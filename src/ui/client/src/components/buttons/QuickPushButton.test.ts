@@ -128,4 +128,54 @@ describe('QuickPushButton.vue', () => {
     const withChanges = mountBtn({ hasUserCommitMessage: true })
     expect(withChanges.find('.one-push-desc').text()).toBe('@2E184:暂存 + 提交 + 推送')
   })
+
+  test('QP-10: 选择模式未勾选时直接调用 triggerQuickPush 也停止，不回退到全量提交', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts' }]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set()
+    mockGitStore.selectedUnstagedPaths = []
+    const w = mountBtn({ hasUserCommitMessage: true, finalCommitMessage: 'feat: x' })
+    expect((w.vm as any).canTriggerQuickPush).toBe(false)
+    await (w.vm as any).triggerQuickPush()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.stageSelectedAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
+  })
+
+  test('QP-11: 选择模式所选文件全被锁定 → 直接调用 triggerQuickPush 也停止', async () => {
+    mockGitStore.fileList = [{ path: 'locked.ts' }]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set(['locked.ts'])
+    mockGitStore.selectedUnstagedPaths = []
+    const w = mountBtn({ hasUserCommitMessage: true, finalCommitMessage: 'feat: x' })
+    expect((w.vm as any).canTriggerQuickPush).toBe(false)
+    await (w.vm as any).triggerQuickPush()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
+  })
+
+  test('QP-12: 选择模式有可暂存勾选 → 只走 stageSelectedAndCommit，不走全量 addAndCommit', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts' }]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set(['a.ts'])
+    mockGitStore.selectedUnstagedPaths = ['a.ts']
+    const w = mountBtn({ hasUserCommitMessage: true, finalCommitMessage: 'feat: x' })
+    expect((w.vm as any).canTriggerQuickPush).toBe(true)
+    await (w.vm as any).triggerQuickPush()
+    expect(mockGitStore.stageSelectedAndCommit).toHaveBeenCalledTimes(1)
+    expect(mockGitStore.stageSelectedAndCommit).toHaveBeenCalledWith('feat: x', false)
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).toHaveBeenCalledTimes(1)
+  })
+
+  test('QP-13: 操作进行中 canTriggerQuickPush=false，triggerQuickPush/点击都不触发', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts' }]
+    mockGitStore.isCommiting = true
+    const w = mountBtn({ hasUserCommitMessage: true, finalCommitMessage: 'feat: x' })
+    expect((w.vm as any).canTriggerQuickPush).toBe(false)
+    await (w.vm as any).triggerQuickPush()
+    await w.find('button').trigger('click')
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
+  })
 })

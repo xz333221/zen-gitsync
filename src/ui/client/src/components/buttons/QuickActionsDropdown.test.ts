@@ -135,4 +135,12 @@ describe('QuickActionsDropdown.vue', () => {
     await (w.vm as any).triggerQuickPush()
     expect(mockGitStore.pushToRemoteWithProgress).toHaveBeenCalled()
   })
+
+  test('QA-05: canTriggerQuickPush 透出引擎判定；禁用时 triggerQuickPush 不执行', async () => {
+    const w = await mountDd()
+    expect((w.vm as any).canTriggerQuickPush).toBe(false)
+    await (w.vm as any).triggerQuickPush()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
+  })
 })

@@ -28,6 +28,7 @@ import TemplateManager from "@components/TemplateManager.vue";
 import GitCommandPreview from "@components/GitCommandPreview.vue";
 import GitActionButtons from "@/components/GitActionButtons.vue";
 import IconButton from "@components/IconButton.vue";
+import { isQuickPushDisabled } from "@/components/buttons/QuickPushButton.vue";
 
 // AI 生成提交信息
 const aiGenerating = ref(false);
@@ -249,6 +250,35 @@ const hasUserCommitMessage = computed(() => {
   }
 });
 
+// 与 QuickPushButton 共用的「一键推送可执行」判定（含选择模式无勾选/全锁定拦截，
+// 不允许回退到全量提交/推送）
+const quickPushHasAnyChanges = computed(() =>
+  gitStore.fileList.some((file) => !isFilePathLocked(file.path, configStore.lockedFiles))
+);
+const quickPushHasSelectedToStage = computed(() =>
+  gitStore.isSelectionMode
+  && (gitStore.selectedFiles?.size ?? 0) > 0
+  && (gitStore.selectedUnstagedPaths?.length ?? 0) > 0
+);
+const quickPushIsPushOnly = computed(() =>
+  !gitStore.isSelectionMode && !quickPushHasAnyChanges.value && (gitStore.branchAhead ?? 0) > 0
+);
+const quickPushLoading = computed(() =>
+  !!(gitStore.isAddingFiles || gitStore.isCommiting || gitStore.isPushing)
+);
+const canTriggerQuickPush = computed(() =>
+  !quickPushLoading.value
+  && !isQuickPushDisabled({
+    hasConflictedFiles: !!gitStore.hasConflictedFiles,
+    hasUpstream: !!gitStore.hasUpstream,
+    isSelectionMode: !!gitStore.isSelectionMode,
+    hasSelectedToStage: quickPushHasSelectedToStage.value,
+    isPushOnly: quickPushIsPushOnly.value,
+    hasAnyChanges: quickPushHasAnyChanges.value,
+    hasUserCommitMessage: hasUserCommitMessage.value,
+  })
+);
+
 // 提交按钮禁用状态（与 QuickCommitButton 保持一致）
 const isCommitDisabled = computed(() => {
   if (gitStore.hasConflictedFiles) return true;
@@ -401,39 +431,44 @@ async function handleEnterKey(event: KeyboardEvent) {
     return;
   }
 
-  // 检查是否有有效的提交信息
-  if (!hasUserCommitMessage.value) {
+  // 输入法组字中（isComposing / keyCode 229）的 Enter 属于选词确认，跳过
+  if (event.isComposing || event.keyCode === 229) {
     return;
   }
 
-  // 添加与一键推送按钮相同的禁用逻辑判断
-  // 检查是否有任何变更
-  const hasAnyChangesValue = gitStore.fileList.some(
-    (file) => !isFilePathLocked(file.path, configStore.lockedFiles)
-  );
-  const hasConflicts = gitStore.hasConflictedFiles;
-
-  // 回车只负责「有东西要提交」时的暂存→提交→推送；
-  // 纯推送（本地已提交、只差推送）不在这里兜底 —— 那一步交给「一键推送所有」按钮，
-  // 免得在空表单里回车就静默把已有提交推出去
-  if (
-    !hasAnyChangesValue ||
-    !hasUserCommitMessage.value ||
-    !gitStore.hasUpstream ||
-    hasConflicts
-  ) {
+  // 长按重复不重复触发
+  if (event.repeat) {
     return;
   }
 
-  // 只在按下 Enter 键时处理（不包括 Shift+Enter）
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault(); // 阻止默认的换行行为
+  // 只在按下 Enter 键时处理（不包括 Shift+Enter）；额外支持 Ctrl/Cmd+Enter 显式触发
+  if (event.key !== "Enter" || event.shiftKey) {
+    return;
+  }
+  const isPlainEnter = !event.ctrlKey && !event.metaKey && !event.altKey;
+  const isCtrlOrMetaEnter = (event.ctrlKey || event.metaKey) && !event.altKey;
+  if (!isPlainEnter && !isCtrlOrMetaEnter) {
+    return;
+  }
 
-    try {
-      await gitActionButtonsRef.value?.triggerQuickPush();
-    } catch (error) {
-      console.error("回车自动一键提交失败:", error);
-    }
+  // 与旧行为一致：普通模式回车只负责「有本地变更要提交」的暂存→提交→推送；
+  // 纯推送（本地已提交、只差推送）交给按钮，不静默推出已有提交
+  if (!gitStore.isSelectionMode && !quickPushHasAnyChanges.value) {
+    return;
+  }
+
+  // 与点击共用同一套执行前检查：操作进行中、按钮禁用（含选择模式无勾选/全锁定）
+  // 一律不触发，也不拦截默认换行
+  if (!canTriggerQuickPush.value) {
+    return;
+  }
+
+  event.preventDefault(); // 阻止默认的换行行为
+
+  try {
+    await gitActionButtonsRef.value?.triggerQuickPush();
+  } catch (error) {
+    console.error("回车自动一键提交失败:", error);
   }
 }
 

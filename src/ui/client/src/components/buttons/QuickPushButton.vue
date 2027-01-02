@@ -13,6 +13,28 @@
   ~ See the License for the specific language governing permissions and
   ~ limitations under the License.
   -->
+<script lang="ts">
+// 「一键推送」是否禁用的唯一判定：按钮状态、点击入口、表单回车快捷键共用，
+// 避免两处判断漂移（尤其选择模式无可处理文件时必须停下，不能回退到全量提交）。
+export interface QuickPushGate {
+  hasConflictedFiles: boolean;
+  hasUpstream: boolean;
+  isSelectionMode: boolean;
+  hasSelectedToStage: boolean;
+  isPushOnly: boolean;
+  hasAnyChanges: boolean;
+  hasUserCommitMessage: boolean;
+}
+
+export function isQuickPushDisabled(gate: QuickPushGate): boolean {
+  if (gate.hasConflictedFiles) return true;
+  if (!gate.hasUpstream) return true;
+  if (gate.isSelectionMode) return !gate.hasSelectedToStage || !gate.hasUserCommitMessage;
+  if (gate.isPushOnly) return false;
+  return !gate.hasAnyChanges || !gate.hasUserCommitMessage;
+}
+</script>
+
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { ElTooltip, ElMessage } from "element-plus";
@@ -60,8 +82,9 @@ const hasAnyChanges = computed(() => {
 
 // 选择模式下是否有可暂存/提交的勾选文件
 const hasSelectedToStage = computed(() => {
-  return gitStore.isSelectionMode && gitStore.selectedFiles.size > 0
-    && gitStore.selectedUnstagedPaths.length > 0
+  return gitStore.isSelectionMode
+    && (gitStore.selectedFiles?.size ?? 0) > 0
+    && (gitStore.selectedUnstagedPaths?.length ?? 0) > 0
 });
 
 // 纯推送：本地没有待提交的改动，只有领先远程的提交。
@@ -75,34 +98,23 @@ const isPushOnly = computed(() => {
 });
 
 // 计算最终的禁用状态
-const isDisabled = computed(() => {
-  // 如果有冲突文件，禁用一键推送按钮
-  if (gitStore.hasConflictedFiles) {
-    return true;
-  }
-
-  if (!gitStore.hasUpstream) {
-    return true;
-  }
-
-  // 选择模式：要求所选文件有可暂存内容
-  if (gitStore.isSelectionMode) {
-    return !hasSelectedToStage.value || !props.hasUserCommitMessage;
-  }
-
-  // 纯推送不需要提交信息（这条路径不提交任何东西）
-  if (isPushOnly.value) {
-    return false;
-  }
-
-  // 没有本地变更、也没有领先提交 → 无事可做
-  return !hasAnyChanges.value || !props.hasUserCommitMessage;
-});
+const isDisabled = computed(() => isQuickPushDisabled({
+  hasConflictedFiles: gitStore.hasConflictedFiles,
+  hasUpstream: gitStore.hasUpstream,
+  isSelectionMode: gitStore.isSelectionMode,
+  hasSelectedToStage: hasSelectedToStage.value,
+  isPushOnly: isPushOnly.value,
+  hasAnyChanges: hasAnyChanges.value,
+  hasUserCommitMessage: props.hasUserCommitMessage,
+}));
 
 // 计算最终的加载状态
 const isLoading = computed(() => {
   return gitStore.isAddingFiles || gitStore.isCommiting || gitStore.isPushing;
 });
+
+// 点击和键盘共用的执行前检查：按钮禁用或操作进行中都不允许触发
+const canTriggerQuickPush = computed(() => !isDisabled.value && !isLoading.value);
 
 // 计算提示文本
 const tooltipText = computed(() => {
@@ -163,10 +175,21 @@ const buttonDesc = computed(() => {
 
 // 一键推送处理函数
 async function handleQuickPush() {
+  // 点击入口与 CommitForm 回车共用 canTriggerQuickPush：
+  // 禁用 / 操作进行中直接停止
+  if (!canTriggerQuickPush.value) {
+    return;
+  }
+  // 选择模式下没有可处理文件（未勾选 / 全被锁定）时停止，
+  // 禁止回退到全量提交/推送（store 的 stageSelectedAndCommitAndPush 会回退）
+  if (gitStore.isSelectionMode && !hasSelectedToStage.value) {
+    return;
+  }
+
   emit("beforePush");
 
   try {
-    const isSelectedMode = gitStore.isSelectionMode && hasSelectedToStage.value;
+    const isSelectedMode = gitStore.isSelectionMode;
 
     // 只有在有本地变更时才执行暂存和提交阶段
     const hasLocalChanges = isSelectedMode
@@ -241,6 +264,7 @@ async function handleQuickPush() {
 // drawer 侧（GitOperationsButton）仍以正常按钮形态在用，别删模板里的按钮。
 defineExpose({
   triggerQuickPush: handleQuickPush,
+  canTriggerQuickPush,
   isDisabled,
   isLoading,
   buttonTitle,

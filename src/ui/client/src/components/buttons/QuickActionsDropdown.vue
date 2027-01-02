@@ -94,14 +94,23 @@ const allDisabled = computed(() => commitDisabled.value && pushDisabled.value)
 // 触发器副标题跟随推送档：纯推送时它自己会说「推送到远程仓库」（QP-09 的口径）
 const triggerDesc = computed(() => quickPushRef.value?.buttonDesc || $t('@2E184:暂存 + 提交 + 推送'))
 
+const canTriggerQuickPush = computed(() => quickPushRef.value?.canTriggerQuickPush ?? false)
+
+function triggerQuickPush() {
+  // 经引擎的 canTriggerQuickPush 统一把关（禁用 / 操作进行中不触发）
+  if (!canTriggerQuickPush.value) return
+  return quickPushRef.value?.triggerQuickPush()
+}
+
 function handleCommand(cmd: string | number | object) {
   if (cmd === 'commit') quickCommitRef.value?.triggerQuickCommit()
-  else if (cmd === 'push') quickPushRef.value?.triggerQuickPush()
+  else if (cmd === 'push') void triggerQuickPush()
 }
 
 // 兼容 GitActionButtons 原来的 expose 链（Enter 键 / AI 提交流程都经 triggerQuickPush）
 defineExpose({
-  triggerQuickPush: () => quickPushRef.value?.triggerQuickPush()
+  triggerQuickPush,
+  canTriggerQuickPush
 })
 </script>
 
