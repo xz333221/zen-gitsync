@@ -23,6 +23,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { useGitStore, DEFAULT_INITIAL_COMMIT_MESSAGE, findGeneratedDirPrefix, buildInitialCommitGitignoreRules } from './gitStore'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 function stubUserInfo(payload: unknown, { fail = false }: { fail?: boolean } = {}) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -623,6 +624,299 @@ describe('buildInitialCommitGitignoreRules', () => {
     }
 
     expect(buildInitialCommitGitignoreRules(scope)).toEqual(buildInitialCommitGitignoreRules(scope))
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 提交范围（选择模式）+ 发布分支（普通提交不自动推送）回归测试
+// ---------------------------------------------------------------------------
+function stubCommitApi(options: {
+  porcelain?: string
+  branchStatus?: any
+  commitSuccess?: boolean
+  pushSuccess?: boolean
+} = {}) {
+  const calls: { url: string; body?: any }[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+    const target = String(url)
+    const body = init?.body ? JSON.parse(init.body) : undefined
+    calls.push({ url: target, body })
+    const json = (payload: unknown) => new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+    if (target.startsWith('/api/add-files')) {
+      return json({ success: true, successCount: body?.filePaths?.length ?? 0 })
+    }
+    if (target.startsWith('/api/add-all')) return json({ success: true })
+    if (target.startsWith('/api/status_porcelain')) return json({ status: options.porcelain ?? '' })
+    if (target.startsWith('/api/commit')) return json({ success: options.commitSuccess !== false })
+    if (target.startsWith('/api/log')) return json({ data: [] })
+    if (target.startsWith('/api/branch-status')) {
+      return json(options.branchStatus ?? { hasUpstream: false, ahead: 0, behind: 0 })
+    }
+    if (target.startsWith('/api/branches')) return json({ branches: [] })
+    if (target.startsWith('/api/git/push-with-upstream')) {
+      return json(options.pushSuccess !== false ? { success: true } : { success: false, error: 'boom' })
+    }
+    if (target.startsWith('/api/push')) return json({ success: true })
+    return json({})
+  }))
+  return { calls }
+}
+
+function collectVNodeText(node: any): string {
+  if (typeof node === 'string') return node
+  if (Array.isArray(node)) return node.map(collectVNodeText).join('')
+  if (node && typeof node === 'object') return collectVNodeText(node.children)
+  return ''
+}
+
+function findVNode(node: any, predicate: (n: any) => boolean): any {
+  if (!node || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findVNode(child, predicate)
+      if (found) return found
+    }
+    return null
+  }
+  if (predicate(node)) return node
+  if (node.children !== undefined) return findVNode(node.children, predicate)
+  return null
+}
+
+describe('gitStore 选择模式提交范围', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.mocked(ElMessageBox.confirm).mockReset()
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as any)
+    ;(ElMessage as any).mockClear?.()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function setupSelection(selection: string[], files: { path: string; type: string }[]) {
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.isSelectionMode = true
+    store.selectedFiles = new Set(selection)
+    store.fileList = files
+    return store
+  }
+
+  test('无额外已暂存内容：直接提交所选路径，不多弹确认', async () => {
+    const { calls } = stubCommitApi()
+    const store = setupSelection(['notes.txt', 'draft.txt'], [
+      { path: 'notes.txt', type: 'modified' },
+      { path: 'draft.txt', type: 'untracked' },
+    ])
+
+    const ok = await store.stageSelectedAndCommit('msg', false)
+
+    expect(ok).toBe(true)
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+    const commit = calls.find(c => c.url.startsWith('/api/commit'))
+    expect(commit?.body.paths.slice().sort()).toEqual(['draft.txt', 'notes.txt'])
+    const addFiles = calls.find(c => c.url.startsWith('/api/add-files'))
+    expect(addFiles?.body.filePaths.slice().sort()).toEqual(['draft.txt', 'notes.txt'])
+  })
+
+  test('存在额外已暂存内容 → 选「仅提交所选」：列出文件且只提交所选', async () => {
+    const { calls } = stubCommitApi()
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as any)
+    const store = setupSelection(['notes.txt'], [
+      { path: 'app.js', type: 'added' },
+      { path: 'notes.txt', type: 'modified' },
+    ])
+
+    const ok = await store.stageSelectedAndCommit('msg', false)
+
+    expect(ok).toBe(true)
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    const [content, , opts] = vi.mocked(ElMessageBox.confirm).mock.calls[0] as any[]
+    expect(collectVNodeText(content)).toContain('app.js')
+    expect(opts.confirmButtonText).toBe('@C298B:仅提交所选 {count} 个')
+    expect(opts.cancelButtonText).toBe('@C298B:包含已暂存，共 {count} 个')
+    const commit = calls.find(c => c.url.startsWith('/api/commit'))
+    expect(commit?.body.paths).toEqual(['notes.txt'])
+  })
+
+  test('存在额外已暂存内容 → 选「包含已暂存」：走全量提交（不带 paths）', async () => {
+    const { calls } = stubCommitApi()
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel' as any)
+    const store = setupSelection(['notes.txt'], [
+      { path: 'app.js', type: 'added' },
+      { path: 'notes.txt', type: 'modified' },
+    ])
+
+    const ok = await store.stageSelectedAndCommit('msg', false)
+
+    expect(ok).toBe(true)
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    const commit = calls.find(c => c.url.startsWith('/api/commit'))
+    expect(commit).toBeTruthy()
+    expect(commit?.body.paths).toBeUndefined()
+  })
+
+  test('关闭确认框 → 中止，不暂存也不提交', async () => {
+    const { calls } = stubCommitApi()
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('close' as any)
+    const store = setupSelection(['notes.txt'], [
+      { path: 'app.js', type: 'added' },
+      { path: 'notes.txt', type: 'modified' },
+    ])
+
+    const ok = await store.stageSelectedAndCommit('msg', false)
+
+    expect(ok).toBe(false)
+    expect(calls.some(c => c.url.startsWith('/api/add-files'))).toBe(false)
+    expect(calls.some(c => c.url.startsWith('/api/commit'))).toBe(false)
+  })
+
+  test('一键推送所中也走范围提交，随后才调用 /api/push', async () => {
+    const { calls } = stubCommitApi()
+    const store = setupSelection(['notes.txt'], [
+      { path: 'app.js', type: 'added' },
+      { path: 'notes.txt', type: 'modified' },
+    ])
+
+    const ok = await store.stageSelectedAndCommitAndPush('msg', false)
+
+    expect(ok).toBe(true)
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    const commit = calls.find(c => c.url.startsWith('/api/commit'))
+    expect(commit?.body.paths).toEqual(['notes.txt'])
+    const pushIndex = calls.findIndex(c => c.url.startsWith('/api/push'))
+    const commitIndex = calls.findIndex(c => c.url.startsWith('/api/commit'))
+    expect(pushIndex).toBeGreaterThan(commitIndex)
+  }, 10000)
+})
+
+describe('gitStore 普通提交不自动推送 / 显式发布分支', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.mocked(ElMessageBox.confirm).mockReset()
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as any)
+    ;(ElMessage as any).mockClear?.()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function remote(name: string) {
+    return {
+      name,
+      fetchUrl: `git@example.com:${name}.git`,
+      pushUrls: [`git@example.com:${name}.git`],
+      hasExplicitPushUrls: false,
+      isPushDefault: false,
+      isUpstream: false,
+    }
+  }
+
+  test('普通提交无上游时只 POST /api/commit，绝不自动 push-with-upstream', async () => {
+    const { calls } = stubCommitApi()
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.currentBranch = 'feat/scope'
+    store.hasUpstream = false
+    store.remotes = [remote('backup')]
+    store.remoteUrl = 'git@example.com:backup.git'
+
+    const ok = await store.commitChanges('local only', false, { autoRefresh: false })
+
+    expect(ok).toBe(true)
+    expect(calls.some(c => c.url.startsWith('/api/commit'))).toBe(true)
+    expect(calls.some(c => c.url.startsWith('/api/git/push-with-upstream'))).toBe(false)
+  })
+
+  test('提交成功提示附带「发布分支」按钮，点击后才用真实远程名发布', async () => {
+    const { calls } = stubCommitApi({
+      branchStatus: { hasUpstream: true, upstreamBranch: 'backup/feat/scope', ahead: 0, behind: 0 },
+    })
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.currentBranch = 'feat/scope'
+    store.hasUpstream = false
+    store.remotes = [remote('backup')]
+    store.remoteUrl = 'git@example.com:backup.git'
+
+    await store.commitChanges('local only', false, { autoRefresh: false })
+
+    const messageCalls = (ElMessage as any).mock.calls.map((c: any[]) => c[0])
+    const withButton = messageCalls.find((m: any) => m?.message && typeof m.message === 'object')
+    expect(withButton).toBeTruthy()
+    const button = findVNode(withButton.message, n => n.type === 'button')
+    expect(button).toBeTruthy()
+    expect(collectVNodeText(button)).toContain('@C298B:发布分支')
+    expect(calls.some(c => c.url.startsWith('/api/git/push-with-upstream'))).toBe(false)
+
+    await button.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    const push = calls.find(c => c.url.startsWith('/api/git/push-with-upstream'))
+    expect(push?.body).toEqual({ branch: 'feat/scope', remote: 'backup' })
+    expect(store.hasUpstream).toBe(true)
+    expect(store.upstreamBranch).toBe('backup/feat/scope')
+  })
+
+  test('resolvePublishRemoteName：单远程用该远程；多远程优先 origin，否则第一个', () => {
+    const store = useGitStore()
+    store.remotes = []
+    store.remoteUrl = ''
+    expect(store.resolvePublishRemoteName()).toBe('')
+    store.remoteUrl = 'git@example.com:x.git'
+    expect(store.resolvePublishRemoteName()).toBe('origin')
+
+    store.remotes = [remote('backup')]
+    expect(store.resolvePublishRemoteName()).toBe('backup')
+
+    store.remotes = [remote('backup'), remote('mirror')]
+    expect(store.resolvePublishRemoteName()).toBe('backup')
+
+    store.remotes = [remote('mirror'), remote('origin')]
+    expect(store.resolvePublishRemoteName()).toBe('origin')
+  })
+
+  test('仅配置非 origin 远程时，publishCurrentBranch 用实际远程名并写对 upstreamBranch', async () => {
+    const { calls } = stubCommitApi({
+      branchStatus: { hasUpstream: true, upstreamBranch: 'backup/feature-x', ahead: 0, behind: 0 },
+    })
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.currentBranch = 'feature-x'
+    store.hasUpstream = false
+    store.remotes = [remote('backup')]
+
+    const ok = await store.publishCurrentBranch()
+
+    expect(ok).toBe(true)
+    const push = calls.find(c => c.url.startsWith('/api/git/push-with-upstream'))
+    expect(push?.body).toEqual({ branch: 'feature-x', remote: 'backup' })
+    expect(store.hasUpstream).toBe(true)
+    expect(store.upstreamBranch).toBe('backup/feature-x')
+  })
+
+  test('初始化向导 createInitialCommit 显式携带发布意图（仅在向导流程自动发布）', async () => {
+    const { calls } = stubCommitApi({
+      porcelain: 'A  index.html',
+      branchStatus: { hasUpstream: true, upstreamBranch: 'backup/main', ahead: 0, behind: 0 },
+    })
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.currentBranch = 'main'
+    store.hasUpstream = false
+    store.remotes = [remote('backup')]
+
+    const result = await store.createInitialCommit()
+
+    expect(result).toBe('committed')
+    const push = calls.find(c => c.url.startsWith('/api/git/push-with-upstream'))
+    expect(push?.body).toEqual({ branch: 'main', remote: 'backup' })
   })
 })
 

@@ -220,7 +220,30 @@ export function registerGitOpsRoutes({
     let lockedGitRoot = null;
 
     try {
-      const { message, hasNewlines, noVerify } = req.body;
+      const { message, hasNewlines, noVerify, paths } = req.body;
+
+      // 可选提交范围：不传（undefined/null）= 全量提交，保持历史行为；
+      // 传了 paths 则只提交这些路径（git commit --only -- <paths>），
+      // 其他已暂存文件原样留在暂存区，未跟踪文件保持未跟踪。
+      let scopedPaths = null;
+      if (paths !== undefined && paths !== null) {
+        if (!Array.isArray(paths) || paths.length === 0) {
+          res.status(400).json({ success: false, error: '提交范围 paths 必须是非空数组' });
+          return;
+        }
+        const normalizedPaths = [];
+        for (const rawPath of paths) {
+          if (typeof rawPath !== 'string') {
+            res.status(400).json({ success: false, error: '提交范围路径必须是字符串' });
+            return;
+          }
+          // 与 git 路径口径统一（Windows 上 UI 可能传反斜杠），并挡住
+          // - 开头（参数注入）、绝对路径与 .. 越界（assertGitPath 抛 HttpError 400）
+          const safePath = assertGitPath(rawPath.replace(/\\/g, '/'), '提交范围路径');
+          if (!normalizedPaths.includes(safePath)) normalizedPaths.push(safePath);
+        }
+        scopedPaths = normalizedPaths;
+      }
 
       // 构建 git commit 命令
       const commitArgs = ['commit'];
@@ -260,59 +283,90 @@ export function registerGitOpsRoutes({
         }
         lockedGitRoot = gitRoot;
 
-        // 获取当前暂存区文件列表
-        const { stdout: stagedOutput } = await execGitCommand(
-          ['diff', '--cached', '--name-only'], { log: false, cwd: gitRoot }
-        );
-        const stagedFiles = stagedOutput.split('\n').filter(Boolean);
+        // 将锁定文件路径统一为 git 相对路径（正斜杠）以便与
+        // git diff --cached --name-only 的输出进行比较
+        function toGitRelative(p) {
+          const normalized = path.normalize(p);
+          const relative = (path.isAbsolute(normalized) && normalized.startsWith(gitRoot))
+            ? path.relative(gitRoot, normalized)
+            : normalized;
+          return relative.replace(/\\/g, '/');
+        }
 
-        if (stagedFiles.length > 0) {
-          // 将锁定文件路径统一为 git 相对路径（正斜杠）以便与
-          // git diff --cached --name-only 的输出进行比较
-          function toGitRelative(p) {
-            const normalized = path.normalize(p);
-            const relative = (path.isAbsolute(normalized) && normalized.startsWith(gitRoot))
-              ? path.relative(gitRoot, normalized)
-              : normalized;
-            return relative.replace(/\\/g, '/');
-          }
+        const lockedRelativeSet = new Set(lockedFiles.map(toGitRelative));
 
-          const lockedRelativeSet = new Set(lockedFiles.map(toGitRelative));
-
-          // 找出暂存区中的锁定文件
-          unstagedLockedFiles = stagedFiles.filter(
-            f => lockedRelativeSet.has(f.replace(/\\/g, '/'))
+        if (scopedPaths) {
+          // 范围提交：只跳过所选范围里的锁定文件；范围外的已暂存锁定文件
+          // 本来就不会被 --only 提交，不要动它们的暂存状态。
+          const lockedInScope = scopedPaths.filter(
+            p => lockedRelativeSet.has(p.replace(/\\/g, '/'))
           );
-
-          if (unstagedLockedFiles.length > 0) {
-            // 快照必须在 reset 之前:reset 之后索引条目已经回到 HEAD,
-            // 就分不清用户原本暂存的是哪个版本了
-            lockedIndexSnapshot = await snapshotStagedEntries(execGitCommand, gitRoot, unstagedLockedFiles);
-            // 临时取消暂存锁定文件
-            await execGitCommand(
-              ['reset', 'HEAD', '--', ...unstagedLockedFiles], { log: false, cwd: gitRoot }
-            );
-            skippedLockedFiles = unstagedLockedFiles;
-
-            // 检查取消暂存后是否还有可提交的内容
-            const { stdout: remainingStaged } = await execGitCommand(
-              ['diff', '--cached', '--name-only'], { log: false, cwd: gitRoot }
-            );
-            if (!remainingStaged.trim()) {
-              // 所有暂存文件都是锁定的 — 按快照恢复暂存状态并返回提示
-              await restoreStagedEntries(execGitCommand, gitRoot, lockedIndexSnapshot);
+          if (lockedInScope.length > 0) {
+            skippedLockedFiles = lockedInScope;
+            const lockedInScopeSet = new Set(lockedInScope);
+            scopedPaths = scopedPaths.filter(p => !lockedInScopeSet.has(p));
+            if (scopedPaths.length === 0) {
               if (tempFile) {
                 await fs.unlink(tempFile).catch(() => {});
               }
               res.json({
                 success: false,
-                error: '所有暂存文件都被锁定，没有可提交的内容',
+                error: '所选文件都被锁定，没有可提交的内容',
                 skippedLockedFiles,
               });
               return;
             }
           }
+        } else {
+          // 全量提交：获取当前暂存区文件列表
+          const { stdout: stagedOutput } = await execGitCommand(
+            ['diff', '--cached', '--name-only'], { log: false, cwd: gitRoot }
+          );
+          const stagedFiles = stagedOutput.split('\n').filter(Boolean);
+
+          if (stagedFiles.length > 0) {
+            // 找出暂存区中的锁定文件
+            unstagedLockedFiles = stagedFiles.filter(
+              f => lockedRelativeSet.has(f.replace(/\\/g, '/'))
+            );
+
+            if (unstagedLockedFiles.length > 0) {
+              // 快照必须在 reset 之前:reset 之后索引条目已经回到 HEAD,
+              // 就分不清用户原本暂存的是哪个版本了
+              lockedIndexSnapshot = await snapshotStagedEntries(execGitCommand, gitRoot, unstagedLockedFiles);
+              // 临时取消暂存锁定文件
+              await execGitCommand(
+                ['reset', 'HEAD', '--', ...unstagedLockedFiles], { log: false, cwd: gitRoot }
+              );
+              skippedLockedFiles = unstagedLockedFiles;
+
+              // 检查取消暂存后是否还有可提交的内容
+              const { stdout: remainingStaged } = await execGitCommand(
+                ['diff', '--cached', '--name-only'], { log: false, cwd: gitRoot }
+              );
+              if (!remainingStaged.trim()) {
+                // 所有暂存文件都是锁定的 — 按快照恢复暂存状态并返回提示
+                await restoreStagedEntries(execGitCommand, gitRoot, lockedIndexSnapshot);
+                lockedIndexSnapshot = null;
+                if (tempFile) {
+                  await fs.unlink(tempFile).catch(() => {});
+                }
+                res.json({
+                  success: false,
+                  error: '所有暂存文件都被锁定，没有可提交的内容',
+                  skippedLockedFiles,
+                });
+                return;
+              }
+            }
+          }
         }
+      }
+
+      if (scopedPaths) {
+        // --only 让本次提交只包含列出的路径；其他已暂存内容（含部分暂存的
+        // 未选文件）保持原样留在 index，未跟踪文件保持未跟踪。
+        commitArgs.push('--only', '--', ...scopedPaths);
       }
 
       logger.info(`commitArgs ==>`, commitArgs);
@@ -349,7 +403,7 @@ export function registerGitOpsRoutes({
       if (tempFile) {
         await fs.unlink(tempFile).catch(() => {});
       }
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error?.statusCode || 500).json({ success: false, error: error.message });
     }
   });
 
