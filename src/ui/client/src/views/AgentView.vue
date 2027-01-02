@@ -37,7 +37,22 @@ import { useChatModelOverrideStore } from '@/stores/chatModelOverride'
 import { useToolsStore } from '@/stores/toolsStore'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { useSessionDrafts } from '@/composables/useSessionDrafts'
-import { buildConversationItems, agentConversationLabels, agentQuestionLabels, agentQueueLabels, agentFileChangeLabels, agentSummaryConfig, MESSAGE_RAIL_CONFIG, MESSAGE_META_CONFIG } from '@/utils/agentConversations'
+import {
+  buildConversationItems,
+  filterSessionsBySource,
+  formatSessionDate,
+  agentConversationLabels,
+  agentQuestionLabels,
+  agentQueueLabels,
+  agentFileChangeLabels,
+  agentSummaryConfig,
+  MESSAGE_RAIL_CONFIG,
+  MESSAGE_META_CONFIG,
+  SESSION_SOURCE_OPTIONS,
+  type SessionSourceFilter,
+  type AgentSessionLike,
+} from '@/utils/agentConversations'
+import { cleanSessionTitle } from '@/utils/agentSessionTitle'
 import { useAgentIdentity } from '@/composables/useAgentIdentity'
 import { useAssistantIdentity } from '@/composables/useAssistantIdentity'
 import { usePeerAvatars } from '@/composables/usePeers'
@@ -704,8 +719,16 @@ function onFileSpaceChange(value: string) {
 const peerAvatars = usePeerAvatars()
 // 本机 g ai 头像：g ai 引擎的会话图标用用户在「跨机器」设置里设的头像，没设回落产品图标
 const { avatar: localAgentAvatar } = useAgentIdentity()
+// ── 会话来源筛选（全部 / 本机 / 跨机器 / 飞书） ──
+// 与组件库搜索框（sessionSearch）叠加：先按来源过滤 sessions，再交给 buildConversationItems
+// 做全文命中裁剪与字段映射（全文命中的二次防筛契约在 buildConversationItems 内保持原样）。
+const sessionSourceFilter = ref<SessionSourceFilter>('all')
+const sourceFilterOptions = computed(() =>
+  SESSION_SOURCE_OPTIONS.map(o => ({ value: o.value, label: $t(o.labelKey) }))
+)
+const sourceFilteredSessions = computed(() => filterSessionsBySource(sessions.value, sessionSourceFilter.value))
 const conversationItems = computed(() =>
-  buildConversationItems(sessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value, peerAvatars, localAgentAvatar.value)
+  buildConversationItems(sourceFilteredSessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value, peerAvatars, localAgentAvatar.value)
 )
 const conversationLabels = agentConversationLabels()
 
@@ -819,13 +842,126 @@ function syncContextSlot() {
   contextSlot.value = slot
 }
 
-/** 上下文卡锚点住在那条输入框里，盯着它：库在有/无附件时会动态增删附件行，锚点得跟着搬进搬出 */
+// ── 首屏空态「继续上次」快捷区：锚点插进欢迎页预设下方 ────────
+// 与上下文卡同一原因：ChatContainer / WelcomeScreen 没有任何插槽，只能往
+// `.acu-welcome-inner` 末尾插一个空锚点再 Teleport。放在欢迎页内部的好处是：
+// 跟着 `.acu-welcome` 自身的滚动容器走（矮屏可滚到），不会浮起来挡住输入框。
+const continueSlot = ref<HTMLElement | null>(null)
+
+/** 首屏空态判据：对话 Tab、没在加载会话、没有任何展示消息、也没有在生成 */
+const isWelcomeEmptyState = computed(() =>
+  !sessionLoading.value
+  && activeTab.value === 'chat'
+  && displayMessages.value.length === 0
+  && !isStreaming.value
+  && !currentSessionGenerating.value
+)
+
+/** 最近会话：最多 3 条其他会话（排除当前会话与一条消息都没有的空会话），清洗标题 + 时间 */
+const recentContinueSessions = computed(() =>
+  sessions.value
+    .filter(s => s.sessionId !== currentSessionId.value && s.messageCount !== 0)
+    .slice(0, 3)
+    .map(s => ({
+      sessionId: s.sessionId,
+      // SessionMeta 由 useAgentChat 内部声明（未列 cleanTitle），这里按 AgentSessionLike 读可选字段
+      title: cleanSessionTitle(s.title, (s as AgentSessionLike).cleanTitle) || $t('@AGENT:无标题'),
+      timeText: formatSessionDate(s.updatedAt),
+    }))
+)
+
+/**
+ * 常用项目：最多 4 个文件空间候选（复用 useAgentFileSpaces 已拉好的 /api/workbench/projects，不加后端接口）。
+ * 排序口径（简单稳定、纯前端）：最近会话里设定过的 fileSpace 优先（按出现先后）→ 当前项目目录 → 其余候选原顺序。
+ */
+const frequentContinueProjects = computed(() => {
+  const out: Array<{ value: string; label: string; title?: string }> = []
+  const seen = new Set<string>()
+  const push = (value?: string, label?: string, title?: string) => {
+    const v = String(value || '').trim()
+    if (!v || seen.has(v) || out.length >= 4) return
+    seen.add(v)
+    out.push({ value: v, label: String(label || '').trim() || v, ...(title ? { title } : {}) })
+  }
+  const spaces = fileSpaces.value || []
+  for (const s of sessions.value) {
+    if (!s.fileSpace) continue
+    const hit = spaces.find(p => p.value === s.fileSpace)
+    if (hit) push(hit.value, hit.label, hit.title || hit.value)
+  }
+  const cur = String(configStore.currentDirectory || '').trim()
+  if (cur) {
+    const hit = spaces.find(p => p.value === cur)
+    if (hit) push(hit.value, hit.label, hit.title || hit.value)
+  }
+  for (const p of spaces) push(p.value, p.label, p.title || p.value)
+  return out
+})
+
+/** 两组内容至少有一组非空才展示「继续上次」区块，避免空标题占位 */
+const showContinueLast = computed(() =>
+  isWelcomeEmptyState.value
+  && (recentContinueSessions.value.length > 0 || (!peerEngine.value && frequentContinueProjects.value.length > 0))
+)
+
+function onContinueSession(sessionId: string) {
+  if (!sessionId) return
+  activeTab.value = 'chat'
+  selectSession(sessionId)
+}
+
+/** 聚焦库渲染的输入框（ChatContainer expose 里没有 focus()，只能聚焦 textarea DOM） */
+function focusChatInput() {
+  const el = chatHostRef.value?.querySelector('.acu-input-textarea') as HTMLTextAreaElement | null
+  el?.focus()
+}
+
+async function onContinueProject(value: string) {
+  if (!value) return
+  // 优先用现有的会话文件空间设定函数 setCurrentFileSpace（与 AI 建议卡 / 空间选择器同一状态管理），
+  // 不改现有 store；随后把焦点交回输入框让用户直接接着干活。
+  if (value !== currentFileSpace.value) await setCurrentFileSpace(value)
+  await nextTick()
+  focusChatInput()
+}
+
+function syncContinueSlot() {
+  const host = chatHostRef.value
+  if (!host) return
+  const welcomeInner = host.querySelector('.acu-welcome-inner') as HTMLElement | null
+  const existing = (welcomeInner || host).querySelector('.agent-continue-slot') as HTMLElement | null
+
+  if (!showContinueLast.value || !welcomeInner) {
+    if (!existing) return
+    continueSlot.value = null
+    nextTick(() => existing.remove())
+    return
+  }
+
+  let slot = continueSlot.value && welcomeInner.contains(continueSlot.value) ? continueSlot.value : existing
+  if (!slot) {
+    slot = document.createElement('div')
+    slot.className = 'agent-continue-slot'
+  }
+  // 放在欢迎页末尾（预设卡片 / 更多建议按钮之下）
+  if (slot.parentElement !== welcomeInner || slot !== welcomeInner.lastElementChild) {
+    welcomeInner.appendChild(slot)
+  }
+  continueSlot.value = slot
+}
+
+function syncChatSlots() {
+  syncContextSlot()
+  syncContinueSlot()
+}
+
+/** 上下文卡锚点住在输入框里、继续上次锚点住在欢迎页里，盯着宿主 DOM：库增删节点时锚点跟着归位 */
 function watchChatDom() {
   const host = chatHostRef.value
   if (!host || typeof MutationObserver === 'undefined') return
   slotObserver?.disconnect()
   slotObserver = new MutationObserver(() => {
-    syncContextSlot()
+    syncChatSlots()
   })
   slotObserver.observe(host, { childList: true, subtree: true })
 }
@@ -834,7 +970,7 @@ onMounted(() => {
   // 文件空间候选随页面挂载拉一次（模块级缓存 30s，各入口共用）
   void ensureFileSpacesLoaded()
   nextTick(() => {
-    syncContextSlot()
+    syncChatSlots()
     watchChatDom()
   })
 })
@@ -844,6 +980,7 @@ onBeforeUnmount(() => {
   slotObserver = null
   // 锚点是插进库 DOM 的，随组件一起卸载；这里只清引用，别去 remove
   contextSlot.value = null
+  continueSlot.value = null
 })
 
 // 换了个打开的文档 → 之前点掉的 ✕ 作废，新的文档要重新带上下文
@@ -854,6 +991,11 @@ watch(() => props.contextFilePath, () => {
 // 没打开文档 / 又打开了 → 让锚点跟着来去（MutationObserver 只负责"位置"，不负责"有没有"）
 watch(showContextCard, (show) => {
   if (show) nextTick(syncContextSlot)
+})
+
+// 首屏空态切换（打开会话 / 发出首条消息 / 加载完成）→ 同步「继续上次」锚点
+watch([showContinueLast, activeTab, sessionLoading], () => {
+  nextTick(syncContinueSlot)
 })
 
 // ── 预设问题 ──────────────────────────────────────────────
@@ -1229,6 +1371,24 @@ defineExpose({
       :style="{ width: (convListCollapsed ? CONV_RAIL_WIDTH : sidebarWidth) + 'px' }"
       @input="onConversationSearchInput"
     >
+    <!-- 来源筛选条：放在 ConversationList 外部上方（固定高 28px，不遮挡库自己的搜索框、不随列表滚动跳动）。
+         收起会话列表时一并隐藏，不占 40px 收纳条的位置。 -->
+    <div
+      v-show="!convListCollapsed"
+      class="agent-source-filter"
+      role="group"
+      :aria-label="$t('@AGENT:按来源筛选')"
+    >
+      <button
+        v-for="opt in sourceFilterOptions"
+        :key="opt.value"
+        type="button"
+        class="agent-source-filter__btn"
+        :class="{ active: sessionSourceFilter === opt.value }"
+        :aria-pressed="sessionSourceFilter === opt.value"
+        @click="sessionSourceFilter = opt.value"
+      >{{ opt.label }}</button>
+    </div>
     <!-- 会话列表：UI 与交互都在组件库的 ConversationList 里（含收起 / 展开）。
          搜索框的正文检索靠冒泡到上面 aside 的 @input —— 见 onConversationSearchInput -->
     <ConversationList
@@ -1323,6 +1483,17 @@ defineExpose({
             class="agent-list-page"
             @input="onConversationSearchInput"
           >
+            <div class="agent-source-filter" role="group" :aria-label="$t('@AGENT:按来源筛选')">
+              <button
+                v-for="opt in sourceFilterOptions"
+                :key="opt.value"
+                type="button"
+                class="agent-source-filter__btn"
+                :class="{ active: sessionSourceFilter === opt.value }"
+                :aria-pressed="sessionSourceFilter === opt.value"
+                @click="sessionSourceFilter = opt.value"
+              >{{ opt.label }}</button>
+            </div>
             <ConversationList
               class="agent-conversations"
               :items="conversationItems"
@@ -1484,6 +1655,45 @@ defineExpose({
             </div>
           </Teleport>
 
+          <!--
+            首屏空态「继续上次」：保留库的简短欢迎语与现有预设，在预设下方追加一块扁平快捷区。
+            只读现有 sessions / fileSpaces，不新增后端接口；点会话走 selectSession，点项目走 setCurrentFileSpace。
+          -->
+          <Teleport v-if="continueSlot" :to="continueSlot">
+            <div v-if="showContinueLast" class="agent-continue-last">
+              <div class="agent-continue-last__heading">{{ $t('@AGENT:继续上次') }}</div>
+              <div v-if="recentContinueSessions.length" class="agent-continue-last__group">
+                <div class="agent-continue-last__label">{{ $t('@AGENT:最近会话') }}</div>
+                <ul class="agent-continue-last__list">
+                  <li v-for="s in recentContinueSessions" :key="s.sessionId">
+                    <button
+                      type="button"
+                      class="agent-continue-last__item"
+                      :title="s.title"
+                      @click="onContinueSession(s.sessionId)"
+                    >
+                      <span class="agent-continue-last__name">{{ s.title }}</span>
+                      <span v-if="s.timeText" class="agent-continue-last__time">{{ s.timeText }}</span>
+                    </button>
+                  </li>
+                </ul>
+              </div>
+              <div v-if="!peerEngine && frequentContinueProjects.length" class="agent-continue-last__group">
+                <div class="agent-continue-last__label">{{ $t('@AGENT:常用项目') }}</div>
+                <div class="agent-continue-last__projects">
+                  <button
+                    v-for="p in frequentContinueProjects"
+                    :key="p.value"
+                    type="button"
+                    class="agent-continue-last__project"
+                    :title="p.title || p.value"
+                    @click="onContinueProject(p.value)"
+                  >{{ p.label }}</button>
+                </div>
+              </div>
+            </div>
+          </Teleport>
+
 
           <!-- 派发执行器：dock 的对话就是"主 Agent"—— 聊着聊着可以直接把活派到看板
                （服务端按请求里的 allowDispatch 注入派发策略）。g ai 用内置 dispatch_task；
@@ -1564,11 +1774,55 @@ defineExpose({
   transition: width var(--transition-base) var(--ease-custom);
 }
 
+/* 来源筛选条：28px 高的紧凑分段控件，扁平风（激活浅色底 + 主色文字，无描边卡片）。
+   放在列表外上方固定位置，布局不跳动、不遮挡库内的搜索框与新建按钮。 */
+.agent-source-filter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  margin: 8px 12px 0;
+  padding: 2px;
+  background: var(--bg-panel);
+  border-radius: var(--radius-sm, 6px);
+}
+.agent-source-filter__btn {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: var(--transition-ui-fast);
+
+  &:hover {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+  &.active {
+    background: var(--tint-primary-10);
+    color: var(--color-primary);
+    font-weight: 600;
+  }
+  &:focus-visible {
+    outline: var(--focus-outline);
+    outline-offset: -1px;
+  }
+}
+
 /* 会话列表用组件库的 ConversationList（搜索/新建/重命名/删除/收起都在组件里） */
 .agent-conversations {
   flex: 1;
   min-height: 0;
-  padding: 16px 12px 10px;
+  padding: 10px 12px 10px;
 }
 
 /* 2026-12-25 间距：库的 `.acu-conv-item + .acu-conv-item` 是 3px，会话条目之间贴得
@@ -1719,9 +1973,13 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   overflow: hidden;
   background: var(--bg-panel);
 
+  .agent-source-filter {
+    margin: 10px 14px 0;
+  }
+
   /* 独占整页了，左右不用再迁就窄栏，给足留白 */
   .agent-conversations {
-    padding: 12px 12px 10px 14px;
+    padding: 10px 12px 10px 14px;
   }
 }
 
@@ -1982,6 +2240,129 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
 .agent-chat-host :deep(.acu-welcome-desc) {
   max-width: min(90%, 42em);
   text-wrap: pretty;
+}
+
+/* ── 输入框工具条减负：模型名完整可读 ───────────────────────
+   库 beta.63 工具条里真实渲染的控件只有：附件按钮（uploadConfig.enabled 可关）、
+   文件空间 chip（fileSpaces !== undefined 渲染）、git 分支展示片（gitBranch 非空渲染，
+   保留以符合 verify-agent-input-facts.cjs 与既有分支展示契约）、上下文占用圆环
+   （contextUsage 非空渲染）、模型选择器（modelOptions 非空）与发送/停止按钮 ——
+   任务描述里的铃铛 / emoji / 导出 / 盾牌 / 回退 / ··· 在本库版本中并不存在。
+   这里不用破坏性 CSS 隐藏任何按钮，只用 flex 优先级保证 1280px（扣 280 侧栏与内边距后
+   聊天区约 950px）下模型名不被目录 chip 挤压成只剩箭头：模型选择器优先级最高、
+   label 不收缩；目录 chip 在空间不足时先让位省略。 */
+.agent-chat-host :deep(.acu-input-model) {
+  flex: 0 0 auto;
+  max-width: min(100%, 420px);
+}
+.agent-chat-host :deep(.acu-input-model .acu-input-chip.is-model-select) {
+  max-width: 100%;
+}
+.agent-chat-host :deep(.acu-input-model .acu-input-chip-label) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.agent-chat-host :deep(.acu-input-space) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 150px;
+}
+
+/* ── 首屏「继续上次」快捷区：扁平、无圆角描边卡片堆 ─────────────
+   锚点 .agent-continue-slot 由 JS 动态创建（无 scoped 属性），容器规则走 :deep()；
+   内部元素由本组件 Teleport 渲染、自带 scoped 属性，普通 class 规则即可命中。 */
+.agent-chat-host :deep(.agent-continue-slot) {
+  width: calc(100% - 32px);
+  max-width: 860px;
+  margin: 14px auto 4px;
+}
+.agent-continue-last {
+  text-align: left;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+.agent-continue-last__heading {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  color: var(--text-meta);
+  letter-spacing: 0.04em;
+  margin-bottom: 4px;
+}
+.agent-continue-last__group + .agent-continue-last__group {
+  margin-top: 10px;
+}
+.agent-continue-last__label {
+  font-size: var(--font-size-xs);
+  color: var(--text-meta);
+  margin-bottom: 2px;
+}
+.agent-continue-last__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.agent-continue-last__item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--bg-hover);
+  }
+  &:focus-visible {
+    outline: var(--focus-outline);
+    outline-offset: -2px;
+  }
+}
+.agent-continue-last__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-continue-last__time {
+  flex: none;
+  font-size: var(--font-size-xs);
+  color: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.agent-continue-last__projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.agent-continue-last__project {
+  max-width: 220px;
+  min-height: 28px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: var(--radius-xs, 4px);
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover {
+    background: var(--tint-primary-10);
+  }
+  &:focus-visible {
+    outline: var(--focus-outline);
+  }
 }
 
 /* ── 欢迎区预设卡片：末行自动铺满，不留孤零零的一张 ────────────────

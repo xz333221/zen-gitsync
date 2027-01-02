@@ -64,6 +64,45 @@ export function autoTitle(messages) {
   return '(新会话)';
 }
 
+// 入站系统说明头前缀（与 src/peer/core.js、src/peer/feishuRuntime.js 保持一致）。
+// 这两个模板都没有换行、以「〕\n正文」收尾，autoTitle 取第一行再截 40 字后，
+// 落盘的 title 只剩「〔飞书消息 …」/「〔跨机器提问 …」，用户问题正文全被截掉。
+const INBOUND_TITLE_PREFIXES = ['〔跨机器提问', '〔飞书消息'];
+
+/**
+ * 从入站消息 / 标题文本中提取闭合符 `〕` 后的用户正文（压成单行、最长 40 字 + …）。
+ * 不是入站前缀、没有闭合 `〕` 或剥完为空时返回 ''（不确信就不猜）。
+ */
+export function extractInboundBodyTitle(text) {
+  const raw = String(text || '').trimStart();
+  if (!INBOUND_TITLE_PREFIXES.some(p => raw.startsWith(p))) return '';
+  const end = raw.indexOf('〕');
+  if (end < 0) return '';
+  const body = raw.slice(end + 1).replace(/\s+/g, ' ').trim();
+  if (!body) return '';
+  return body.length > 40 ? body.slice(0, 40) + '…' : body;
+}
+
+/**
+ * 列表用的展示标题补充字段 cleanTitle：
+ * 仅当落盘 title 是入站系统前缀（且已被截断，自身不含 `〕` 后正文）时，
+ * 从首条 user 消息里解出正文；其余情况返回 ''（前端 cleanSessionTitle 自行处理 / 回落原标题）。
+ * 注意不改动 row.title 本身：飞书 / 跨机器分类与图标都依赖原标题前缀与「机器名」。
+ */
+function inboundCleanTitleForRow(title, messages) {
+  const rawTitle = String(title || '').trimStart();
+  if (!INBOUND_TITLE_PREFIXES.some(p => rawTitle.startsWith(p))) return '';
+  const fromTitle = extractInboundBodyTitle(rawTitle);
+  if (fromTitle) return fromTitle;
+  if (!Array.isArray(messages)) return '';
+  for (const m of messages) {
+    if (m?.role !== 'user') continue;
+    const fromMsg = extractInboundBodyTitle(contentText(m.content));
+    if (fromMsg) return fromMsg;
+  }
+  return '';
+}
+
 async function readAgentSessionFile(sessionId) {
   if (!/^ag-[a-z0-9-]{4,32}$/i.test(sessionId)) {
     const err = new Error('非法 sessionId'); err.statusCode = 400; throw err;
@@ -158,6 +197,8 @@ async function listAgentSessionsMeta(options = {}) {
         messageCount: Array.isArray(data.messages) ? data.messages.length : 0,
         size: stat.size
       };
+      const cleanTitle = inboundCleanTitleForRow(row.title, data.messages);
+      if (cleanTitle) row.cleanTitle = cleanTitle;
       if (withPreview) {
         row.preview = lastPreviewText(data.messages);
         row.visibleMessageCount = countVisibleMessages(data.messages);
@@ -360,6 +401,7 @@ export const agentSessionStore = {
   write: writeAgentSessionFile,
   delete: deleteAgentSessionFile,
   listMeta: listAgentSessionsMeta,
+  extractInboundBodyTitle,
   enforceRetention: enforceAgentSessionsRetention,
   rename: renameAgentSession,
   contentText,

@@ -11,6 +11,7 @@ import { BUILTIN_ENGINE_NAME, isPeerEngineId, peerIdOfEngine } from '@/utils/age
 import { EXECUTOR_ICON_SRC } from '@/utils/executorIcons'
 import { resolveAvatar } from '@/utils/peerAvatar'
 import { isTaskExecutorId, taskExecutorName } from '@/utils/taskExecutor'
+import { cleanSessionTitle } from '@/utils/agentSessionTitle'
 
 /** 会话条目左侧图标（库的 ConversationItem.icon；不传就是库内默认的对话气泡） */
 type ConversationItemIcon = NonNullable<ConversationItem['icon']>
@@ -29,25 +30,34 @@ export interface AgentSessionLike {
   fileSpace?: string
   /** 会话绑定的引擎：'gai'（缺省/老会话）| 外部执行器 id | 'peer:<id>' */
   engine?: string
+  /** 服务端从首条用户消息剥离系统说明头后的正文（仅跨机器 / 飞书入站会话附带，可选） */
+  cleanTitle?: string
 }
 
-/** 会话时间：同一天只显示时间，7 天内显示"N 天前"，更早显示日期 */
+/**
+ * 会话时间（按**本地日历日**差，不按 24 小时滚动窗）：
+ *   · 同一天（含未来几分钟的时间偏差）→ HH:mm
+ *   · 昨天 → 昨天 HH:mm
+ *   · 2~6 天前 → N天前
+ *   · ≥7 天前：当年 → MM-DD，跨年 → YYYY-MM-DD
+ * 用各自本地 0 点 new Date(y, m, d) 相减除以 86400000 四舍五入，避免「昨晚 21:09 距现在 16:56
+ * 只差 19.8 小时，被算成 0 天前」这类跨午夜误判（也顺带免疫夏令时 23/25 小时一天）。
+ */
 export function formatSessionDate(iso?: string): string {
   if (!iso) return ''
   try {
     const d = new Date(iso)
     if (Number.isNaN(d.getTime())) return iso
     const now = new Date()
-    const diff = now.getTime() - d.getTime()
     const pad = (n: number) => String(n).padStart(2, '0')
-    if (d.toDateString() === now.toDateString()) {
-      return `${pad(d.getHours())}:${pad(d.getMinutes())}`
-    }
-    if (diff < 7 * 24 * 60 * 60 * 1000) {
-      const days = Math.floor(diff / (24 * 60 * 60 * 1000))
-      return days === 0 ? $t('@AGENT:今天') : `${days}${$t('@AGENT:天前')}`
-    }
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+    const dayStart = (dt: Date) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime()
+    const days = Math.round((dayStart(now) - dayStart(d)) / 86400000)
+    if (days <= 0) return time
+    if (days === 1) return $t('@AGENT:昨天 {time}', { time })
+    if (days < 7) return `${days}${$t('@AGENT:天前')}`
+    const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}-${md}`
   } catch {
     return iso
   }
@@ -105,10 +115,11 @@ function isSpeakerPeer(name: string): boolean {
 }
 
 /**
- * 会话条目左侧图标：
+ * 会话条目左侧图标（渠道类型优先于对端头像）：
  *   · 飞书消息 → 飞书图标
- *   · 跨机器提问 → 那台对端自己的头像（「跨机器」里设的动物图 / 上传图 / emoji），
- *     拿不到（对端离线、老会话）就回落成通用跨机器图标
+ *   · 小爱音箱 → 音箱图标（即使对端配了自定义头像也用音箱图标，一眼认出是音箱渠道）
+ *   · 其余跨机器提问 → 那台对端自己的头像（「跨机器」里设的动物图 / 上传图 / emoji），
+ *     拿不到（对端离线、老会话）回落通用 🌐
  *   · 其余会话 → 按绑定的引擎出品牌标（外部执行器用各自产品标；g ai 优先用用户
  *     在「跨机器」设置里设的本机头像，没设回落内置标；title 是产品名；认不出的
  *     engine 回落 undefined = 组件库默认气泡）
@@ -128,22 +139,25 @@ export function conversationIconOf(
     session.source === 'peer' ||
     isPeerEngineId(session.engine)
   ) {
-    const peerName = /「([^」]+)」/.exec(title)?.[1] || ''
-    const tip = peerName ? $t('@AGENT:来自 {name}', { name: peerName }) : $t('@AGENT:跨机器提问')
+    // peerName 优先取标题「来自另一台机器「…」」里的名字（兼容 /「([^」]+)」/ 提取不到时的兜底）
+    const peerName = /来自另一台机器「([^」]+)」/.exec(title)?.[1]
+      || /「([^」]+)」/.exec(title)?.[1]
+      || ''
     // 会话被重命名后标题里的「昵称」就没了，但 engine 还是 peer:<对端 id> ——
     // 先按 id 查，再按昵称查；只按昵称查的话，重命名过的跨机器会话永远只剩一个 🌐
     // （用户反馈：会话列表里那条 hi 认不出是谁发的）。
     // 这张表里 id 与昵称都是键（见 composables/usePeers.ts）。
     const peerId = peerIdOfEngine(session.engine)
+    // 小爱音箱的判断必须在头像分支之前：渠道类型优先于对端自定义头像
+    if (isSpeakerPeer(peerName) || isSpeakerPeer(peerId)) {
+      return { src: speakerIcon, title: $t('@AGENT:小爱音箱') }
+    }
+    const tip = peerName ? $t('@AGENT:来自 {name}', { name: peerName }) : $t('@AGENT:跨机器提问')
     const avatar = (peerId && peerAvatars[peerId]) || (peerName ? peerAvatars[peerName] : '')
     if (avatar) {
       const resolved = resolveAvatar(avatar)
       if (resolved.kind === 'image') return { src: resolved.src, title: tip }
       if (resolved.kind === 'text') return { text: resolved.text, title: tip }
-    }
-    // 小爱音箱的对话（对端名/id 是 xiaoai-speaker）不用通用 🌐，用音箱图标
-    if (isSpeakerPeer(peerName) || isSpeakerPeer(peerId)) {
-      return { src: speakerIcon, title: $t('@AGENT:小爱音箱') }
     }
     return { text: '🌐', title: tip }
   }
@@ -153,6 +167,43 @@ export function conversationIconOf(
     return { src: EXECUTOR_ICON_SRC[engine], title: taskExecutorName(engine) }
   }
   return undefined
+}
+
+/** 会话来源筛选值：全部 / 本机 / 跨机器 / 飞书 */
+export type SessionSourceFilter = 'all' | 'local' | 'peer' | 'feishu'
+
+/** 来源分段控件的 4 个选项（labelKey 用字面量，便于 verify-i18n-keys.mjs 静态提取） */
+export const SESSION_SOURCE_OPTIONS: ReadonlyArray<{ value: SessionSourceFilter; labelKey: string }> = [
+  { value: 'all', labelKey: '@AGENT:全部' },
+  { value: 'local', labelKey: '@AGENT:本机' },
+  { value: 'peer', labelKey: '@AGENT:跨机器' },
+  { value: 'feishu', labelKey: '@AGENT:飞书' },
+]
+
+/**
+ * 按来源筛选会话（纯函数，与搜索框的 sessionSearch 叠加：先按来源过滤再交给 buildConversationItems）。
+ * 分类口径（顺序不能换）：
+ *   · 飞书：title 以 `〔飞书消息` 开头（飞书入站也带 source='peer'，必须先判飞书）
+ *   · 跨机器：非飞书，且（source === 'peer' 或 engine 是 peer:<id> 或 title 以 `〔跨机器提问` 开头），含小爱音箱
+ *   · 本机：其余
+ */
+export function filterSessionsBySource<T extends AgentSessionLike>(
+  sessions: T[],
+  source: SessionSourceFilter
+): T[] {
+  if (!source || source === 'all') return sessions.slice()
+  return sessions.filter(s => {
+    const title = String(s.title || '').trimStart()
+    const isFeishu = title.startsWith(FEISHU_TITLE_PREFIX)
+    if (source === 'feishu') return isFeishu
+    const isPeer = !isFeishu && (
+      s.source === 'peer'
+      || isPeerEngineId(s.engine)
+      || title.startsWith(PEER_TITLE_PREFIX)
+    )
+    if (source === 'peer') return isPeer
+    return !isFeishu && !isPeer
+  })
 }
 
 /** 会话列表数据：搜索/新建/重命名/删除的交互都在组件里，这里只映射字段 */
@@ -167,9 +218,10 @@ export function buildConversationItems(
   const items: ConversationItem[] = sessions.map(s => {
     const fileSpace = fileSpaceDisplayFor(s.fileSpace, fileSpaces)
     const icon = conversationIconOf(s, peerAvatars, gaiAvatar)
+    const title = cleanSessionTitle(s.title, s.cleanTitle) || $t('@AGENT:无标题')
     return {
       id: s.sessionId,
-      title: s.title || $t('@AGENT:无标题'),
+      title,
       meta: `${formatSessionDate(s.updatedAt)} · ${s.messageCount ?? 0} ${$t('@AGENT:条')}`,
       ...(fileSpace ? { fileSpace } : {}),
       ...(icon ? { icon } : {}),
@@ -179,7 +231,9 @@ export function buildConversationItems(
       // 不给它一个角标，用户只会看到一条标题像问题的会话凭空出现、也不知道为什么每条
       // 项目里都有它。
       badge: s.source === 'cli' ? 'CLI' : s.source === 'peer' ? $t('@AGENT:远端') : '',
-      searchText: s.model,
+      // 展示标题剥掉了系统前缀，但原始 title（含「飞书」「跨机器」「来自另一台机器「xx」」）
+      // 仍要参与库的本地过滤（库搜的是 title + ' ' + searchText），所以拼进 searchText。
+      searchText: [s.title || '', s.cleanTitle || '', s.model || ''].filter(Boolean).join(' '),
     }
   })
 

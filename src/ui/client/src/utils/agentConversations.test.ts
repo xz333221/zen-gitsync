@@ -25,8 +25,9 @@
 //   3. 源码守卫：**凡是渲染 ChatContainer 的 .vue 都得把配置接上**（新增对话容器
 //      忘了接会在这里红，而不是等用户在截图里圈）
 
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { ChatContainer, ConversationList } from 'zen-ai-chat-ui'
 import type { ChatMessage } from 'zen-ai-chat-ui'
 import { $t } from '@/lang/static'
@@ -34,10 +35,26 @@ import { BUILTIN_ENGINE_NAME } from './agentEngine'
 import { EXECUTOR_ICON_SRC } from './executorIcons'
 import {
   buildConversationItems,
+  filterSessionsBySource,
+  formatSessionDate,
   isConversationSearchInput,
   MESSAGE_META_CONFIG,
   MESSAGE_RAIL_CONFIG,
 } from './agentConversations'
+
+// 默认仍是 vitest.setup.ts 的 identity mock（其它用例依赖 `{n}` 原样保留）；
+// formatSessionDate 的「昨天 {time}」用例在测试内临时换成真插值实现，afterEach 还原。
+vi.mock('@/lang/static', () => ({
+  $t: vi.fn((key: string) => key),
+}))
+const tMock = vi.mocked($t)
+function useInterpolatingT() {
+  tMock.mockImplementation((key: string, params?: Record<string, unknown>) => {
+    let out = String(key)
+    for (const [k, v] of Object.entries(params || {})) out = out.split(`{${k}}`).join(String(v))
+    return out
+  })
+}
 
 describe('MESSAGE_RAIL_CONFIG', () => {
   test('开关字段是 enable（库的 MessageRailConfig 只认这一个）', () => {
@@ -339,10 +356,10 @@ describe('buildConversationItems · 全文检索态', () => {
   const sessions = [session('ag-1', '统计口径'), session('ag-2', '另一个会话')]
   const none = () => false
 
-  test('没有检索态：照旧（searchText 仍是模型名，供库本地过滤）', () => {
+  test('没有检索态：照旧走库本地过滤（searchText 含原始标题与模型名）', () => {
     const items = buildConversationItems(sessions, none)
     expect(items.map(i => i.id)).toEqual(['ag-1', 'ag-2'])
-    expect(items[0].searchText).toBe('deepseek-v3')
+    expect(items[0].searchText).toBe('统计口径 deepseek-v3')
     expect(items[0].meta).toContain('12')
   })
 
@@ -487,6 +504,56 @@ describe('buildConversationItems · 条目图标', () => {
     expect(items[0].icon?.text).toBeUndefined()
   })
 
+  test('渠道优先于头像：小爱音箱即使配了自定义头像（按昵称或 peer id 命中），仍返回音箱图标', () => {
+    const customAvatar = 'data:image/png;base64,SPEAKER_CUSTOM'
+    const speakerTitle = '〔跨机器提问 · 来自另一台机器「xiaoai-speaker」(系统未知),不是你本机〕 放首歌'
+
+    // 1) 按昵称命中头像
+    const byName = buildConversationItems(
+      [{ sessionId: 'sp-av1', title: speakerTitle, source: 'peer', updatedAt: '2027-01-01T06:00:00.000Z', messageCount: 2 }],
+      () => false,
+      null,
+      [],
+      { 'xiaoai-speaker': customAvatar }
+    )
+    expect(byName[0].icon?.src).toBeTruthy()
+    expect(byName[0].icon?.src).not.toBe(customAvatar)
+    expect(byName[0].icon?.title).toBe($t('@AGENT:小爱音箱'))
+
+    // 2) 重命名后标题里没有机器名，按 engine = peer:xiaoai-speaker 命中头像
+    const byId = buildConversationItems(
+      [{ sessionId: 'sp-av2', title: 'hi', engine: 'peer:xiaoai-speaker', source: 'peer', updatedAt: '2027-01-01T06:00:00.000Z', messageCount: 2 }],
+      () => false,
+      null,
+      [],
+      { 'xiaoai-speaker': customAvatar }
+    )
+    expect(byId[0].icon?.src).not.toBe(customAvatar)
+    expect(byId[0].icon?.title).toBe($t('@AGENT:小爱音箱'))
+  })
+
+  test('普通跨机器对端：有头像用头像、无头像用 🌐（不被音箱规则误伤）', () => {
+    const avatar = 'data:image/png;base64,NORMAL_PEER'
+    const title = '〔跨机器提问 · 来自另一台机器「xz_GT16」(Windows 11),不是你本机〕 看下状态'
+    const withAvatar = buildConversationItems(
+      [{ sessionId: 'np1', title, source: 'peer', engine: 'peer:node-1', updatedAt: '2027-01-01T06:00:00.000Z' }],
+      () => false,
+      null,
+      [],
+      { 'node-1': avatar }
+    )
+    expect(withAvatar[0].icon).toEqual({ src: avatar, title: $t('@AGENT:来自 {name}', { name: 'xz_GT16' }) })
+
+    const noAvatar = buildConversationItems(
+      [{ sessionId: 'np2', title, source: 'peer', engine: 'peer:node-1', updatedAt: '2027-01-01T06:00:00.000Z' }],
+      () => false,
+      null,
+      [],
+      {}
+    )
+    expect(noAvatar[0].icon?.text).toBe('🌐')
+  })
+
   test('缺省 engine 的普通会话 → g ai 图标 + 产品名 title', () => {
     const items = buildConversationItems(
       [{ sessionId: 'w1', title: '普通对话', source: 'web', updatedAt: '2026-12-22T01:00:00.000Z', messageCount: 2 }],
@@ -628,6 +695,208 @@ describe('ConversationList 搜索框 · 与宿主的接线契约', () => {
       await input.setValue('统计口径')
       expect(seen).toHaveLength(1)
       expect(isConversationSearchInput(seen[0])).toBe(true)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})
+
+// ── 会话时间标签：按本地日历日差（2027-01-02 修复「昨天 21:09 显示今天时间/0 天前」） ──
+describe('formatSessionDate · 本地日历日差', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    tMock.mockReset()
+    tMock.mockImplementation((key: string) => key)
+  })
+
+  test('同一天：now=今天 16:56、会话今天 00:01 → 纯 HH:mm', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2027, 0, 2, 16, 56))
+    expect(formatSessionDate(new Date(2027, 0, 2, 0, 1).toISOString())).toBe('00:01')
+    expect(formatSessionDate(new Date(2027, 0, 2, 16, 50).toISOString())).toBe('16:50')
+  })
+
+  test('昨天 21:09（距现在仅 19.8 小时，旧算法会算成今天/0天前）→ 昨天 21:09（含「昨天」）', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2027, 0, 2, 16, 56))
+    useInterpolatingT()
+    const got = formatSessionDate(new Date(2027, 0, 1, 21, 9).toISOString())
+    expect(got).toBe('@AGENT:昨天 21:09')
+    expect(got).toContain('昨天')
+    expect(got).toContain('21:09')
+  })
+
+  test('昨天 18:01 与昨天 14:55 都统一显示「昨天 HH:mm」（不受是否满 24 小时影响）', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2027, 0, 2, 16, 56))
+    useInterpolatingT()
+    expect(formatSessionDate(new Date(2027, 0, 1, 18, 1).toISOString())).toBe('@AGENT:昨天 18:01')
+    expect(formatSessionDate(new Date(2027, 0, 1, 14, 55).toISOString())).toBe('@AGENT:昨天 14:55')
+  })
+
+  test('跨午夜仅 19 小时（昨天 21:56 vs 今天 16:56）→ 仍算昨天；identity $t 下也走昨天 key', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2027, 0, 2, 16, 56))
+    expect(formatSessionDate(new Date(2027, 0, 1, 21, 56).toISOString())).toBe('@AGENT:昨天 {time}')
+    useInterpolatingT()
+    expect(formatSessionDate(new Date(2027, 0, 1, 23, 59).toISOString())).toBe('@AGENT:昨天 23:59')
+  })
+
+  test('2~6 天前 → N天前', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2027, 0, 2, 8, 0))
+    expect(formatSessionDate(new Date(2026, 11, 31, 23, 59).toISOString())).toBe(`2${$t('@AGENT:天前')}`)
+    expect(formatSessionDate(new Date(2026, 11, 27, 0, 1).toISOString())).toBe(`6${$t('@AGENT:天前')}`)
+  })
+
+  test('8 天前且同年 → MM-DD（补零、不带年份）；跨年 ≥7 天 → YYYY-MM-DD', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2027, 0, 20, 12, 0))
+    expect(formatSessionDate(new Date(2027, 0, 12, 15, 0).toISOString())).toBe('01-12')
+    expect(formatSessionDate(new Date(2026, 11, 30, 15, 0).toISOString())).toBe('2026-12-30')
+
+    // 1 月 2 日看去年 12 月 26 日：虽只差 7 天，但跨年 → YYYY-MM-DD
+    vi.setSystemTime(new Date(2027, 0, 2, 12, 0))
+    expect(formatSessionDate(new Date(2026, 11, 26, 12, 0).toISOString())).toBe('2026-12-26')
+  })
+
+  test('空串 / 非法日期兜底', () => {
+    expect(formatSessionDate()).toBe('')
+    expect(formatSessionDate('')).toBe('')
+    expect(formatSessionDate('not-a-date')).toBe('not-a-date')
+  })
+})
+
+// ── 来源筛选（filterSessionsBySource） ─────────────────────────────
+describe('filterSessionsBySource · 来源口径', () => {
+  const sessions = [
+    { sessionId: 'local-1', title: '本机讨论重构', source: 'web', engine: 'gai' },
+    { sessionId: 'local-cli', title: 'CLI 会话', source: 'cli', engine: 'claude' },
+    { sessionId: 'peer-src', title: '你好', source: 'peer', engine: 'gai' },
+    { sessionId: 'peer-engine', title: '远端会话', source: 'web', engine: 'peer:node-9' },
+    {
+      sessionId: 'peer-prefix',
+      title: '〔跨机器提问 · 来自另一台机器「七彩虹的agent」(Windows)…',
+      source: 'web',
+    },
+    {
+      sessionId: 'speaker',
+      title: '〔跨机器提问 · 来自另一台机器「xiaoai-speaker」〕 放歌',
+      source: 'peer',
+      cleanTitle: '放歌',
+    },
+    {
+      // 飞书入站 source 也是 peer！必须归飞书、不能归跨机器
+      sessionId: 'feishu-1',
+      title: '〔飞书消息 · 用户正在飞书上给你发指令（可能来自手机）…',
+      source: 'peer',
+      cleanTitle: '帮我查下内存',
+    },
+  ]
+
+  test('all：原样返回全部（返回新数组，不改原数组引用内容）', () => {
+    const out = filterSessionsBySource(sessions, 'all')
+    expect(out.map(s => s.sessionId)).toEqual(sessions.map(s => s.sessionId))
+    expect(out).not.toBe(sessions)
+  })
+
+  test('feishu：只看 title 以 〔飞书消息 开头（不被 source=peer 混进跨机器）', () => {
+    expect(filterSessionsBySource(sessions, 'feishu').map(s => s.sessionId)).toEqual(['feishu-1'])
+  })
+
+  test('peer：非飞书且（source=peer 或 peer engine 或标题前缀），含小爱音箱', () => {
+    expect(filterSessionsBySource(sessions, 'peer').map(s => s.sessionId)).toEqual([
+      'peer-src', 'peer-engine', 'peer-prefix', 'speaker',
+    ])
+  })
+
+  test('local：其余本机会话（含 CLI source 的普通会话）', () => {
+    expect(filterSessionsBySource(sessions, 'local').map(s => s.sessionId)).toEqual(['local-1', 'local-cli'])
+  })
+})
+
+// ── 会话标题清洗在列表映射中的接入 + 组件库搜索 / 重命名契约 ──────────────────
+describe('buildConversationItems · 剥离系统模板前缀（真挂 ConversationList 验证搜索与重命名）', () => {
+  const FEISHU_FULL = '〔飞书消息 · 用户正在飞书上给你发指令（可能来自手机），请简洁回答〕\n帮我查一下今天有几条报警'
+  const PEER_RAW_TRUNCATED = '〔跨机器提问 · 来自另一台机器「七彩虹的agent」(Windows 11 (…'
+
+  function makeItems() {
+    return buildConversationItems(
+      [
+        { sessionId: 'f1', title: FEISHU_FULL, source: 'peer', updatedAt: '2027-01-02T01:00:00.000Z', messageCount: 2, model: 'deepseek-v3' },
+        {
+          sessionId: 'p1',
+          title: PEER_RAW_TRUNCATED,
+          cleanTitle: '继续刚才前端发布的检查',
+          source: 'peer',
+          updatedAt: '2027-01-02T01:00:00.000Z',
+          messageCount: 4,
+          model: 'deepseek-v3',
+        },
+      ],
+      () => false,
+      null
+    )
+  }
+
+  test('映射 title 是清洗后的短标题；原始 title 拼进 searchText（含 飞书 / 机器名 可搜）', () => {
+    const items = makeItems()
+    expect(items[0].title).toBe('帮我查一下今天有几条报警')
+    expect(items[1].title).toBe('继续刚才前端发布的检查')
+    // 原始标题进 searchText：搜「飞书」「跨机器」「七彩虹的agent」都能命中
+    expect(items[0].searchText).toContain('飞书')
+    expect(items[0].searchText).toContain(FEISHU_FULL)
+    expect(items[1].searchText).toContain('跨机器')
+    expect(items[1].searchText).toContain('七彩虹的agent')
+  })
+
+  test('组件库按 title+searchText 本地过滤：搜「飞书」/ 机器名能搜到，展示标题本身不出现前缀', async () => {
+    const wrapper = mount(ConversationList, {
+      props: { items: makeItems(), showNew: false, collapsible: false },
+    })
+    try {
+      const input = wrapper.find('input[type="search"]')
+      await input.setValue('飞书')
+      expect(wrapper.findAll('.acu-conv-item')).toHaveLength(1)
+      expect(wrapper.find('.acu-conv-item').text()).toContain('帮我查一下今天有几条报警')
+
+      await input.setValue('七彩虹的agent')
+      expect(wrapper.findAll('.acu-conv-item')).toHaveLength(1)
+      expect(wrapper.find('.acu-conv-item').text()).toContain('继续刚才前端发布的检查')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  test('重命名契约：双击进入编辑（初值=清洗后标题）→ 未改直接确认/失焦不 emit rename；改了才 emit rename(清洗后新名)', async () => {
+    const wrapper = mount(ConversationList, {
+      props: { items: makeItems(), showNew: false, collapsible: false },
+    })
+    try {
+      // 第一次：不改标题直接按 Enter
+      await wrapper.find('.acu-conv-main').trigger('dblclick')
+      const input1 = wrapper.find('input.acu-conv-rename')
+      expect(input1.exists()).toBe(true)
+      expect((input1.element as HTMLInputElement).value).toBe('帮我查一下今天有几条报警')
+      await input1.trigger('keydown', { key: 'Enter', code: 'Enter' })
+      await nextTick()
+      expect(wrapper.emitted('rename') || []).toHaveLength(0)
+
+      // 第二次：不改标题直接 blur 也不 emit rename
+      await wrapper.find('.acu-conv-main').trigger('dblclick')
+      await wrapper.find('input.acu-conv-rename').trigger('blur')
+      await nextTick()
+      expect(wrapper.emitted('rename') || []).toHaveLength(0)
+
+      // 第三次：输入新名字再 Enter → 才 emit rename，且新名字不含系统前缀
+      await wrapper.find('.acu-conv-main').trigger('dblclick')
+      const input3 = wrapper.find('input.acu-conv-rename')
+      await input3.setValue('飞书报警周报')
+      await input3.trigger('keydown', { key: 'Enter', code: 'Enter' })
+      await nextTick()
+      const emitted = wrapper.emitted('rename') || []
+      expect(emitted).toHaveLength(1)
+      expect(emitted[0]).toEqual(['f1', '飞书报警周报'])
     } finally {
       wrapper.unmount()
     }

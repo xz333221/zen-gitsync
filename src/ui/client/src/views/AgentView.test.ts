@@ -35,6 +35,13 @@ const agent = vi.hoisted(() => ({
   // 「当前会话在生成」开关（含飞书 / peer / 定时任务的服务端后台轮次）：
   // 输入框光圈动效读它，用例要能来回拨
   sessionGenerating: null as any,
+  // 会话列表与来源筛选 / 首屏继续上次用例要能替换
+  sessions: null as any,
+  currentSessionId: null as any,
+  currentFileSpace: null as any,
+  sessionSearch: null as any,
+  sessionSearchLoading: null as any,
+  renameSession: null as any,
 }))
 
 // 「复制会话」菜单的落点：视图只负责把菜单 key / 会话 id 转成一次 copyAgentSession 调用，
@@ -76,19 +83,25 @@ vi.mock('@/composables/useAgentChat', async () => {
   agent.pickEngine = vi.fn()
   agent.messages = ref([])
   agent.sessionGenerating = ref(false)
+  agent.sessions = ref([
+    { sessionId: 's1', title: '问候交流', updatedAt: '2026-09-27T10:00:00.000Z', messageCount: 2 },
+  ])
+  agent.currentSessionId = ref('s1')
+  agent.currentFileSpace = ref('')
+  agent.sessionSearch = ref(null)
+  agent.sessionSearchLoading = ref(false)
+  agent.renameSession = vi.fn()
   return {
     AGENT_UPLOAD_ACCEPT: 'image/*',
     useAgentChat: () => ({
-      sessions: ref([
-        { sessionId: 's1', title: '问候交流', updatedAt: '2026-09-27T10:00:00.000Z', messageCount: 2 },
-      ]),
+      sessions: agent.sessions,
       sessionsLoading: ref(false),
       // 全文检索态：null = 没在检索（视图里直接透传给 buildConversationItems）
-      sessionSearch: ref(null),
-      sessionSearchLoading: ref(false),
+      sessionSearch: agent.sessionSearch,
+      sessionSearchLoading: agent.sessionSearchLoading,
       onConversationSearchInput: vi.fn(),
-      currentSessionId: ref('s1'),
-      currentFileSpace: ref(''),
+      currentSessionId: agent.currentSessionId,
+      currentFileSpace: agent.currentFileSpace,
       setCurrentFileSpace: agent.setCurrentFileSpace,
       messages: agent.messages,
       // 展示用（正文本机图片路径改写后的那份）；mock 形状同真实 store
@@ -109,7 +122,7 @@ vi.mock('@/composables/useAgentChat', async () => {
       loadSessions: agent.loadSessions,
       loadSession: agent.loadSession,
       deleteSession: vi.fn(),
-      renameSession: vi.fn(),
+      renameSession: agent.renameSession,
       newSession: agent.newSession,
       sendMessage: agent.sendMessage,
       answerQuestion: vi.fn(),
@@ -151,7 +164,12 @@ vi.mock('zen-ai-chat-ui', async () => {
       // 工具条内部节点顺序对齐真实 ChatInput：spacer → 上下文占用圆环 → 模型选择器 / 只读模型牌 → 发送按钮。
       template:
         '<div class="stub-chat">'
+        // 对齐库 ChatContainer：messages 为空时渲染 WelcomeScreen（.acu-welcome > .acu-welcome-inner）
+        + '<div v-if="!messages || !messages.length" class="acu-welcome">'
+        + '<div class="acu-welcome-inner"><div class="acu-welcome-hero"><div class="acu-welcome-title">welcome</div></div></div>'
+        + '</div>'
         + '<div class="acu-input-wrap">'
+        + '<textarea class="acu-input-textarea" />'
         + '<div class="acu-input-toolbar">'
         + '<div class="acu-input-toolbar-spacer" />'
         + '<div class="acu-input-usage" />'
@@ -280,6 +298,16 @@ beforeEach(() => {
   agent.sendMessage.mockClear()
   agent.messages.value = []
   agent.sessionGenerating.value = false
+  agent.sessions.value = [
+    { sessionId: 's1', title: '问候交流', updatedAt: '2026-09-27T10:00:00.000Z', messageCount: 2 },
+  ]
+  agent.currentSessionId.value = 's1'
+  agent.currentFileSpace.value = ''
+  agent.sessionSearch.value = null
+  agent.sessionSearchLoading.value = false
+  agent.loadSession.mockClear()
+  agent.renameSession.mockClear()
+  agent.setCurrentFileSpace.mockClear()
   configState.models = []
   configState.modelHubAvailable = false
   configState.ui.externalEngineModels = {}
@@ -1111,5 +1139,166 @@ describe('AgentView g ai 模型选择', () => {
     } finally {
       vi.stubGlobal('fetch', originalFetch)
     }
+  })
+})
+
+// ── 来源筛选条（全部 / 本机 / 跨机器 / 飞书） ─────────────────────────
+describe('AgentView 会话来源筛选条', () => {
+  function seedSessions() {
+    agent.sessions.value = [
+      { sessionId: 's1', title: '问候交流', source: 'web', engine: 'gai', updatedAt: '2027-01-02T10:00:00Z', messageCount: 2 },
+      { sessionId: 'peer-1', title: '〔跨机器提问 · 来自另一台机器「七彩虹的agent」…', cleanTitle: '看下磁盘', source: 'peer', engine: 'gai', updatedAt: '2027-01-02T09:00:00Z', messageCount: 2 },
+      { sessionId: 'fs-1', title: '〔飞书消息 · 用户正在飞书上给你发指令…', cleanTitle: '查下天气', source: 'peer', engine: 'gai', updatedAt: '2027-01-02T08:00:00Z', messageCount: 2 },
+      { sessionId: 'peer-2', title: '重命名过的远端会话', source: 'web', engine: 'peer:node-7', updatedAt: '2027-01-02T07:00:00Z', messageCount: 2 },
+    ]
+  }
+
+  it('宽屏侧栏渲染 4 个来源分段按钮，激活态切到「飞书」后传给 ConversationList 的 items 只剩飞书', async () => {
+    seedSessions()
+    const w = mountView()
+    await nextTick()
+
+    const filter = w.find('.agent-sidebar .agent-source-filter')
+    expect(filter.exists()).toBe(true)
+    const btns = filter.findAll('button.agent-source-filter__btn')
+    expect(btns).toHaveLength(4)
+    expect(btns.map(b => b.text())).toEqual(['@AGENT:全部', '@AGENT:本机', '@AGENT:跨机器', '@AGENT:飞书'])
+    expect(btns[0].classes()).toContain('active')
+
+    const list = () => w.find('.agent-sidebar').findComponent({ name: 'ConversationList' })
+    expect(list().props('items').map((i: any) => i.id)).toEqual(['s1', 'peer-1', 'fs-1', 'peer-2'])
+    // 标题已剥离系统前缀
+    expect(list().props('items').map((i: any) => i.title)).toEqual([
+      '问候交流', '看下磁盘', '查下天气', '重命名过的远端会话',
+    ])
+
+    await btns[3].trigger('click')
+    expect(btns[3].classes()).toContain('active')
+    expect(list().props('items').map((i: any) => i.id)).toEqual(['fs-1'])
+
+    await btns[2].trigger('click')
+    expect(list().props('items').map((i: any) => i.id)).toEqual(['peer-1', 'peer-2'])
+
+    await btns[1].trigger('click')
+    expect(list().props('items').map((i: any) => i.id)).toEqual(['s1'])
+
+    await btns[0].trigger('click')
+    expect(list().props('items')).toHaveLength(4)
+  })
+
+  it('与全文检索 sessionSearch 叠加：先按来源过滤，再在命中集里裁剪', async () => {
+    seedSessions()
+    const w = mountView()
+    await nextTick()
+
+    // 服务端全文命中 s1（本机）与 fs-1（飞书）
+    agent.sessionSearch.value = {
+      query: '天气',
+      hits: new Map([
+        ['s1', { count: 1, snippet: '' }],
+        ['fs-1', { count: 2, snippet: '查下天气' }],
+      ]),
+    }
+    await nextTick()
+    const list = () => w.find('.agent-sidebar').findComponent({ name: 'ConversationList' })
+    expect(list().props('items').map((i: any) => i.id)).toEqual(['s1', 'fs-1'])
+
+    const btns = w.findAll('.agent-sidebar .agent-source-filter__btn')
+    await btns[3].trigger('click') // 飞书
+    expect(list().props('items').map((i: any) => i.id)).toEqual(['fs-1'])
+    // 命中态 meta 仍是命中摘要而不是普通时间
+    expect(list().props('items')[0].meta).toContain('查下天气')
+  })
+
+  it('窄屏列表页也有来源筛选条且同样生效', async () => {
+    seedSessions()
+    const w = mountView()
+    await setNarrow(true)
+    await w.find('.agent-page-back').trigger('click')
+    expect(w.find('.agent-list-page').exists()).toBe(true)
+
+    const btns = w.findAll('.agent-list-page .agent-source-filter__btn')
+    expect(btns).toHaveLength(4)
+    await btns[2].trigger('click') // 跨机器
+    const items = w.find('.agent-list-page').findComponent({ name: 'ConversationList' }).props('items') as any[]
+    expect(items.map(i => i.id)).toEqual(['peer-1', 'peer-2'])
+  })
+})
+
+// ── 首屏空态「继续上次」 ─────────────────────────────────────────────
+describe('AgentView 首屏「继续上次」快捷区', () => {
+  it('空态欢迎页下方展示最近的其他会话（最多 3 条、清洗标题）与常用项目（最多 4 个）', async () => {
+    agent.currentSessionId.value = 'cur'
+    agent.sessions.value = [
+      { sessionId: 'cur', title: '当前会话', updatedAt: '2027-01-02T12:00:00Z', messageCount: 2, fileSpace: 'D:\\p1' },
+      {
+        sessionId: 'r1',
+        title: '〔飞书消息 · 用户正在飞书上给你发指令…',
+        cleanTitle: '飞书会话一',
+        updatedAt: '2027-01-02T11:00:00Z',
+        messageCount: 2,
+        fileSpace: 'D:\\p1',
+      },
+      { sessionId: 'r2', title: '本机会话二', updatedAt: '2027-01-02T10:00:00Z', messageCount: 2, fileSpace: 'D:\\p2' },
+      { sessionId: 'r3', title: '本机会话三', updatedAt: '2027-01-02T09:00:00Z', messageCount: 2 },
+      { sessionId: 'r4', title: '本机会话四（不应出现）', updatedAt: '2027-01-02T08:00:00Z', messageCount: 2 },
+    ]
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      success: true,
+      projects: [
+        { path: 'D:\\p1', name: '项目一' },
+        { path: 'D:\\p2', name: '项目二' },
+        { path: 'D:\\p3', name: '项目三' },
+        { path: 'D:\\p4', name: '项目四' },
+        { path: 'D:\\p5', name: '项目五（超出 4 个不显示）' },
+      ],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+    const originalFetch = globalThis.fetch
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const w = mountView()
+      await flushDom()
+      await new Promise(r => setTimeout(r, 10))
+      await flushDom()
+
+      // 欢迎区本身还在（标题 + 描述），「继续上次」在 .acu-welcome-inner 内
+      expect(w.find('.acu-welcome-inner').exists()).toBe(true)
+      const box = w.find('.acu-welcome-inner .agent-continue-last')
+      expect(box.exists()).toBe(true)
+      expect(box.find('.agent-continue-last__heading').text()).toBe('@AGENT:继续上次')
+
+      const items = box.findAll('.agent-continue-last__item')
+      expect(items).toHaveLength(3)
+      expect(items[0].text()).toContain('飞书会话一')
+      expect(items[1].text()).toContain('本机会话二')
+      expect(items[2].text()).toContain('本机会话三')
+      expect(box.text()).not.toContain('本机会话四')
+
+      // 点最近会话 → 调现有 selectSession（loadSession + 回到 chat 页）
+      await items[1].trigger('click')
+      expect(agent.loadSession).toHaveBeenCalledWith('r2')
+
+      // 常用项目：按最近会话出现过的项目优先，最多 4 个
+      const projects = box.findAll('.agent-continue-last__project')
+      expect(projects).toHaveLength(4)
+      expect(projects.map(p => p.text())).toEqual(['项目一', '项目二', '项目三', '项目四'])
+
+      // 点项目 → 调现有 setCurrentFileSpace 并聚焦输入框
+      await projects[1].trigger('click')
+      await new Promise(r => setTimeout(r, 0))
+      await flushDom()
+      expect(agent.setCurrentFileSpace).toHaveBeenCalledWith('D:\\p2')
+
+      w.unmount()
+    } finally {
+      vi.stubGlobal('fetch', originalFetch)
+    }
+  })
+
+  it('已有消息（非首屏空态）时不显示「继续上次」', async () => {
+    agent.messages.value = [{ role: 'user', content: 'hi' }]
+    const w = mountView()
+    await flushDom()
+    expect(w.find('.agent-continue-last').exists()).toBe(false)
   })
 })
