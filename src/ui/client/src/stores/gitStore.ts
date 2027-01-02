@@ -14,8 +14,8 @@
 //
 import { $t } from '@/lang/static'
 import { defineStore } from 'pinia'
-import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ref, computed, onMounted, onUnmounted, h } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { io, Socket } from 'socket.io-client'
 import { useConfigStore } from './configStore'
 import { backendUrl } from '@/utils/backendUrl'
@@ -1376,11 +1376,81 @@ export const useGitStore = defineStore('git', () => {
     return new Promise(resolve => setTimeout(resolve, ms))
   }
   
+  // 解析"发布分支"要用的远程名：优先上游/origin，其次唯一远程，否则列表第一个。
+  // 不硬编码 origin —— 仅配置了非 origin 远程时也能正确发布。
+  function resolvePublishRemoteName(preferred?: string): string {
+    const names = remotes.value
+      .map(r => r?.name)
+      .filter((n): n is string => typeof n === 'string' && n.length > 0)
+    if (preferred && preferred.trim()) return preferred.trim()
+    if (names.length === 1) return names[0]
+    if (names.length > 1) {
+      if (names.includes('origin')) return 'origin'
+      return names[0]
+    }
+    // 远程列表尚未加载时的兼容兜底：有 remoteUrl 才认为存在远程
+    return remoteUrl.value ? 'origin' : ''
+  }
+
+  // 显式发布当前分支并建立上游（git push -u <remote> <branch>）。
+  // 普通提交绝不自动调用它；只在用户点「发布分支」或初始化向导显式要求时执行。
+  async function publishCurrentBranch(remoteName?: string) {
+    if (!isGitRepo.value) {
+      ElMessage.warning($t('@C298B:当前目录不是Git仓库'))
+      return false
+    }
+    if (!currentBranch.value || currentBranch.value === 'HEAD') {
+      ElMessage.warning($t('@C298B:当前分支为 detached HEAD，无法发布分支'))
+      return false
+    }
+    let targetRemote = remoteName && remoteName.trim() ? remoteName.trim() : ''
+    if (!targetRemote) {
+      if (remotes.value.length === 0) {
+        await fetchRemotes()
+      }
+      targetRemote = resolvePublishRemoteName()
+    }
+    if (!targetRemote) {
+      ElMessage.warning($t('@C298B:未配置远程仓库，无法发布分支'))
+      return false
+    }
+    try {
+      isPushing.value = true
+      const pushRes = await fetch('/api/git/push-with-upstream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch: currentBranch.value, remote: targetRemote })
+      })
+      const pushData = await pushRes.json()
+      if (pushData.success) {
+        hasUpstream.value = true
+        upstreamBranch.value = `${targetRemote}/${currentBranch.value}`
+        branchAhead.value = 0
+        branchBehind.value = 0
+        ElMessage.success($t('@C298B:已发布分支到 {remote}', { remote: targetRemote }))
+        await getAllBranches()
+        void getBranchStatus(true)
+        return true
+      }
+      if (pushData.errorCode === 'EMPTY_REPO') {
+        ElMessage.warning(pushData.error || $t('@C298B:当前仓库没有任何提交，请先暂存并提交至少一个文件后再推送。'))
+      } else {
+        ElMessage.error(`${$t('@C298B:发布分支失败: ')}${pushData.error || ''}`)
+      }
+      return false
+    } catch (pushErr) {
+      ElMessage.error(`${$t('@C298B:发布分支失败: ')}${(pushErr as Error).message}`)
+      return false
+    } finally {
+      isPushing.value = false
+    }
+  }
+
   // 提交更改 (git commit)
   async function commitChanges(
     message: string,
     noVerify = false,
-    options: { autoRefresh?: boolean } = {}
+    options: { autoRefresh?: boolean; paths?: string[]; publish?: boolean } = {}
   ) {
     // 检查是否是Git仓库
     if (!isGitRepo.value) {
@@ -1388,20 +1458,24 @@ export const useGitStore = defineStore('git', () => {
       return false
     }
 
-    const { autoRefresh = true } = options
+    const { autoRefresh = true, paths, publish = false } = options
     
     try {
       isCommiting.value = true
+      const requestBody: Record<string, any> = {
+        message,
+        hasNewlines: message.includes('\n'),
+        noVerify
+      }
+      if (Array.isArray(paths) && paths.length > 0) {
+        requestBody.paths = paths
+      }
       const response = await fetch('/api/commit', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ 
-          message,
-          hasNewlines: message.includes('\n'),
-          noVerify
-        })
+        body: JSON.stringify(requestBody)
       })
       
       const result = await response.json()
@@ -1412,10 +1486,6 @@ export const useGitStore = defineStore('git', () => {
         if (skipped.length > 0) {
           successMsg += $t('@C298B:，已跳过 ') + skipped.length + $t('@C298B: 个锁定文件')
         }
-        ElMessage({
-          message: successMsg,
-          type: 'success'
-        })
 
         if (autoRefresh) {
           // 1) 立刻刷新porcelain状态，保证fileList/未暂存数量等UI正确
@@ -1426,30 +1496,48 @@ export const useGitStore = defineStore('git', () => {
           void getBranchStatus(true)
         }
 
-        // 首次提交后自动建立上游:已配置远程但当前分支无上游时,
-        // 自动执行 push -u,省去再点一次"设置上游并推送"。
-        // 失败仅提示,不影响已成功的提交本身。
-        if (remoteUrl.value && !hasUpstream.value && currentBranch.value) {
-          try {
-            const pushRes = await fetch('/api/git/push-with-upstream', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ branch: currentBranch.value })
-            })
-            const pushData = await pushRes.json()
-            if (pushData.success) {
-              hasUpstream.value = true
-              upstreamBranch.value = `origin/${currentBranch.value}`
-              branchAhead.value = 0
-              branchBehind.value = 0
-              ElMessage.success($t('@C298B:已自动推送并设置上游分支'))
-              await getAllBranches()
-              void getBranchStatus(true)
-            } else {
-              ElMessage.warning(`${$t('@C298B:自动推送建上游失败: ')}${pushData.error || ''}`)
+        // 普通提交只做本地提交。只有初始化向导显式传 publish:true 时
+        // 才在提交后紧接着发布分支；其余场景在提示里给「发布分支」按钮，
+        // 用户点击后才执行 push -u。
+        if (publish) {
+          const targetRemote = !hasUpstream.value && currentBranch.value
+            ? resolvePublishRemoteName()
+            : ''
+          if (targetRemote) {
+            const published = await publishCurrentBranch(targetRemote)
+            if (!published) {
+              ElMessage.warning($t('@C298B:分支已提交到本地，但发布失败'))
             }
-          } catch (pushErr) {
-            ElMessage.warning(`${$t('@C298B:自动推送建上游失败: ')}${(pushErr as Error).message}`)
+          } else {
+            ElMessage({ message: successMsg, type: 'success' })
+          }
+        } else {
+          const targetRemote = !hasUpstream.value && currentBranch.value
+            ? resolvePublishRemoteName()
+            : ''
+          if (targetRemote) {
+            const msgText = successMsg + $t('@C298B:（尚无上游分支，可发布到 {remote}）', { remote: targetRemote })
+            let toastInstance: any = null
+            toastInstance = ElMessage({
+              message: h('span', { style: 'display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
+                h('span', msgText),
+                h('button', {
+                  type: 'button',
+                  class: 'el-button el-button--primary el-button--small',
+                  onClick: () => {
+                    try { toastInstance?.close?.() } catch (_) { /* ignore */ }
+                    void publishCurrentBranch(targetRemote)
+                  }
+                }, $t('@C298B:发布分支'))
+              ]),
+              type: 'success',
+              duration: 5000
+            })
+          } else {
+            ElMessage({
+              message: successMsg,
+              type: 'success'
+            })
           }
         }
 
@@ -1840,22 +1928,88 @@ export const useGitStore = defineStore('git', () => {
     }
   }
 
+  // 选择模式提交范围决策：检测暂存区里是否有「所选范围之外」的已暂存文件，
+  // 有则先拦截让用户选「仅提交所选」或「包含已暂存」，无则直接返回 scoped。
+  async function resolveSelectedCommitDecision(pathsToStage: string[]): Promise<
+    { mode: 'scoped'; commitPaths: string[] } | { mode: 'all' } | { mode: 'cancel' }
+  > {
+    const lockedSet = new Set(configStore.lockedFiles.map(f => f.replace(/\\/g, '/')))
+    const normalizedSelected = (p: string) => p.replace(/\\/g, '/')
+    const selectedSet = new Set<string>()
+    // 所选范围 = 所有勾选且未锁定的文件；另兜底把待暂存列表纳入，避免遗漏
+    for (const p of selectedFiles.value) {
+      if (typeof p !== 'string' || !p) continue
+      if (lockedSet.has(normalizedSelected(p))) continue
+      if (!fileList.value.some(f => f.path === p)) continue
+      selectedSet.add(p)
+    }
+    for (const p of pathsToStage) {
+      if (typeof p === 'string' && p) selectedSet.add(p)
+    }
+    const commitPaths = [...selectedSet]
+
+    // 暂存区（type === 'added'）里不在所选范围内的文件；锁定文件由服务端跳过，
+    // 不纳入"额外已暂存"的提示，避免计数与实际会提交的文件数不符。
+    const selectedNormalized = new Set(commitPaths.map(normalizedSelected))
+    const extraStaged = fileList.value
+      .filter(f => f.type === 'added' && !lockedSet.has(normalizedSelected(f.path)))
+      .map(f => f.path)
+      .filter(p => !selectedNormalized.has(normalizedSelected(p)))
+
+    if (extraStaged.length === 0) {
+      return { mode: 'scoped', commitPaths }
+    }
+
+    const totalCount = commitPaths.length + extraStaged.length
+    const content = h('div', null, [
+      h('div', null, $t('@C298B:以下已暂存文件不在本次所选范围内：')),
+      h('ul', {
+        style: 'margin: 6px 0; padding-left: 18px; max-height: 180px; overflow-y: auto;'
+      }, extraStaged.map(p => h('li', {
+        key: p,
+        style: 'font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; line-height: 1.5;'
+      }, p)))
+    ])
+    try {
+      await ElMessageBox.confirm(content, $t('@C298B:提交范围确认'), {
+        distinguishCancelAndClose: true,
+        confirmButtonText: $t('@C298B:仅提交所选 {count} 个', { count: commitPaths.length }),
+        cancelButtonText: $t('@C298B:包含已暂存，共 {count} 个', { count: totalCount }),
+        type: 'warning'
+      })
+      return { mode: 'scoped', commitPaths }
+    } catch (action) {
+      if (action === 'cancel') return { mode: 'all' }
+      return { mode: 'cancel' }
+    }
+  }
+
+  // 选择模式公共流程：范围决策 → 暂存所选 → 按范围提交（或全量提交）
+  async function commitSelectedScope(message: string, noVerify = false) {
+    const paths = selectedUnstagedPaths.value
+    if (paths.length === 0) {
+      ElMessage.warning($t('@C298B:请选择要暂存的文件'))
+      return false
+    }
+    const decision = await resolveSelectedCommitDecision(paths)
+    if (decision.mode === 'cancel') return false
+    console.log($t('@C298B:开始暂存所选文件并提交...', { n: paths.length }))
+    const stageResult = await stageFiles(paths)
+    if (!stageResult) return false
+    await delay(GIT_OPERATION_DELAY)
+    if (decision.mode === 'all') {
+      return commitChanges(message, noVerify)
+    }
+    return commitChanges(message, noVerify, { paths: decision.commitPaths })
+  }
+
   // 选择模式下：仅暂存并提交已勾选的文件
   async function stageSelectedAndCommit(message: string, noVerify = false) {
     if (!isSelectionMode.value || selectedFiles.value.size === 0) {
       // 未进入选择模式或未勾选文件，回退到全量
       return addAndCommit(message, noVerify)
     }
-    const paths = selectedUnstagedPaths.value
-    if (paths.length === 0) {
-      ElMessage.warning($t('@C298B:请选择要暂存的文件'))
-      return false
-    }
-    console.log($t('@C298B:开始暂存所选文件并提交...', { n: paths.length }))
-    const stageResult = await stageFiles(paths)
-    if (!stageResult) return false
-    await delay(GIT_OPERATION_DELAY)
-    return commitChanges(message, noVerify)
+    return commitSelectedScope(message, noVerify)
   }
 
   // 选择模式下：仅暂存所选 → 提交 → 推送
@@ -1863,15 +2017,7 @@ export const useGitStore = defineStore('git', () => {
     if (!isSelectionMode.value || selectedFiles.value.size === 0) {
       return addCommitAndPush(message, noVerify)
     }
-    const paths = selectedUnstagedPaths.value
-    if (paths.length === 0) {
-      ElMessage.warning($t('@C298B:请选择要暂存的文件'))
-      return false
-    }
-    const stageResult = await stageFiles(paths)
-    if (!stageResult) return false
-    await delay(GIT_OPERATION_DELAY)
-    const commitResult = await commitChanges(message, noVerify)
+    const commitResult = await commitSelectedScope(message, noVerify)
     if (!commitResult) return false
     await delay(GIT_OPERATION_DELAY)
     return pushToRemote()
@@ -2407,8 +2553,8 @@ export const useGitStore = defineStore('git', () => {
   // 初始化仓库后的"首次提交"一步到位。
   //
   // 只串联 addAllToStage + commitChanges,不新增后端接口。
-  // commitChanges 内部已含"首次提交后自动 push -u origin <branch> 建上游",
-  // 所以填了远程地址时会一路从 init 走到 push,不需要在这里重复实现。
+  // 这里属于"初始化向导"的一步式流程，显式传 publish:true 让 commitChanges
+  // 在提交后紧接着发布分支并建立上游；普通提交不会自动推送。
   //
   // 返回值(调用方据此决定提示文案):
   //   'committed'           已创建首次提交
@@ -2453,8 +2599,13 @@ export const useGitStore = defineStore('git', () => {
       return 'skipped-no-files' as const
     }
 
-    // 5) 提交。空消息会让 git commit 直接失败,这里兜底默认文案
-    const ok = await commitChanges(message.trim() || DEFAULT_INITIAL_COMMIT_MESSAGE)
+    // 5) 提交。空消息会让 git commit 直接失败,这里兜底默认文案。
+    // 显式传 publish:true 保留"初始化 → 提交 → 发布"一步式流程。
+    const ok = await commitChanges(
+      message.trim() || DEFAULT_INITIAL_COMMIT_MESSAGE,
+      false,
+      { publish: true }
+    )
     return ok ? ('committed' as const) : ('failed' as const)
   }
 
@@ -3108,6 +3259,8 @@ export const useGitStore = defineStore('git', () => {
     stageFiles,
     unstageFile,
     commitChanges,
+    publishCurrentBranch,
+    resolvePublishRemoteName,
     pushToRemote,
     pushToRemoteWithProgress,
     addAndCommit,
