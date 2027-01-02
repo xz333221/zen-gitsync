@@ -823,9 +823,9 @@ async function onDispatch(payload: {
   // 正文与附件都留在输入框里让用户改一改再发。2026-09-29 之前正文是在 send()
   // 里 emit 完就清的，失败一次就白粘一遍。
   if (!result) return
-  // 成功即可清：服务端此刻已把暂存文件搬进 `_task-{id}/`，前端留着这份记录只会指向失效路径
-  consoleRef.value?.clearAttachments()
-  consoleRef.value?.clearDraft()
+  // 成功只清「本次已发送的那一份」：服务端此刻已把暂存文件搬进 `_task-{id}/`，
+  // 但在途期间用户新输入的下一条正文 / 新加的附件不在 payload 里，原样留在输入框（复审 W5）。
+  consoleRef.value?.settleDispatchSuccess(payload.text, payload.attachments)
   ElMessage.success(
     result.ran
       ? $t('@WORKBENCH:已派发并开始执行')

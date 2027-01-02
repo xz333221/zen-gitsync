@@ -121,7 +121,7 @@ beforeEach(() => {
   }))
 })
 
-function setup(initialJobs: Job[]) {
+function setup(initialJobs: Job[], extra: Record<string, any> = {}) {
   const jobs = ref<Job[]>(initialJobs)
   const tasks = ref<Task[]>([makeTask()])
   const selectedTask = computed<Task | null>(() => tasks.value[0] ?? null)
@@ -143,7 +143,8 @@ function setup(initialJobs: Job[]) {
     clearJobsByTask,
     ensureTaskSaved,
     uploadAttachment,
-    getExecutor: () => 'claude' as TaskExecutorId
+    getExecutor: () => 'claude' as TaskExecutorId,
+    ...extra
   })
   return { jobs, tasks, uploadAttachment, clearJobsByTask, ensureTaskSaved, api }
 }
@@ -724,5 +725,48 @@ describe('W4 停止 / 取消 / 失败后队列只暂停不自动发', () => {
     api.removeQueuedChat('t1', qid)
     expect(api.queuedChatsOf('t1')).toHaveLength(0)
     expect(api.isQueuePaused('t1')).toBe(false)
+  })
+})
+
+describe('W6 续聊附件上传失败：不直接发出「文字 + 空附件」', () => {
+  test('第一次上传失败 → 弹选择前不发 /continue；点「重试上传」成功后带附件发出', async () => {
+    vi.mocked(ElMessageBox.confirm).mockClear()
+    const { api, uploadAttachment } = setup([makeJob({ status: 'done' })])
+    uploadAttachment.mockResolvedValueOnce(undefined as any)
+    vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm' as any)
+
+    await api.onContinueSendFromChat(makeTask(), { text: '看图', files: [makeFile('shot.png')] })
+    await settle()
+
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    expect(uploadAttachment).toHaveBeenCalledTimes(2) // 第一次失败 + 重试一次
+    expect(continueBodies).toHaveLength(1)
+    expect(continueBodies[0].userMessage).toBe('看图')
+    expect(continueBodies[0].attachments.map((a: any) => a.originalName)).toEqual(['shot.png'])
+  })
+
+  test('用户选「仅发送文字」→ 发文字与空附件；选 Esc/关闭 → 不发续聊并恢复原草稿', async () => {
+    // A. 仅发送文字（confirm reject 'cancel'）
+    const s1 = setup([makeJob({ status: 'done' })])
+    s1.uploadAttachment.mockResolvedValueOnce(undefined as any)
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel' as any)
+    await s1.api.onContinueSendFromChat(makeTask(), { text: '看图', files: [makeFile('shot.png')] })
+    await settle()
+    expect(continueBodies).toHaveLength(1)
+    expect(continueBodies[0].userMessage).toBe('看图')
+    expect(continueBodies[0].attachments).toEqual([])
+
+    // B. Esc / 关闭（confirm reject 'close'）→ 不发出，并恢复草稿
+    const restoreContinueDraft = vi.fn()
+    const s2 = setup([makeJob({ status: 'done' })], { restoreContinueDraft })
+    s2.uploadAttachment.mockResolvedValueOnce(undefined as any)
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('close' as any)
+    continueBodies = []
+    await s2.api.onContinueSendFromChat(makeTask(), { text: '看图', files: [makeFile('shot.png')] })
+    await settle()
+    expect(continueBodies).toHaveLength(0)
+    expect(restoreContinueDraft).toHaveBeenCalledTimes(1)
+    expect(restoreContinueDraft.mock.calls[0][0]).toBe('看图')
+    expect(restoreContinueDraft.mock.calls[0][1].map((f: SelectedFile) => f.file.name)).toEqual(['shot.png'])
   })
 })

@@ -133,3 +133,66 @@ describe('uploadAttachment 数量不限', () => {
     expect(task.attachments).toHaveLength(12)
   })
 })
+
+describe('W6 附件内容指纹去重与并发计数', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function contentFile(name: string, text: string): File {
+    return new File([text], name, { type: 'text/plain' })
+  }
+
+  test('同名同字节数、内容不同：不复用旧 id，发新上传请求并替换掉旧附件记录', async () => {
+    const postBodies: string[] = []
+    let nextId = 100
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: any) => {
+      const method = String(init?.method || 'POST').toUpperCase()
+      if (method === 'DELETE') return { json: async () => ({ success: true }) } as any
+      postBodies.push(String(init?.headers?.['X-Original-Name'] || ''))
+      nextId += 1
+      return {
+        json: async () => ({
+          success: true,
+          attachment: { id: `new-${nextId}`, originalName: 'note.txt', mimeType: 'text/plain', size: 4, ext: 'txt' }
+        })
+      } as any
+    }))
+
+    const { uploadAttachment } = useWorkbenchAttachments()
+    const task = { id: 't1', title: 't', desc: '', status: 'todo', attachments: [] as any[] }
+
+    await uploadAttachment({ kind: 'task', task }, contentFile('note.txt', 'AAAA'))
+    expect(postBodies).toHaveLength(1)
+    const firstId = task.attachments[0].id
+
+    await uploadAttachment({ kind: 'task', task }, contentFile('note.txt', 'BBBB'))
+    // 内容不同 → 真的发出了第二次上传（不复用 firstId），并且把同名旧附件替换掉
+    expect(postBodies).toHaveLength(2)
+    expect(task.attachments).toHaveLength(1)
+    expect(task.attachments[0].id).not.toBe(firstId)
+  })
+
+  test('同名且内容真的一样（同指纹）→ 仍复用已有记录，不重复上传', async () => {
+    const postUrls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const method = String(init?.method || 'POST').toUpperCase()
+      if (method === 'DELETE') return { json: async () => ({ success: true }) } as any
+      postUrls.push(String(url))
+      return {
+        json: async () => ({
+          success: true,
+          attachment: { id: 'same-1', originalName: 'note.txt', mimeType: 'text/plain', size: 4, ext: 'txt' }
+        })
+      } as any
+    }))
+
+    const { uploadAttachment } = useWorkbenchAttachments()
+    const task = { id: 't1', title: 't', desc: '', status: 'todo', attachments: [] as any[] }
+    const first = await uploadAttachment({ kind: 'task', task }, contentFile('note.txt', 'SAME'))
+    const second = await uploadAttachment({ kind: 'task', task }, contentFile('note.txt', 'SAME'))
+    expect(postUrls).toHaveLength(1)
+    expect(second?.id).toBe(first?.id)
+    expect(task.attachments).toHaveLength(1)
+  })
+})

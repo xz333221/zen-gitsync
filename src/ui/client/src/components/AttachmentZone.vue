@@ -39,6 +39,8 @@ const props = defineProps<{
   isImage: (att: AttachmentItem) => boolean
   humanSize: (n: number) => string
   isUploading: boolean
+  /** 上传进度（done/total，例如 1/2）：传了它时上传按钮显示「上传中 1/2」（复审 W6） */
+  uploadProgress?: { done: number; total: number } | null
   isPasteHover: boolean
   onPick: () => void
   onRemove: (att: AttachmentItem) => void
@@ -196,7 +198,13 @@ onBeforeUnmount(() => {
         :disabled="isUploading"
         @click="onPick"
       >
-        {{ isUploading ? $t('@WORKBENCH:上传中…') : $t('@WORKBENCH:添加附件') }}
+        {{
+          isUploading
+            ? (uploadProgress && uploadProgress.total > 0
+                ? $t('@WORKBENCH:上传中 {done}/{total}', { done: uploadProgress.done, total: uploadProgress.total })
+                : $t('@WORKBENCH:上传中…'))
+            : $t('@WORKBENCH:添加附件')
+        }}
       </button>
     </div>
     <div v-if="isPasteHover" class="wb-attachments__paste-hint">

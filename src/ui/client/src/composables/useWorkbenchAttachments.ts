@@ -132,11 +132,67 @@ export type AttachmentTarget =
    */
   | { kind: 'draft'; list: Attachment[]; replace: (next: Attachment[]) => void }
 
+/**
+ * 文件内容指纹（同名同字节数 ≠ 同一份内容，复审 W6）：
+ * FNV-1a 32 位双种子混合 + 文件长度，纯 JS 同步算在异步里，不依赖 https 下的 crypto.subtle，
+ * 20MB 上限文件实测几十毫秒；测试与小文件逐字节精确覆盖。
+ */
+function readFileBytes(file: File): Promise<Uint8Array> {
+  if (typeof file.arrayBuffer === 'function') {
+    return file.arrayBuffer().then(buf => new Uint8Array(buf))
+  }
+  // 部分 WebView / jsdom 的 File 未实现 arrayBuffer()，退回 FileReader
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(new Uint8Array(reader.result as ArrayBuffer))
+    reader.onerror = () => reject(reader.error || new Error('read file failed'))
+    reader.readAsArrayBuffer(file)
+  })
+}
+
+export async function computeContentHash(file: File): Promise<string> {
+  const size = file.size || 0
+  try {
+    const buf = await readFileBytes(file)
+    let h1 = 0x811c9dc5
+    let h2 = 0x01000193
+    for (let i = 0; i < buf.length; i++) {
+      const b = buf[i]
+      h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0
+      h2 = Math.imul(h2 ^ ((b + i) & 0xff), 0x85ebca6b) >>> 0
+    }
+    return `${size.toString(16)}:${h1.toString(16)}:${h2.toString(16)}`
+  } catch {
+    return `${size}:${file.name}:${file.lastModified}`
+  }
+}
+
 export function useWorkbenchAttachments() {
   const uploadingTargets = ref<Record<string, boolean>>({})
+  /** 每个目标正在上传的文件个数（并发 N 个时，完成 1 个绝不能把 uploading 标成 false，复审 W6） */
+  const pendingCounts: Record<string, number> = {}
+  /** 当前上传批次进度（done = 已处理完，total = 本批总共，UI 显示「上传中 1/2」） */
+  const batchProgress = ref<Record<string, { done: number; total: number }>>({})
+  /** 每个目标在飞的上传 Promise 集合：派发前等它清空 → 保证派发带的是全部附件 */
+  const inFlightPromises = new Map<string, Set<Promise<unknown>>>()
+  /** 附件 id → 已确认的内容指纹（只有指纹一致才认「同一份内容」去重） */
+  const contentHashes: Record<string, string> = {}
   const pasteHoverId = ref<string | null>(null)
 
   function isUploading(id: string): boolean { return !!uploadingTargets.value[id] }
+
+  /** 上传进度（上传中返回 { done, total }，如 { done: 1, total: 2 }；没在传返回 null） */
+  function uploadProgressOf(key: string): { done: number; total: number } | null {
+    if (!isUploading(key)) return null
+    return batchProgress.value[key] || { done: 0, total: pendingCounts[key] || 0 }
+  }
+
+  /** 等这个目标当前所有在飞上传全部结束（期间新来的也会一起等完） */
+  async function waitForUploadsDone(key: string): Promise<void> {
+    while (inFlightPromises.get(key)?.size) {
+      await Promise.allSettled(Array.from(inFlightPromises.get(key)!))
+    }
+  }
 
   function ensureFile(blob: Blob, fallbackName: string): File {
     if (blob instanceof File) return blob
@@ -211,60 +267,104 @@ export function useWorkbenchAttachments() {
       ElMessage.error(`${$t('@WORKBENCH:不支持的文件类型')}（${file.name}）`)
       return undefined
     }
-    const existing = targetAttachments(t)
-    const dup = existing.find(a => a.originalName === file.name && a.size === file.size)
-    if (dup) {
-      ElMessage.info(`${file.name} ${$t('@WORKBENCH:已存在，已复用')}`)
-      return dup
-    }
+    // 计数必须在**任何 await 之前同步完成**：并发选/贴入 N 个文件时同一 tick 先把总数记上，
     const key = targetKey(t)
-    uploadingTargets.value[key] = true
-    try {
-      // 大图先压再传：上限虽已放到 20MB，但下游（Claude Code 读图 / 模型 base64 多模态）
-      // 只认 5MB 上下，上传前是唯一能同时满足两头的卡点。压不动就原样传，由大小上限兜底。
-      let out = file
-      if (shouldCompressImage(file)) {
-        const packed = await compressImage(file)
-        if (packed) {
-          out = ensureFile(packed.blob, replaceExt(file.name, packed.ext))
-          ElMessage.info($t('@WORKBENCH:图片过大，已压缩后上传：{from} → {to}', {
-            from: humanSize(file.size),
-            to: humanSize(out.size)
-          }))
+    // 否则第 1 个小文件算完指纹并传完时第 2 个大文件还没进计数 → 上传中会闪一下 false（W6）。
+    const priorSameName = targetAttachments(t).filter(a => a.originalName === file.name && a.id)
+
+    if (!pendingCounts[key]) {
+      batchProgress.value = { ...batchProgress.value, [key]: { done: 0, total: 0 } }
+    }
+    pendingCounts[key] = (pendingCounts[key] || 0) + 1
+    const curBatch = batchProgress.value[key] || { done: 0, total: 0 }
+    batchProgress.value = { ...batchProgress.value, [key]: { done: curBatch.done, total: curBatch.total + 1 } }
+    uploadingTargets.value = { ...uploadingTargets.value, [key]: true }
+
+    const task = (async (): Promise<Attachment | undefined> => {
+      try {
+        // 内容指纹：同名同大小但内容不同 → 不复用旧附件 id，而是重新上传并替换旧记录（复审 W6）。
+        // 只有「指纹确认相同」才复用（省一次上传，且保证传的还是那份内容）。
+        const hash = await computeContentHash(file)
+        const existingNow = targetAttachments(t)
+        const dup = existingNow.find(a => a.originalName === file.name && contentHashes[a.id] === hash)
+        if (dup) {
+          ElMessage.info(`${file.name} ${$t('@WORKBENCH:已存在，已复用')}`)
+          return dup
+        }
+        // 大图先压再传：上限虽已放到 20MB，但下游（Claude Code 读图 / 模型 base64 多模态）
+        // 只认 5MB 上下，上传前是唯一能同时满足两头的卡点。压不动就原样传，由大小上限兜底。
+        let out = file
+        if (shouldCompressImage(file)) {
+          const packed = await compressImage(file)
+          if (packed) {
+            out = ensureFile(packed.blob, replaceExt(file.name, packed.ext))
+            ElMessage.info($t('@WORKBENCH:图片过大，已压缩后上传：{from} → {to}', {
+              from: humanSize(file.size),
+              to: humanSize(out.size)
+            }))
+          }
+        }
+        if (out.size > MAX_ATTACHMENT_BYTES) {
+          ElMessage.error(`「${file.name}」${$t('@WORKBENCH:超过 {size} 限制', { size: humanSize(MAX_ATTACHMENT_BYTES) })}`)
+          return undefined
+        }
+        const res = await fetch(targetUploadUrl(t), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            // 文件名必须百分号编码：HTTP 头只允许 ISO-8859-1，中文文件名
+            // （「登录模块-改造前.png」这种）原样塞进 header 会让 fetch **在发请求前**抛错 ——
+            // 上传根本没出去，用户只看到一句 "上传失败：String contains non ISO-8859-1 code point"。
+            // 服务端对应解码，见 writeAttachmentTo 里的 decodeHeaderName。
+            'X-Original-Name': encodeURIComponent(out.name),
+            'X-Mime-Type': out.type || 'application/octet-stream'
+          },
+          body: out
+        }).then(r => r.json())
+        if (res.success) {
+          // 每次写列表都重读最新的 targetAttachments(t)（并发上传时不用旧的快照数组覆盖别人）
+          const nextList = [...targetAttachments(t), res.attachment]
+          setTargetAttachments(t, nextList)
+          contentHashes[res.attachment.id] = hash
+          ElMessage.success(`${$t('@WORKBENCH:已添加：')}${out.name}`)
+          // 替换同名旧记录（内容不同才走到这）：新文件已在列表里，再清理旧的服务端暂存/落盘文件
+          for (const old of priorSameName) {
+            if (old.id === res.attachment.id) continue
+            try {
+              const del = await fetch(targetDeleteUrl(t, old.id), { method: 'DELETE' }).then(r => r.json())
+              if (del?.success) {
+                setTargetAttachments(t, targetAttachments(t).filter(a => a.id !== old.id))
+              }
+            } catch { /* 旧记录清理失败不影响新附件可用 */ }
+          }
+          return res.attachment
+        } else {
+          ElMessage.error(res.error || $t('@WORKBENCH:上传失败'))
+          return undefined
+        }
+      } catch (err: any) {
+        ElMessage.error($t('@WORKBENCH:上传失败') + '：' + (err && err.message || err))
+        return undefined
+      } finally {
+        pendingCounts[key] = Math.max(0, (pendingCounts[key] || 1) - 1)
+        const b = batchProgress.value[key] || { done: 0, total: 1 }
+        if (pendingCounts[key] === 0) {
+          uploadingTargets.value = { ...uploadingTargets.value, [key]: false }
+          const nextP = { ...batchProgress.value }
+          delete nextP[key]
+          batchProgress.value = nextP
+        } else {
+          batchProgress.value = { ...batchProgress.value, [key]: { done: b.done + 1, total: b.total } }
         }
       }
-      if (out.size > MAX_ATTACHMENT_BYTES) {
-        ElMessage.error(`「${file.name}」${$t('@WORKBENCH:超过 {size} 限制', { size: humanSize(MAX_ATTACHMENT_BYTES) })}`)
-        return undefined
-      }
-      const res = await fetch(targetUploadUrl(t), {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/octet-stream',
-          // 文件名必须百分号编码：HTTP 头只允许 ISO-8859-1，中文文件名
-          // （「登录模块-改造前.png」这种）原样塞进 header 会让 fetch **在发请求前**抛错 ——
-          // 上传根本没出去，用户只看到一句 "上传失败：String contains non ISO-8859-1 code point"。
-          // 服务端对应解码，见 writeAttachmentTo 里的 decodeHeaderName。
-          'X-Original-Name': encodeURIComponent(out.name),
-          'X-Mime-Type': out.type || 'application/octet-stream'
-        },
-        body: out
-      }).then(r => r.json())
-      if (res.success) {
-        const list = targetAttachments(t)
-        list.push(res.attachment)
-        setTargetAttachments(t, list)
-        ElMessage.success(`${$t('@WORKBENCH:已添加：')}${out.name}`)
-        return res.attachment
-      } else {
-        ElMessage.error(res.error || $t('@WORKBENCH:上传失败'))
-        return undefined
-      }
-    } catch (err: any) {
-      ElMessage.error($t('@WORKBENCH:上传失败') + '：' + (err && err.message || err))
-      return undefined
+    })()
+
+    if (!inFlightPromises.has(key)) inFlightPromises.set(key, new Set())
+    inFlightPromises.get(key)!.add(task)
+    try {
+      return await task
     } finally {
-      uploadingTargets.value[key] = false
+      inFlightPromises.get(key)?.delete(task)
     }
   }
 
@@ -318,6 +418,8 @@ export function useWorkbenchAttachments() {
     uploadingTargets,
     pasteHoverId,
     isUploading,
+    uploadProgressOf,
+    waitForUploadsDone,
     ensureFile,
     isImageAttachment,
     humanSize,

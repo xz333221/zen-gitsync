@@ -28,6 +28,7 @@
 -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import { $t } from '@/lang/static'
 import { Send as Promotion, Expand, PanelLeftClose as Fold, RotateCw as Refresh, ArrowDown, ArrowRight, Check, MapPin as LocationInformation, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import type {
@@ -205,13 +206,14 @@ const draftAttachments = ref<Attachment[]>([])
 const DRAFT_RAW_BASE = '/api/workbench/orchestrator/attachments'
 const attachTarget = computed<AttachmentTarget>(() => ({
   kind: 'draft',
-  list: draftAttachments.value,
-  // 必须换成新数组：uploadAttachment 是"先 push 再回写"，
-  // 若这里赋回同一个引用，Vue 收不到变更、缩略图不会出现。
+  // getter 实时读最新草稿列表：并发上传多个附件时，后完成的不会因为拿着发起时的旧数组快照把先完成的那张覆盖掉
+  get list() { return draftAttachments.value },
   replace: (next) => { draftAttachments.value = next },
 }))
 const {
   isUploading,
+  uploadProgressOf,
+  waitForUploadsDone,
   isImageAttachment,
   humanSize,
   onAttachmentPaste,
@@ -221,6 +223,7 @@ const {
 } = useWorkbenchAttachments()
 
 const attachBusy = computed(() => isUploading('draft'))
+const draftUploadProgress = computed(() => uploadProgressOf('draft'))
 const attachDragging = ref(false)
 
 // ── 图片 → 文字 ─────────────────────────────────────────────────────────
@@ -272,7 +275,25 @@ function clearAttachments() { draftAttachments.value = [] }
  */
 function clearDraft() { draft.value = '' }
 
-defineExpose({ clearAttachments, clearDraft })
+/**
+ * 派发成功后清理「本次已发送的那一份」（复审 W5）：
+ * 请求在途期间用户在输入框里新打的第二条正文、新添加的附件必须原样留下 ——
+ * 不能 `draft.value = ''` / `draftAttachments.value = []` 把整框一锅端。
+ * 正文规则：完全一致 → 清空；以已发送文本开头（在末尾续写的）→ 只剥掉已发送前缀；
+ * 其它（用户中途改写了已发送部分）→ 保守保留全文，宁多留不少丢。
+ */
+function settleDispatchSuccess(sentText: string, sentAtts: Attachment[]) {
+  const sentIds = new Set((sentAtts || []).map(a => a.id))
+  if (sentIds.size > 0) {
+    draftAttachments.value = draftAttachments.value.filter(a => !sentIds.has(a.id))
+  }
+  const sent = (sentText || '').trim()
+  if (!sent) return
+  if (draft.value.trim() === sent) draft.value = ''
+  else if (draft.value.startsWith(sent)) draft.value = draft.value.slice(sent.length).replace(/^\s+/, '')
+}
+
+defineExpose({ clearAttachments, clearDraft, settleDispatchSuccess })
 
 // ── 预设提示词：这里只负责"显示会带上什么"与"这次带不带" ──────────────
 // 提示词正文一律由服务端在派发时解析后写进任务（resolveDispatchPrompt），
@@ -333,7 +354,14 @@ const canSend = computed(
   () => hasAnyExecutor.value && draft.value.trim().length > 0
     && !props.dispatching && !attachBusy.value && !overLimit.value
 )
-function send() {
+async function send() {
+  if (!hasAnyExecutor.value || draft.value.trim().length === 0) return
+  // 快捷键/回车触发时若附件还在上传：等全部上传完成再发，保证不漏刚加的第二张图（复审 W6）。
+  // 按钮本身在上传中也是禁用态（canSend 含 !attachBusy），这里兜住键盘路径。
+  if (attachBusy.value) {
+    ElMessage.info($t('@WORKBENCH:附件还在上传中，全部完成后自动派发'))
+    await waitForUploadsDone('draft')
+  }
   if (!canSend.value) return
   emit('dispatch', {
     text: draft.value.trim(),
@@ -1100,6 +1128,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
         :is-image="isImageAttachment"
         :human-size="humanSize"
         :is-uploading="attachBusy"
+        :upload-progress="draftUploadProgress"
         :is-paste-hover="attachDragging"
         :on-pick="onPickAttachment"
         :on-remove="onRemoveAttachment"

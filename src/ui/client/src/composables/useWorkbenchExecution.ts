@@ -44,6 +44,10 @@ export function useWorkbenchExecution(
     uploadAttachment: (target: any, file: File) => Promise<Attachment | undefined>
     /** 本次执行用哪个本地 CLI（claude | opencode | codex）。工作台执行按钮旁的临时选择 */
     getExecutor: () => TaskExecutorId
+    /** 等待这个任务还在上传中的任务附件全部落盘（派发/续聊前调用，避免刚拖入的图没传上） */
+    waitForUploads?: (task: Task) => Promise<void>
+    /** 续聊没能发出时把文字与附件恢复进输入框（用户取消重试或放弃时草稿不丢） */
+    restoreContinueDraft?: (text: string, files: SelectedFile[]) => void
   }
 ) {
   // 所有执行请求统一带上 executor；不传时后端回落到配置里的全局默认。
@@ -52,6 +56,8 @@ export function useWorkbenchExecution(
   }
 
   async function runTask(t: Task): Promise<boolean> {
+    // 先等任务附件在途上传落盘，再保存并执行（否则刚拖入还没传完的图片赶不上这一轮）
+    await options.waitForUploads?.(t)
     // 先把编辑器里当前内容真正落盘并确认成功；保存失败就绝不发起执行，
     // 否则服务端仍会按磁盘上的旧描述跑（用户看到的是刚改完的新内容）。
     const saved = await options.ensureTaskSaved(t)
@@ -251,10 +257,47 @@ export function useWorkbenchExecution(
    *  只把**本轮上传成功**的附件交给 /continue —— 气泡上"本轮携带的图片"
    *  就是这几条（历史附件已在该轮 resume 的会话上下文里，不再整包重发）。 */
   async function deliverChat(t: Task, item: { text: string; files: SelectedFile[] }): Promise<boolean> {
+    // 先等任务里还没传完的上传全部完成（复审计数口径），再处理本轮附件
+    await options.waitForUploads?.(t)
     const roundAtts: Attachment[] = []
-    for (const sf of item.files) {
-      const rec = await options.uploadAttachment({ kind: 'task', task: t }, sf.file)
-      if (rec) roundAtts.push(rec)
+    let remaining = [...item.files]
+    while (remaining.length > 0) {
+      const failedFiles: SelectedFile[] = []
+      for (const sf of remaining) {
+        const rec = await options.uploadAttachment({ kind: 'task', task: t }, sf.file)
+        if (rec) roundAtts.push(rec)
+        else failedFiles.push(sf)
+      }
+      remaining = failedFiles
+      if (remaining.length === 0) break
+      // 有附件没传上：绝不悄悄把「文字 + 空附件」发给续聊接口（复审 W6）。
+      // 交给用户选：重试上传 / 仅发送文字 / 放弃（Esc 或关闭）。
+      const names = remaining.map(f => f.file.name).join('、')
+      let action: 'retry' | 'textOnly' | 'cancel' = 'cancel'
+      try {
+        await ElMessageBox.confirm(
+          $t('@WORKBENCH:{n} 个附件（{names}）没有上传成功，消息暂未发送。点「重试上传」重新上传；点「仅发送文字」不带附件发送。', {
+            n: remaining.length,
+            names
+          }),
+          $t('@WORKBENCH:附件上传失败'),
+          {
+            confirmButtonText: $t('@WORKBENCH:重试上传'),
+            cancelButtonText: $t('@WORKBENCH:仅发送文字'),
+            distinguishCancelAndClose: true,
+            showClose: false,
+            closeOnClickModal: false,
+            type: 'warning'
+          }
+        )
+        action = 'retry'
+      } catch (e: any) {
+        // distinguishCancelAndClose 下点「仅发送文字」reject('cancel')，Esc/关闭 reject('close')
+        action = e === 'cancel' ? 'textOnly' : 'cancel'
+      }
+      if (action === 'retry') continue
+      if (action === 'textOnly') return await continueChat(t, item.text, undefined, [])
+      return false
     }
     return await continueChat(t, item.text, undefined, roundAtts)
   }
@@ -359,7 +402,9 @@ export function useWorkbenchExecution(
       enqueueChat(t, msg, payload.files)
       return
     }
-    await deliverChat(t, { text: msg, files: payload.files })
+    const ok = await deliverChat(t, { text: msg, files: payload.files })
+    // 上传失败被取消/放弃（或续接接口失败）时把文字与附件恢复进输入框，不让用户白打一遍（W6）
+    if (!ok) options.restoreContinueDraft?.(payload.text, payload.files)
   }
 
   /**

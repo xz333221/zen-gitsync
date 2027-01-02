@@ -21,6 +21,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, Check, Cable as Connection, FileText 
 import AttachmentZone from '@components/AttachmentZone.vue'
 import { ChatInput, ChatContainer } from 'zen-ai-chat-ui'
 import type { ChatMessage } from 'zen-ai-chat-ui'
+import type { SelectedFile } from 'zen-ai-chat-ui'
 import 'zen-ai-chat-ui/style.css'
 import { avatarForExecutor } from '@/utils/agentAvatar'
 import { MESSAGE_RAIL_CONFIG, agentFileChangeLabels, agentQueueLabels } from '@/utils/agentConversations'
@@ -936,7 +937,7 @@ onBeforeUnmount(() => {
 // ── 附件上传已抽到 composables/useWorkbenchAttachments.ts ────────────
 const {
   pasteHoverId,
-  isUploading, isImageAttachment, humanSize,
+  isUploading, uploadProgressOf, waitForUploadsDone, isImageAttachment, humanSize,
   onAttachmentPaste, onAttachmentDrop,
   uploadAttachment, removeAttachment, pickAttachmentFile
 } = useWorkbenchAttachments()
@@ -959,7 +960,11 @@ const {
     clearJobsByTask,
     ensureTaskSaved,
     uploadAttachment,
-    getExecutor: () => selectedTaskExecutor.value
+    getExecutor: () => selectedTaskExecutor.value,
+    waitForUploads: (t: Task) => waitForUploadsDone(`task-${t.id}`),
+    restoreContinueDraft: (text: string, files: SelectedFile[]) => {
+      continueInputRef.value?.fillDraft(text, files)
+    }
   }
 )
 
@@ -1534,6 +1539,7 @@ function onEditQueuedChat(taskId: string, queuedId: string) {
             :is-image="isImageAttachment"
             :human-size="humanSize"
             :is-uploading="isUploading('task-' + selectedTask.id)"
+            :upload-progress="uploadProgressOf('task-' + selectedTask.id)"
             :is-paste-hover="pasteHoverId === 'task-' + selectedTask.id"
             :on-pick="() => pickAttachmentFile({ kind: 'task', task: selectedTask })"
             :on-remove="(att) => removeAttachment({ kind: 'task', task: selectedTask }, att)"
