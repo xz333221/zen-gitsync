@@ -13,12 +13,20 @@
 // limitations under the License.
 //
 import { nextTick, watch, type Ref } from 'vue'
-import type { SelectedFile } from 'zen-ai-chat-ui'
+import type { PastedTextBlock, SelectedFile } from 'zen-ai-chat-ui'
+
+/** 一份会话草稿：手打的正文 + 待发附件 + 粘贴折叠成的方块（zen-ai-chat-ui beta.64 起） */
+interface SessionDraft {
+  text: string
+  files: SelectedFile[]
+  pastedTexts: PastedTextBlock[]
+}
 
 /** 输入框（ChatInput / ChatContainer）暴露的草稿读写能力 */
 export interface DraftInputHandle {
-  getDraft?: () => { text: string; files: SelectedFile[] }
-  setDraft?: (text: string, files?: SelectedFile[]) => void
+  /** pastedTexts 是 beta.64 才有的字段 —— 老实现（或测试桩）不返回也认 */
+  getDraft?: () => { text: string; files: SelectedFile[]; pastedTexts?: PastedTextBlock[] }
+  setDraft?: (text: string, files?: SelectedFile[], pastedTexts?: PastedTextBlock[]) => void
 }
 
 /** 新建会话（还没落盘、currentSessionId 为 null）时草稿挂在哪个 key 下 */
@@ -48,27 +56,32 @@ export function useSessionDrafts<T extends DraftInputHandle>(options: {
   inputRef: Ref<T | null>
 }) {
   const { sessionId, inputRef } = options
-  const cache = new Map<string, { text: string; files: SelectedFile[] }>()
+  const cache = new Map<string, SessionDraft>()
 
   const keyOf = (id: string | null | undefined) => id || NEW_SESSION_DRAFT_KEY
 
-  function read(): { text: string; files: SelectedFile[] } | null {
+  function read(): SessionDraft | null {
     const handle = inputRef.value
     if (!handle?.getDraft) return null
     const draft = handle.getDraft()
-    return { text: draft?.text || '', files: [...(draft?.files || [])] }
+    return {
+      text: draft?.text || '',
+      files: [...(draft?.files || [])],
+      // 粘贴大段文本折叠成的方块也要跟着草稿走，切会话切回来不能丢
+      pastedTexts: [...(draft?.pastedTexts || [])]
+    }
   }
 
-  function write(draft: { text: string; files: SelectedFile[] } | undefined) {
+  function write(draft: SessionDraft | undefined) {
     const handle = inputRef.value
     if (!handle?.setDraft) return
-    handle.setDraft(draft?.text || '', draft?.files || [])
+    handle.setDraft(draft?.text || '', draft?.files || [], draft?.pastedTexts || [])
   }
 
   function save(key: string) {
     const draft = read()
     if (!draft) return
-    if (draft.text || draft.files.length > 0) cache.set(key, draft)
+    if (draft.text || draft.files.length > 0 || draft.pastedTexts.length > 0) cache.set(key, draft)
     else cache.delete(key)
   }
 
