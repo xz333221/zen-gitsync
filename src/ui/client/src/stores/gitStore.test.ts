@@ -22,6 +22,8 @@
 //   2. $reset() 确实会清空用户信息 —— 这正是切目录后必须重拉的缘由。
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { useConfigStore } from './configStore'
+import { nextTick } from 'vue'
 import { useGitStore, DEFAULT_INITIAL_COMMIT_MESSAGE, findGeneratedDirPrefix, buildInitialCommitGitignoreRules } from './gitStore'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -852,7 +854,8 @@ describe('gitStore 普通提交不自动推送 / 显式发布分支', () => {
     expect(withButton).toBeTruthy()
     const button = findVNode(withButton.message, n => n.type === 'button')
     expect(button).toBeTruthy()
-    expect(collectVNodeText(button)).toContain('@C298B:发布分支')
+    // 按钮文案明确写出目标分支与远程
+    expect(collectVNodeText(button)).toContain('@13D1C:发布 {branch} 到 {remote}')
     expect(calls.some(c => c.url.startsWith('/api/git/push-with-upstream'))).toBe(false)
 
     await button.props.onClick()
@@ -917,6 +920,78 @@ describe('gitStore 普通提交不自动推送 / 显式发布分支', () => {
     expect(result).toBe('committed')
     const push = calls.find(c => c.url.startsWith('/api/git/push-with-upstream'))
     expect(push?.body).toEqual({ branch: 'main', remote: 'backup' })
+  })
+  test('发布提示按钮：切分支后点击已过期，提示过期且不发请求', async () => {
+    const { calls } = stubCommitApi()
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.currentBranch = 'ux'
+    store.hasUpstream = false
+    store.remotes = [remote('backup')]
+    store.remoteUrl = 'git@example.com:backup.git'
+
+    await store.commitChanges('local only', false, { autoRefresh: false })
+    const messageCalls = (ElMessage as any).mock.calls.map((c: any[]) => c[0])
+    const withButton = messageCalls.find((m: any) => m?.message && typeof m.message === 'object')
+    const button = findVNode(withButton.message, n => n.type === 'button')
+    expect(button).toBeTruthy()
+
+    store.currentBranch = 'second'
+    ;(ElMessage as any).warning?.mockClear?.()
+    await button.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    expect(calls.some(c => c.url.startsWith('/api/git/push-with-upstream'))).toBe(false)
+    expect((ElMessage as any).warning).toHaveBeenCalledWith('@13D1C:操作已过期，当前分支或仓库已变化')
+  })
+
+  test('切分支 / 切项目 / 远程变更会关闭旧的发布提示（只关这一条）', async () => {
+    for (const mutate of [
+      async (store: any) => { store.currentBranch = 'other' },
+      async (store: any) => { store.remotes = [remote('mirror')] },
+    ]) {
+      setActivePinia(createPinia())
+      const close = vi.fn()
+      const originalImpl = vi.mocked(ElMessage).getMockImplementation()
+      vi.mocked(ElMessage).mockImplementation((() => ({ close })) as any)
+      const { calls } = stubCommitApi()
+      const store = useGitStore()
+      store.isGitRepo = true
+      store.currentBranch = 'ux'
+      store.hasUpstream = false
+      store.remotes = [remote('backup')]
+      store.remoteUrl = 'git@example.com:backup.git'
+
+      await store.commitChanges('local only', false, { autoRefresh: false })
+      expect(calls.some(c => c.url.startsWith('/api/git/push-with-upstream'))).toBe(false)
+
+      await mutate(store)
+      await nextTick()
+      expect(close).toHaveBeenCalled()
+
+      vi.mocked(ElMessage).mockImplementation(originalImpl as any)
+    }
+  })
+
+  test('切项目（currentDirectory 变化）会关闭旧的发布提示', async () => {
+    const close = vi.fn()
+    const originalImpl = vi.mocked(ElMessage).getMockImplementation()
+    vi.mocked(ElMessage).mockImplementation((() => ({ close })) as any)
+    stubCommitApi()
+    const store = useGitStore()
+    const cfg = useConfigStore()
+    store.isGitRepo = true
+    store.currentBranch = 'ux'
+    store.hasUpstream = false
+    store.remotes = [remote('backup')]
+    store.remoteUrl = 'git@example.com:backup.git'
+
+    await store.commitChanges('local only', false, { autoRefresh: false })
+    expect(close).not.toHaveBeenCalled()
+    cfg.currentDirectory = '/another/repo'
+    await nextTick()
+    expect(close).toHaveBeenCalled()
+    vi.mocked(ElMessage).mockImplementation(originalImpl as any)
   })
 })
 
@@ -1197,5 +1272,190 @@ describe('gitStore 提交范围正确性', () => {
     expect(commits[1].body.message).toBe('retry me')
     // 成功后清空选择
     expect(store.selectedFiles.size).toBe(0)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 分支切换清理选择 + 状态读取失败保留上次结果 + 远程单一数据源/竞态
+// ---------------------------------------------------------------------------
+describe('gitStore 切换分支清理选择', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function stubCheckout(ok: boolean) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const target = String(url)
+      const json = (payload: unknown) => new Response(JSON.stringify(payload), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+      if (target === '/api/checkout') return json({ success: ok, branch: 'second', error: ok ? undefined : 'boom' })
+      if (target.startsWith('/api/branch-status')) return json({ hasUpstream: false, ahead: 0, behind: 0 })
+      if (target.startsWith('/api/branch')) return json({ branch: 'second' })
+      return json({})
+    }))
+  }
+
+  test('切换分支成功后退出选择模式并清空勾选', async () => {
+    stubCheckout(true)
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.currentBranch = 'main'
+    store.isSelectionMode = true
+    store.selectedFiles = new Set(['a.txt'])
+
+    const ok = await store.changeBranch('second')
+
+    expect(ok).toBe(true)
+    expect(store.isSelectionMode).toBe(false)
+    expect(store.selectedFiles.size).toBe(0)
+  })
+
+  test('切换分支失败时保留原有选择状态', async () => {
+    stubCheckout(false)
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.currentBranch = 'main'
+    store.isSelectionMode = true
+    store.selectedFiles = new Set(['a.txt'])
+
+    const ok = await store.changeBranch('second')
+
+    expect(ok).toBe(false)
+    expect(store.isSelectionMode).toBe(true)
+    expect([...store.selectedFiles]).toEqual(['a.txt'])
+  })
+})
+
+describe('gitStore 状态读取失败保留上次结果', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    ;(ElMessage as any).mockClear?.()
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function stubStatus(handler: () => Promise<Response> | Response) {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/status_porcelain')) return handler()
+      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+  }
+  const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), {
+    status, headers: { 'Content-Type': 'application/json' },
+  })
+
+  test('先成功读取 2 项；随后 500 失败 → 保留旧列表并记录 error 原因', async () => {
+    const store = useGitStore()
+    store.isGitRepo = true
+    stubStatus(() => json({ status: ' M a.txt\n?? b.txt' }))
+    expect(await store.fetchStatus()).toBe(true)
+    expect(store.statusLoadState).toBe('success')
+    expect(store.fileList).toHaveLength(2)
+    expect(store.lastStatusError).toBe('')
+
+    stubStatus(() => json({ error: 'status command failed' }, 500))
+    expect(await store.fetchStatus()).toBe(false)
+    expect(store.statusLoadState).toBe('error')
+    expect(store.lastStatusError).toContain('status command failed')
+    // 磁盘文件没被删，旧结果不能被清空
+    expect(store.fileList).toHaveLength(2)
+  })
+
+  test('resetStatusLoadState / $reset 清掉旧仓库的错误状态', async () => {
+    const store = useGitStore()
+    store.isGitRepo = true
+    stubStatus(() => json({ error: 'boom' }, 500))
+    await store.fetchStatus()
+    expect(store.statusLoadState).toBe('error')
+
+    store.resetStatusLoadState()
+    expect(store.statusLoadState).toBe('idle')
+    expect(store.lastStatusError).toBe('')
+
+    await store.fetchStatus()
+    expect(store.statusLoadState).toBe('error')
+    store.$reset()
+    expect(store.statusLoadState).toBe('idle')
+    expect(store.lastStatusError).toBe('')
+    expect(store.isSelectionMode).toBe(false)
+    expect(store.selectedFiles.size).toBe(0)
+  })
+})
+
+describe('gitStore 远程单一数据源与竞态', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+  const json = (payload: unknown) => new Response(JSON.stringify(payload), {
+    status: 200, headers: { 'Content-Type': 'application/json' },
+  })
+  const remote = (name: string, isUpstream = false) => ({
+    name,
+    fetchUrl: `git@example.com:${name}.git`,
+    pushUrls: [`git@example.com:${name}.git`],
+    hasExplicitPushUrls: false,
+    isPushDefault: false,
+    isUpstream,
+  })
+
+  test('仅配置 upstream 远程时 fetchRemotes 推导出 remoteUrl，且不再请求 /api/remote-url', async () => {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      urls.push(String(url))
+      if (String(url) === '/api/remotes') {
+        return json({ success: true, remotes: [remote('upstream', true)], pushDefault: '' })
+      }
+      return json({ success: true })
+    }))
+    const store = useGitStore()
+    store.isGitRepo = true
+
+    await store.fetchRemotes()
+
+    expect(store.remotes).toHaveLength(1)
+    expect(store.remotes[0].name).toBe('upstream')
+    expect(store.remoteUrl).toBe('git@example.com:upstream.git')
+    expect(urls).not.toContain('/api/remote-url')
+    expect(store.resolvePublishRemoteName()).toBe('upstream')
+
+    urls.length = 0
+    await store.getRemoteUrl()
+    expect(urls).toEqual(['/api/remotes'])
+  })
+
+  test('晚返回的旧远程请求被丢弃，不覆盖较新的列表与地址', async () => {
+    const resolvers: Array<(r: Response) => void> = []
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      if (String(url) === '/api/remotes') {
+        return new Promise<Response>((resolve) => { resolvers.push(resolve) })
+      }
+      return Promise.resolve(json({ success: true }))
+    }))
+    const store = useGitStore()
+    store.isGitRepo = true
+
+    const first = store.fetchRemotes()
+    const second = store.fetchRemotes()
+    expect(resolvers).toHaveLength(2)
+
+    // 新请求先返回：列表 1 项 upstream，地址有效
+    resolvers[1](json({ success: true, remotes: [remote('upstream', true)], pushDefault: '' }))
+    await second
+    expect(store.remotes).toHaveLength(1)
+    expect(store.remoteUrl).toBe('git@example.com:upstream.git')
+
+    // 旧请求晚返回：只认识 origin 且返回空列表/空地址 → 必须被丢弃
+    resolvers[0](json({ success: true, remotes: [], pushDefault: '' }))
+    await first
+    expect(store.remotes).toHaveLength(1)
+    expect(store.remoteUrl).toBe('git@example.com:upstream.git')
   })
 })

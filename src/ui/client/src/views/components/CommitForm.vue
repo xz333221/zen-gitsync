@@ -35,6 +35,37 @@ const aiGenerating = ref(false);
 // AI 提交并推送的「AI 生成信息」阶段（之后的暂存/提交/推送由按钮自己的
 // gitStore.isAddingFiles / isCommiting / isPushing 驱动 loading）
 const aiQuickPushing = ref(false);
+// AI 生成期间上下文（项目/分支/选择模式/所选文件）发生变化时置位：
+// 不自动提交，保留生成内容并提示用户核对/重新生成
+const aiStaleContext = ref(false);
+
+interface AiContextSnapshot {
+  directory: string
+  branch: string
+  isSelectionMode: boolean
+  selectedFiles: string[]
+}
+
+function captureAiContextSnapshot(): AiContextSnapshot {
+  return {
+    directory: [configStore.currentDirectory || '', (gitStore as any).currentProjectPath || ''].join('|'),
+    branch: gitStore.currentBranch || '',
+    isSelectionMode: !!gitStore.isSelectionMode,
+    selectedFiles: [...(gitStore.selectedFiles ?? [])].map(p => String(p)).sort(),
+  }
+}
+
+function isAiContextChanged(snapshot: AiContextSnapshot): boolean {
+  const current = captureAiContextSnapshot()
+  if (current.directory !== snapshot.directory) return true
+  if (current.branch !== snapshot.branch) return true
+  if (current.isSelectionMode !== snapshot.isSelectionMode) return true
+  if (current.selectedFiles.length !== snapshot.selectedFiles.length) return true
+  for (let i = 0; i < current.selectedFiles.length; i++) {
+    if (current.selectedFiles[i] !== snapshot.selectedFiles[i]) return true
+  }
+  return false
+}
 
 /**
  * 请求 AI 生成提交信息并写入表单字段（标准化模式写 类型/范围/描述，
@@ -112,6 +143,7 @@ async function handleAiGenerateCommit() {
 async function handleAiQuickPush() {
   if (aiQuickPushing.value) return;
   aiQuickPushing.value = true;
+  aiStaleContext.value = false;
   try {
     const isSelectedMode = gitStore.isSelectionMode && gitStore.selectedFiles.size > 0;
     const hasChanges = gitStore.fileList.some(
@@ -119,6 +151,8 @@ async function handleAiQuickPush() {
     );
 
     if (isSelectedMode || hasChanges) {
+      // 发起前记录上下文快照：生成期间改选/退出选择/切项目/切分支都不能静默提交
+      const snapshot = captureAiContextSnapshot()
       // 2026-10-10：这一段原先盖了一层全屏 GlobalLoading，只为等一个网络请求
       // 就把整个界面糊住（用户："这个不要搞成全屏的，就在按钮上 loading 就行"）。
       // 现在生成期间的反馈全部由按钮自己承担 —— AiQuickPushButton 的
@@ -126,6 +160,12 @@ async function handleAiQuickPush() {
       // 这里不再碰全局遮罩；随后的暂存/提交/推送照旧走 gitStore 那套状态。
       const ok = await requestAiCommitMessage();
       if (!ok) return;
+
+      // 上下文已变化：不自动提交，生成内容留在提交框里让用户核对
+      if (isAiContextChanged(snapshot)) {
+        aiStaleContext.value = true
+        return
+      }
 
       // finalCommitMessage / hasUserCommitMessage 是 computed，要等这一帧的
       // props 传导下去，QuickPushButton 才拿得到新的提交信息
@@ -685,6 +725,19 @@ function handleMessageSelect(item: { value: string; isSettings?: boolean }) {
 
     <div class="card-content app-card-content">
       <div class="layout-container">
+        <!-- AI 生成期间上下文变化：保留生成内容但不自动提交 -->
+        <div v-if="aiStaleContext" class="ai-stale-notice" role="status">
+          <span class="ai-stale-text">{{ $t('@13D1C:上下文已变化，未自动提交') }}</span>
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :loading="aiQuickPushing"
+            @click="handleAiQuickPush"
+          >
+            {{ $t('@13D1C:按当前选择重新生成') }}
+          </el-button>
+        </div>
         <!-- 如果没有配置Git用户信息，显示提示 -->
         <div
           v-if="gitStore.userName === '' || gitStore.userEmail === ''"
@@ -1229,6 +1282,21 @@ git config --global user.email "your.email@example.com"</pre
 
 .git-config-warning {
   width: 100%;
+}
+
+/* 上下文变化提示：行内提示条，不做卡片装饰 */
+.ai-stale-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-base);
+  padding: var(--spacing-xs) 0;
+  font-size: var(--font-size-sm);
+  color: var(--color-warning, #e6a23c);
+}
+
+.ai-stale-text {
+  color: var(--text-primary);
 }
 
 .merge-in-progress-banner {

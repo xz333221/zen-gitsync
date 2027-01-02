@@ -83,7 +83,20 @@ const isSelectionMode = computed<boolean>(() => gitStore.isSelectionMode)
 
 // 切换选择模式
 function toggleSelectionMode() {
+  const entering = !gitStore.isSelectionMode
+  // 树状视图没有复选框：进入选择模式时自动切回列表视图，保证勾选可见
+  if (entering && viewMode.value === 'tree') {
+    viewMode.value = 'list'
+  }
   gitStore.toggleSelectionMode()
+}
+
+// 切换文件视图：选择模式只在列表视图提供复选框，切到树状时保持列表视图
+function setViewMode(mode: 'list' | 'tree') {
+  if (mode === 'tree' && gitStore.isSelectionMode) {
+    return
+  }
+  viewMode.value = mode
 }
 
 // 切换文件选择状态
@@ -222,6 +235,13 @@ const groupTitles = computed<Record<FileGroupKey, string>>(() => ({
 const listRows = computed(() => buildListRows(gitStore.fileList, collapsedGroups.value, groupTitles.value));
 
 const currentDirectory = ref(props.initialDirectory || '');
+// 状态读取三态：失败 / 加载中 / 已确认无变更（undefined 视为兼容旧 mock 的 success）
+const statusLoadState = computed<'idle' | 'loading' | 'success' | 'error'>(() => {
+  return (gitStore.statusLoadState as any) ?? 'success'
+})
+const lastStatusError = computed<string>(() => {
+  return (gitStore.lastStatusError as any) || ''
+})
 async function loadStatus() {
   try {
     // 如果没有初始目录，才需要请求当前目录
@@ -236,11 +256,16 @@ async function loadStatus() {
     }
 
     // 使用gitStore获取Git状态（只获取文件状态）
-    await gitStore.fetchStatus()
+    const ok = await gitStore.fetchStatus()
 
     // 分支状态(ahead/behind/upstream)由 App.vue onMounted 的 getBranchStatus(true) 强制刷新过,
     // 这里不再重复调用 —— 之前重复 fetch 会被启动期的 bootFetch (git fetch --all) 阻塞,
     // 实测多耗 3s+,且数据无变化(性能修复)。
+
+    // 读取失败时绝不提示「Git 状态已刷新」
+    if (ok === false) {
+      return
+    }
 
     ElMessage({
       message: $t('@13D1C:Git 状态已刷新'),
@@ -255,6 +280,10 @@ async function loadStatus() {
       type: 'error',
     })
   }
+}
+
+function retryLoadStatus() {
+  void loadStatus()
 }
 
 // 解锁单个文件（带确认）
@@ -774,6 +803,12 @@ async function initGitRepo() {
   }
 }
 
+// 当前发布目标远程（与 store 的发布提示共用同一套选择逻辑）
+const publishTargetRemote = computed(() => {
+  const name = gitStore.resolvePublishRemoteName?.() || ''
+  return name
+})
+
 async function setUpstreamAndPush() {
   if (!gitStore.currentBranch) {
     ElMessage.warning($t('@13D1C:未知当前分支'))
@@ -786,10 +821,16 @@ async function setUpstreamAndPush() {
   upstreamActionError.value = null
   try {
     isSettingUpstream.value = true
+    // 远程列表未加载时先拉取，再与提交成功提示走同一套远程选择逻辑
+    if ((gitStore.remotes?.length ?? 0) === 0 && typeof gitStore.fetchRemotes === 'function') {
+      try { await gitStore.fetchRemotes() } catch { /* ignore */ }
+    }
+    // 始终显式传 remote，避免服务端默认 origin 在仅配置 upstream 等场景选错
+    const targetRemote = gitStore.resolvePublishRemoteName?.() || 'origin'
     const res = await fetch('/api/git/push-with-upstream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch: gitStore.currentBranch })
+      body: JSON.stringify({ branch: gitStore.currentBranch, remote: targetRemote })
     })
     const data = await res.json().catch(() => ({}))
     if (res.ok && data.success) {
@@ -992,6 +1033,11 @@ watch(() => gitStore.fileList, () => {
 // 持久化由 configStore 的 watch(ui.value.fileListViewMode) 自动处理
 // 保留自定义事件作为冗余通知通道（防其他未直接绑 store 的组件）
 watch(viewMode, (newMode) => {
+  if (newMode === 'tree' && gitStore.isSelectionMode) {
+    // 选择模式没有树形复选框，切树状时回退列表，避免勾选状态不可见
+    viewMode.value = 'list';
+    return;
+  }
   if (newMode === 'tree') {
     updateTreeData();
   }
@@ -999,6 +1045,13 @@ watch(viewMode, (newMode) => {
   window.dispatchEvent(new CustomEvent('file-list-view-mode-change', {
     detail: { mode: newMode }
   }));
+});
+
+// 选择模式开启时（无论入口在哪）都保证停在列表视图，勾选状态始终可见可控
+watch(() => gitStore.isSelectionMode, (on) => {
+  if (on && viewMode.value === 'tree') {
+    viewMode.value = 'list';
+  }
 });
 
 // 各分组的文件数（树状视图标题行的角标用）。一次遍历算完，别在 computed 里做 5 次 filter。
@@ -1040,7 +1093,10 @@ onMounted(() => {
   configStore.loadConfig()
   configStore.loadLockedFiles()
   
-  // 如果初始视图模式是树状，初始化树状数据
+  // 如果初始视图模式是树状，初始化树状数据（选择模式开启时强制回列表，保证勾选可见）
+  if (gitStore.isSelectionMode && viewMode.value === 'tree') {
+    viewMode.value = 'list';
+  }
   if (viewMode.value === 'tree') {
     updateTreeData();
   }
@@ -1066,9 +1122,21 @@ onMounted(() => {
       }
     }
   };
+
+  // 切换目录成功后关闭旧项目的差异面板与旧错误提示
+  const handleDirectoryChanged = () => {
+    diffDialogVisible.value = false;
+    selectedFile.value = '';
+    diffContent.value = '';
+    compareOriginal.value = '';
+    compareModified.value = '';
+    diffStats.value = null;
+    upstreamActionError.value = null;
+  };
   
   window.addEventListener('file-list-view-mode-change', handleViewModeChange);
   window.addEventListener('git-status-refresh', handleGitStatusRefresh);
+  window.addEventListener('zen-gitsync:directory-changed', handleDirectoryChanged);
   
   // 监听页面可见性变化，类似VSCode的做法：标签页激活时自动刷新git状态
   // 静默刷新，不弹提示；store 内部会比对刷新前后的工作区状态，
@@ -1095,6 +1163,7 @@ onMounted(() => {
   return () => {
     window.removeEventListener('file-list-view-mode-change', handleViewModeChange);
     window.removeEventListener('git-status-refresh', handleGitStatusRefresh);
+    window.removeEventListener('zen-gitsync:directory-changed', handleDirectoryChanged);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     window.removeEventListener('focus', handleWindowFocus);
   };
@@ -1290,6 +1359,9 @@ defineExpose({
             <el-icon class="tip-icon"><InfoFilled /></el-icon>
             <span class="tip-title">{{ $t('@13D1C:当前分支未设置上游分支') }}</span>
             <span class="tip-text">{{ $t('@13D1C:首次推送后即可建立与远程的跟踪关系，后续可直接 pull/push。') }}</span>
+            <span v-if="gitStore.hasMultipleRemotes && publishTargetRemote" class="tip-text">
+              {{ $t('@13D1C:发布目标：{remote}', { remote: publishTargetRemote }) }}
+            </span>
             <el-button
               size="small"
               type="primary"
@@ -1336,6 +1408,22 @@ defineExpose({
           </div>
         </div>
         
+        <!-- 状态读取失败：保留同一仓库上次结果，标注「未更新」+ 错误原因 + 重试 -->
+        <div
+          v-if="statusLoadState === 'error' && gitStore.fileList.length"
+          class="status-load-error"
+          role="alert"
+        >
+          <el-icon class="status-load-error-icon"><WarningFilled /></el-icon>
+          <span class="status-load-error-badge">{{ $t('@13D1C:未更新') }}</span>
+          <span class="status-load-error-text">
+            {{ $t('@13D1C:状态读取失败：') }}{{ lastStatusError || $t('@13D1C:未知错误') }}
+          </span>
+          <el-button size="small" link type="danger" @click="retryLoadStatus">
+            {{ $t('@13D1C:重试') }}
+          </el-button>
+        </div>
+        
         <!-- 现代化、简洁的文件列表 -->
         <div v-if="gitStore.fileList.length" class="file-list-wrapper">
           <div class="file-list-header">
@@ -1373,7 +1461,7 @@ defineExpose({
                 :tooltip="$t('@E80AC:列表视图')"
                 size="small"
                 :active="viewMode === 'list'"
-                @click="viewMode = 'list'"
+                @click="setViewMode('list')"
               >
                 <ListIcon style="width: 1em; height: 1em;" />
               </IconButton>
@@ -1381,7 +1469,7 @@ defineExpose({
                 :tooltip="$t('@E80AC:树状视图')"
                 size="small"
                 :active="viewMode === 'tree'"
-                @click="viewMode = 'tree'"
+                @click="setViewMode('tree')"
               >
                 <TreeIcon style="width: 1em; height: 1em;" />
               </IconButton>
@@ -1454,11 +1542,33 @@ defineExpose({
           </div>
         </div>
         <div v-else-if="gitStore.isGitRepo" class="empty-status">
-          <div class="empty-icon">
-            <el-icon><Document /></el-icon>
-          </div>
-          <div class="empty-text">{{ $t('@13D1C:没有检测到任何更改') }}</div>
-          <div class="empty-subtext">{{ $t('@13D1C:工作区是干净的') }}</div>
+          <!-- 读取失败：明确展示原因与重试，绝不误报「工作区是干净的」 -->
+          <template v-if="statusLoadState === 'error'">
+            <div class="empty-icon status-load-error-icon">
+              <el-icon><WarningFilled /></el-icon>
+            </div>
+            <div class="empty-text">{{ $t('@13D1C:读取 Git 状态失败') }}</div>
+            <div class="empty-subtext status-load-error-text">
+              {{ lastStatusError || $t('@13D1C:未知错误') }}
+            </div>
+            <el-button size="small" type="primary" plain @click="retryLoadStatus">
+              {{ $t('@13D1C:重试') }}
+            </el-button>
+          </template>
+          <!-- 加载中：与「已确认无变更」区分 -->
+          <template v-else-if="statusLoadState === 'loading' || statusLoadState === 'idle' || isRefreshing">
+            <div class="empty-icon">
+              <el-icon class="is-loading"><Loading /></el-icon>
+            </div>
+            <div class="empty-text">{{ $t('@13D1C:正在读取 Git 状态…') }}</div>
+          </template>
+          <template v-else>
+            <div class="empty-icon">
+              <el-icon><Document /></el-icon>
+            </div>
+            <div class="empty-text">{{ $t('@13D1C:没有检测到任何更改') }}</div>
+            <div class="empty-subtext">{{ $t('@13D1C:工作区是干净的') }}</div>
+          </template>
         </div>
       </div>
     </div>
@@ -1912,6 +2022,30 @@ defineExpose({
   background-color: var(--bg-component-area);
   border-radius: var(--radius-lg);
   flex-grow: 1;
+}
+
+/* 状态读取失败提示行：纯文字行内提示，不做卡片装饰 */
+.status-load-error {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-sm);
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+}
+
+.status-load-error-icon {
+  color: var(--color-danger);
+}
+
+.status-load-error-badge {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.status-load-error-text {
+  color: var(--text-secondary);
+  word-break: break-word;
 }
 
 .empty-icon {

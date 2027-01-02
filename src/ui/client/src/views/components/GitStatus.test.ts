@@ -3,6 +3,7 @@
 // showDiffOnly/showFullCompare、copyCurrentFileDiff、image/untracked 文件、
 // 锁文件、initialDirectory prop、selection 模式 + select all。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { reactive } from 'vue'
 
 vi.mock('@stores/gitStore', () => ({ useGitStore: () => mockGitStore }))
 vi.mock('@stores/configStore', () => ({ useConfigStore: () => mockConfigStore }))
@@ -33,7 +34,7 @@ import GitStatus from './GitStatus.vue'
 import { mockGitStore, mockConfigStore, mockLocaleStore } from '@/test-utils/mockStores'
 import { mountWithSetup } from '@/test-utils/mount'
 import { mockFetchResponse, resetFetch } from '@/test-utils/mockFetch'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { isFilePathLocked } from '@/utils/fileLock'
 
 function mountGitStatus(props = {}) {
@@ -54,6 +55,12 @@ describe('GitStatus.vue', () => {
     mockGitStore.remoteUrl = ''
     mockGitStore.hasUpstream = true
     mockGitStore.currentBranch = 'main'
+    mockGitStore.statusLoadState = 'success'
+    mockGitStore.lastStatusError = ''
+    mockGitStore.isLoadingStatus = false
+    mockGitStore.hasMultipleRemotes = false
+    mockGitStore.remotes = []
+    mockGitStore.resolvePublishRemoteName.mockReset().mockReturnValue('origin')
     mockGitStore.fetchStatus.mockClear().mockResolvedValue(undefined)
     mockGitStore.stage.mockClear().mockResolvedValue(undefined)
     mockGitStore.unstage.mockClear().mockResolvedValue(undefined)
@@ -343,5 +350,145 @@ describe('GitStatus.vue', () => {
     // DOM 上没有「设置上游并推送」按钮,用户点不到
     const buttons = w.findAll('button').filter((b) => b.text().includes('@13D1C:设置上游并推送'))
     expect(buttons).toHaveLength(0)
+  })
+
+  // -------------------------------------------------------------------
+  // 状态读取失败 / 正在加载 / 已确认无变更 三态 + 重试
+  // -------------------------------------------------------------------
+
+  test('GS-31: 空列表 + 读取失败 → 显示失败原因与重试，绝不显示「工作区是干净的」', async () => {
+    mockGitStore.statusLoadState = 'error'
+    mockGitStore.lastStatusError = 'status command failed'
+    mockGitStore.fileList = []
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+    await w.vm.$nextTick()
+    const text = w.text()
+    expect(text).toContain('@13D1C:读取 Git 状态失败')
+    expect(text).toContain('status command failed')
+    expect(text).toContain('@13D1C:重试')
+    expect(text).not.toContain('@13D1C:工作区是干净的')
+  })
+
+  test('GS-32: 保留上次文件列表 + 读取失败 → 标注「未更新」与错误原因', async () => {
+    mockGitStore.statusLoadState = 'error'
+    mockGitStore.lastStatusError = 'HTTP 500'
+    mockGitStore.fileList = [{ path: 'a.txt', type: 'modified' }]
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+    await w.vm.$nextTick()
+    const text = w.text()
+    expect(w.find('.file-list-wrapper').exists()).toBe(true)
+    expect(text).toContain('@13D1C:未更新')
+    expect(text).toContain('HTTP 500')
+    expect(text).toContain('@13D1C:重试')
+    expect(text).not.toContain('@13D1C:工作区是干净的')
+  })
+
+  test('GS-33: 正在加载状态与已确认无变更区分开', async () => {
+    mockGitStore.statusLoadState = 'loading'
+    mockGitStore.fileList = []
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+    await w.vm.$nextTick()
+    const text = w.text()
+    expect(text).toContain('@13D1C:正在读取 Git 状态…')
+    expect(text).not.toContain('@13D1C:工作区是干净的')
+  })
+
+  test('GS-34: fetchStatus 返回 false 时 loadStatus 不提示「Git 状态已刷新」', async () => {
+    mockGitStore.statusLoadState = 'error'
+    mockGitStore.fetchStatus.mockResolvedValue(false)
+    ;(ElMessage as any).mockClear?.()
+    ;(ElMessage as any).success?.mockClear?.()
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+    await w.vm.$nextTick()
+    await (w.vm as any).loadStatus()
+    await w.vm.$nextTick()
+    const refreshCalled = (ElMessage as any).mock.calls
+      .some((c: any[]) => c[0]?.message === '@13D1C:Git 状态已刷新')
+    expect(refreshCalled).toBe(false)
+    expect((ElMessage as any).success).not.toHaveBeenCalledWith('@13D1C:Git 状态已刷新')
+  })
+
+  test('GS-35: 收到目录切换事件后关闭旧差异面板', async () => {
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+    const vm: any = w.vm
+    vm.diffDialogVisible = true
+    vm.selectedFile = 'a.txt'
+    vm.diffContent = 'old diff'
+    window.dispatchEvent(new CustomEvent('zen-gitsync:directory-changed'))
+    await w.vm.$nextTick()
+    expect(vm.diffDialogVisible).toBe(false)
+    expect(vm.selectedFile).toBe('')
+    expect(vm.diffContent).toBe('')
+  })
+
+  // -------------------------------------------------------------------
+  // 树状视图选择模式：进入选择 / 切树状都保持列表视图，勾选状态一致
+  // -------------------------------------------------------------------
+
+  test('GS-36: 树状视图下进入选择模式 → 自动切回列表视图并调用 store', async () => {
+    mockConfigStore.ui = reactive({ fileListViewMode: 'tree' })
+    mockGitStore.isSelectionMode = false
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+    await w.vm.$nextTick()
+    const vm: any = w.vm
+    expect(vm.viewMode).toBe('tree')
+    vm.toggleSelectionMode()
+    await w.vm.$nextTick()
+    expect(mockGitStore.toggleSelectionMode).toHaveBeenCalled()
+    expect(vm.viewMode).toBe('list')
+  })
+
+  test('GS-37: 选择模式开启时切到树状视图 → 保持列表视图，勾选与计数不变', async () => {
+    mockConfigStore.ui = reactive({ fileListViewMode: 'list' })
+    mockGitStore.isSelectionMode = true
+    mockGitStore.fileList = [{ path: 'a.txt', type: 'modified' }]
+    mockGitStore.selectedFiles = new Set(['a.txt'])
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+    await w.vm.$nextTick()
+    const vm: any = w.vm
+    vm.setViewMode('tree')
+    await w.vm.$nextTick()
+    expect(vm.viewMode).toBe('list')
+    expect(vm.selectedFiles.size).toBe(1)
+    expect(vm.isFileSelected('a.txt')).toBe(true)
+    expect(w.find('.selection-mode-banner').text()).toContain('@13D1C:已选中')
+  })
+
+  // -------------------------------------------------------------------
+  // 发布远程：复用 resolvePublishRemoteName，并显式随请求传 remote
+  // -------------------------------------------------------------------
+
+  test('GS-38: setUpstreamAndPush 使用 resolvePublishRemoteName 并显式传 remote', async () => {
+    mockGitStore.remoteUrl = 'git@example.com:upstream.git'
+    mockGitStore.hasUpstream = false
+    mockGitStore.currentBranch = 'ux'
+    mockGitStore.remotes = [{ name: 'upstream', isUpstream: true }]
+    mockGitStore.resolvePublishRemoteName.mockReturnValue('upstream')
+    const calls: Array<{ url: string; body: any }> = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any, init?: any) => {
+      const url = typeof input === 'string' ? input : input.url
+      if (url.includes('/api/git/push-with-upstream')) {
+        calls.push({ url, body: JSON.parse(init?.body || '{}') })
+      }
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      })
+    })
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+
+    await (w.vm as any).setUpstreamAndPush()
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].body).toEqual({ branch: 'ux', remote: 'upstream' })
+  })
+
+  test('GS-39: 多远程时界面文案显示目标远程', async () => {
+    mockGitStore.remoteUrl = 'git@example.com:upstream.git'
+    mockGitStore.hasUpstream = false
+    mockGitStore.hasMultipleRemotes = true
+    mockGitStore.remotes = [{ name: 'upstream', isUpstream: true }, { name: 'backup' }]
+    mockGitStore.resolvePublishRemoteName.mockReturnValue('upstream')
+    const w = mountGitStatus({ initialDirectory: '/repo' })
+    expect(w.find('.upstream-tip').text()).toContain('@13D1C:发布目标：{remote}')
   })
 })
