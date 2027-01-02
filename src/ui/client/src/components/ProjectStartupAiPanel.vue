@@ -14,7 +14,8 @@
   ~ limitations under the License.
 -->
 <!--
-  「AI 启动建议」面板(挂在 NPM 脚本面板**上面**,与它同一个手风琴家族,默认展开)。
+  「AI 启动建议」面板(挂在 NPM 脚本面板**上面**,与它同一个手风琴家族;有建议时默认展开,
+  未检测到启动方式时默认收起只留标题行)。
 
   下面的 NPM 脚本面板把项目里所有 package.json 脚本平铺出来,但一个 monorepo 十几个包、
   上百条脚本时,「哪条才是入口、按什么顺序跑」只能靠人认。这个面板让默认模型读一遍
@@ -33,7 +34,7 @@
   · 真报错(网关挂了之类)照旧显示错误态,不藏。
 -->
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { RotateCw as Refresh, ChevronRight, LoaderCircle } from 'kubai-icons-vue/line'
 import IconButton from '@components/IconButton.vue'
 import SvgIcon from '@components/SvgIcon/index.vue'
@@ -62,8 +63,17 @@ const { status, suggestions, errorText, runningId, launchedIds, hasModel, sync, 
     requestPath: props.projectPath || '',
   }))
 
-// 手风琴折叠状态 —— 与 NPM 脚本面板相反:**默认展开**(这个面板空着就没有存在意义)
+// 手风琴折叠状态 —— 默认:有检测结果(done)时展开;未检测到启动方式(no-facts/empty)
+// 时默认收起,只留标题行(收起不是隐藏,点击仍可展开空态说明)。这样首屏把垂直空间让给文件列表。
 const collapsed = ref(false)
+
+watch(status, (current) => {
+  if (current === 'no-facts' || current === 'empty') {
+    collapsed.value = true
+  } else if (current === 'done' || current === 'loading') {
+    collapsed.value = false
+  }
+}, { immediate: true })
 
 /**
  * 「下一步」= 第一条还没启动的建议。只有它用实心 primary 按钮:
@@ -105,7 +115,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="startup-ai-panel">
+  <div class="startup-ai-panel" :class="{ 'is-collapsed': collapsed }" :data-status="status">
     <div class="panel-header accordion-header" @click="toggleCollapsed">
       <div class="header-left">
         <el-icon class="accordion-chevron" :class="{ 'is-collapsed': collapsed }"><ChevronRight /></el-icon>

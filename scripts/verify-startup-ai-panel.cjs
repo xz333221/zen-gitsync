@@ -21,9 +21,9 @@
  *      序号兼作步骤状态(未开始灰描边 / 下一步实心 / 已启动绿 ✓),头部显示已启动进度 0/3;
  *      行式列表的行高收到 ≤60px(旧卡片 64px,300px 高会截掉第 5 条)
  *
- * 空态(--empty):NO_FACTS 时 AI 面板**仍在**,显示的是一句明确的空态提示;
+ * 空态(--empty):NO_FACTS 时 AI 面板**仍在**,默认收起只留标题行,点开后是明确的空态提示;
  *   NPM 脚本面板维持"没内容就不渲染"的老口径。
- *   E1 NO_FACTS 时 AI 面板在且提示"没有识别到" · E2 扫不到带 scripts 的 package.json 时 NPM 面板不存在
+ *   E1 NO_FACTS 时 AI 面板在且默认收起,展开后提示"没有识别到" · E2 扫不到带 scripts 的 package.json 时 NPM 面板不存在
  *   E3 护栏:同一时刻外壳(.activity-bar)还在 —— 证明"面板不在了"不是"整页挂了"
  *   (2026-10-16 起 E1 从"整块不存在"改成"仍在 + 空态":用户要求非 Git 仓库也展示出来,
  *    而 NO_FACTS 恰恰是非 Git 目录(发布产物 / 下载的应用)最常命中的状态。)
@@ -229,13 +229,22 @@ async function main() {
 
   if (EMPTY) {
     // ── E1/E2 没内容的面板表现 ────────────────────────────────────────
+    // 空/无建议时面板默认收起(只留标题行,不凭空消失);点标题可展开看到空态提示。
     const aiCount = await page.locator('.startup-ai-panel').count()
+    const aiHeaderVisible = await page.locator('.startup-ai-panel .panel-header').isVisible().catch(() => false)
+    const aiBodyVisibleBefore = await page.locator('.startup-ai-panel .panel-body').isVisible().catch(() => false)
+    const npmCount = await page.locator('.npm-scripts-panel').count()
+    check('E1 NO_FACTS 时 AI 面板仍在且默认收起(标题行可见)',
+      aiCount === 1 && aiHeaderVisible && !aiBodyVisibleBefore,
+      `count=${aiCount} header=${aiHeaderVisible} bodyVisible=${aiBodyVisibleBefore}`)
+    await page.locator('.startup-ai-panel .panel-header').click()
+    await sleep(200)
+    const aiBodyVisibleAfter = await page.locator('.startup-ai-panel .panel-body').isVisible().catch(() => false)
     const aiBodyText = (await page.locator('.startup-ai-panel .panel-body').innerText().catch(() => ''))
       .replace(/\s+/g, ' ')
-    const npmCount = await page.locator('.npm-scripts-panel').count()
-    const suggestionItems = await page.locator('.suggestion-item').count()
-    check('E1 NO_FACTS 时 AI 面板仍在,显示"没有识别到"的空态提示',
-      aiCount === 1 && aiBodyText.includes('没有识别到'), `count=${aiCount} text=${aiBodyText.slice(0, 80)}`)
+    const suggestionItems = await page.locator('.startup-ai-panel .suggestion-item').count()
+    check('E1 展开后显示"没有识别到"的空态提示',
+      aiBodyVisibleAfter && aiBodyText.includes('没有识别到'), `visible=${aiBodyVisibleAfter} text=${aiBodyText.slice(0, 80)}`)
     check('E1 顺带:空态下没有任何建议条目', suggestionItems === 0, `count=${suggestionItems}`)
     check('E2 扫不到带 scripts 的 package.json 时 NPM 脚本面板整块不存在', npmCount === 0, `count=${npmCount}`)
 

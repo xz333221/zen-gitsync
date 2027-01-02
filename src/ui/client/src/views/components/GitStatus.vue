@@ -627,10 +627,14 @@ async function handleStashPullPop() {
 
 // 一键设置上游并推送
 const isSettingUpstream = ref(false)
+// 推送失败就地展示(主因 + 可折叠的原始 git 输出),不再只弹口令或冒成全站断网
+const upstreamActionError = ref<{ message: string; detail: string } | null>(null)
 
 // 添加远程仓库
 const newRemoteUrl = ref('')
 const isAddingRemote = ref(false)
+// 紧凑行式提示默认只露摘要,点击展开后才露出远程地址输入框
+const noRemoteExpanded = ref(false)
 async function addRemoteAndSetUpstream() {
   if (!newRemoteUrl.value.trim()) {
     ElMessage.warning($t('@13D1C:请输入远程仓库地址'))
@@ -779,6 +783,7 @@ async function setUpstreamAndPush() {
     ElMessage.warning($t('@13D1C:当前为 detached HEAD,无法设置上游分支'))
     return
   }
+  upstreamActionError.value = null
   try {
     isSettingUpstream.value = true
     const res = await fetch('/api/git/push-with-upstream', {
@@ -786,24 +791,29 @@ async function setUpstreamAndPush() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ branch: gitStore.currentBranch })
     })
-    const data = await res.json()
-    if (data.success) {
+    const data = await res.json().catch(() => ({}))
+    if (res.ok && data.success) {
       ElMessage.success($t('@13D1C:已推送并设置上游分支'))
       // 刷新分支列表与当前分支，确保 footer 下拉实时更新
       await gitStore.getAllBranches()
       await gitStore.getCurrentBranch(true)
       await gitStore.getBranchStatus(true)
     } else {
-      // EMPTY_REPO: 仓库里还没有任何 commit,后端会返回明确的中文提示,
-      // 直接用后端文案弹窗更准确,不再二次包装
-      if (data.errorCode === 'EMPTY_REPO') {
-        ElMessage.warning(data.error || $t('@13D1C:当前仓库没有任何提交，请先暂存并提交至少一个文件后再推送。'))
-      } else {
-        ElMessage.error(data.error || $t('@13D1C:设置上游失败'))
+      // 业务失败就地展示在提示行下方,原始输出收进「详情」;
+      // 后端 400 NO_REMOTE / EMPTY_REPO 等都带明确中文原因。
+      const fallback = data.errorCode === 'EMPTY_REPO'
+        ? $t('@13D1C:当前仓库没有任何提交，请先暂存并提交至少一个文件后再推送。')
+        : $t('@13D1C:设置上游失败')
+      upstreamActionError.value = {
+        message: data.error || fallback,
+        detail: typeof data.details === 'string' ? data.details : ''
       }
     }
   } catch (e) {
-    ElMessage.error(`${$t('@13D1C:设置上游失败: ')}${(e as Error).message}`)
+    upstreamActionError.value = {
+      message: `${$t('@13D1C:设置上游失败: ')}${(e as Error).message}`,
+      detail: ''
+    }
   } finally {
     isSettingUpstream.value = false
   }
@@ -1236,13 +1246,21 @@ defineExpose({
         </span>
       </div>
       <div class="status-box-wrap">
-        <!-- 未配置远程仓库提示 -->
-        <div v-if="!gitStore.remoteUrl && !gitStore.hasUpstream" class="no-remote-tip">
-          <div class="tip-header">
+        <!-- 未配置远程仓库提示:紧凑行式摘要,展开后露出输入框 -->
+        <div v-if="!gitStore.remoteUrl" class="no-remote-tip status-tip" :class="{ 'is-expanded': noRemoteExpanded }">
+          <div class="tip-header" @click="noRemoteExpanded = !noRemoteExpanded">
             <el-icon class="tip-icon"><WarningFilled /></el-icon>
             <span class="tip-title">{{ $t('@13D1C:尚未配置远程仓库') }}</span>
+            <button
+              type="button"
+              class="tip-toggle"
+              :aria-expanded="noRemoteExpanded"
+              @click.stop="noRemoteExpanded = !noRemoteExpanded"
+            >
+              {{ noRemoteExpanded ? $t('@13D1C:收起') : $t('@13D1C:添加远程仓库') }}
+            </button>
           </div>
-          <div class="tip-body">
+          <div v-if="noRemoteExpanded" class="tip-body">
             <div class="tip-text">{{ $t('@13D1C:添加远程仓库后，即可推送分支并与团队协作。') }}</div>
             <div class="tip-input-row">
               <el-input
@@ -1266,26 +1284,29 @@ defineExpose({
             </div>
           </div>
         </div>
-        <!-- 无上游分支提示 -->
-        <div v-if="!gitStore.hasUpstream" class="upstream-tip">
+        <!-- 无上游分支提示:没有远程时只显示上面的添加远程入口,不再同时露出这个入口 -->
+        <div v-if="gitStore.remoteUrl && !gitStore.hasUpstream" class="upstream-tip status-tip">
           <div class="tip-header">
             <el-icon class="tip-icon"><InfoFilled /></el-icon>
             <span class="tip-title">{{ $t('@13D1C:当前分支未设置上游分支') }}</span>
+            <span class="tip-text">{{ $t('@13D1C:首次推送后即可建立与远程的跟踪关系，后续可直接 pull/push。') }}</span>
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :loading="isSettingUpstream"
+              :disabled="isSettingUpstream"
+              @click="setUpstreamAndPush"
+            >
+              {{ $t('@13D1C:设置上游并推送') }}
+            </el-button>
           </div>
-          <div class="tip-body">
-            <div class="tip-text">{{ $t('@13D1C:首次推送后即可建立与远程的跟踪关系，后续可直接 pull/push。') }}</div>
-            <div class="tip-actions">
-              <el-button 
-                size="small" 
-                type="primary" 
-                plain 
-                :loading="isSettingUpstream"
-                :disabled="isSettingUpstream"
-                @click="setUpstreamAndPush"
-              >
-                {{ $t('@13D1C:设置上游并推送') }}
-              </el-button>
-            </div>
+          <div v-if="upstreamActionError" class="tip-error" role="alert">
+            <div class="tip-error-message">{{ upstreamActionError.message }}</div>
+            <details v-if="upstreamActionError.detail" class="tip-error-details">
+              <summary>{{ $t('@13D1C:详情') }}</summary>
+              <pre>{{ upstreamActionError.detail }}</pre>
+            </details>
           </div>
         </div>
         <!-- 分支信息仅在有领先/落后状态时才显示 -->
@@ -1322,7 +1343,7 @@ defineExpose({
               <!-- 选择模式切换按钮 -->
               <IconButton
                 v-if="gitStore.fileList.length > 0"
-                :tooltip="isSelectionMode ? $t('@13D1C:退出选择模式') : $t('@13D1C:选择文件进行储藏')"
+                :tooltip="isSelectionMode ? $t('@13D1C:退出选择模式') : $t('@13D1C:选择文件')"
                 size="small"
                 :active="isSelectionMode"
                 hover-color="var(--color-primary)"
@@ -1930,7 +1951,7 @@ defineExpose({
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: var(--spacing-lg);
+  gap: var(--spacing-sm);
 }
 
 /* 非Git仓库空状态 */
@@ -2219,132 +2240,150 @@ defineExpose({
   transition: var(--transition-ui-base);
 }
 
-/* 未配置远程仓库提示样式 */
-.no-remote-tip {
-  background: linear-gradient(135deg, rgba(230, 162, 60, 0.07) 0%, rgba(230, 162, 60, 0.02) 100%);
-  border: 1px solid rgba(230, 162, 60, 0.3);
-  border-radius: var(--radius-xl);
-  padding: var(--spacing-xl);
-  margin-bottom: var(--spacing-lg);
-  transition: var(--transition-ui-slow);
+/* 配置提示统一为紧凑行式布局(弱分隔线,不做圆角描边卡片) */
+.status-tip {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 2px 6px;
+  border-bottom: 1px solid var(--border-card);
+  transition: background var(--transition-base) ease;
 }
 
-.no-remote-tip:hover {
-  border-color: rgba(230, 162, 60, 0.45);
-  box-shadow: var(--shadow-md);
-}
-
-.no-remote-tip .tip-header {
+.status-tip .tip-header {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: var(--spacing-md);
+  gap: 8px;
+  min-height: 28px;
+  min-width: 0;
+}
+
+.status-tip .tip-icon {
+  font-size: var(--font-size-md);
+  flex-shrink: 0;
 }
 
 .no-remote-tip .tip-icon {
-  font-size: var(--font-size-xl);
   color: var(--color-warning-dark);
-  flex-shrink: 0;
-}
-
-.no-remote-tip .tip-title {
-  font-weight: 600;
-  color: var(--color-text-title);
-  letter-spacing: 0.3px;
-}
-
-.no-remote-tip .tip-body {
-  padding-left: 30px;
-}
-
-.no-remote-tip .tip-text {
-  font-size: var(--font-size-sm);
-  line-height: 1.6;
-  color: var(--el-text-color-regular);
-  margin-bottom: 12px;
-}
-
-.no-remote-tip .tip-input-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.no-remote-tip .tip-input-row .el-input {
-  flex: 1;
-}
-
-[data-theme="dark"] .no-remote-tip {
-  background: linear-gradient(135deg, rgba(230, 162, 60, 0.1) 0%, rgba(230, 162, 60, 0.04) 100%);
-  border-color: rgba(230, 162, 60, 0.35);
-}
-
-[data-theme="dark"] .no-remote-tip:hover {
-  border-color: rgba(230, 162, 60, 0.5);
-  box-shadow: var(--shadow-md);
-}
-
-/* 无上游分支提示样式 */
-.upstream-tip {
-  background: linear-gradient(135deg, var(--tint-primary-06) 0%, var(--tint-primary-04) 100%);
-  border: 1px solid var(--tint-primary-18);
-  border-radius: var(--radius-xl);
-  padding: var(--spacing-xl);
-  margin-bottom: var(--spacing-lg);
-  transition: var(--transition-ui-slow);
-}
-
-.upstream-tip:hover {
-  border-color: var(--tint-primary-30);
-  box-shadow: var(--shadow-md);
-}
-
-.upstream-tip .tip-header {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: var(--spacing-md);
 }
 
 .upstream-tip .tip-icon {
-  font-size: var(--font-size-xl);
   color: var(--color-primary);
+}
+
+.status-tip .tip-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--color-text-title);
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
-.upstream-tip .tip-title {
-  
-  font-weight: 600;
-  color: var(--color-text-title);
-  letter-spacing: 0.3px;
+.status-tip .tip-text {
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
 }
 
-.upstream-tip .tip-body {
-  padding-left: 30px;
+.no-remote-tip .tip-header {
+  cursor: pointer;
+  user-select: none;
 }
 
-.upstream-tip .tip-text {
-  font-size: var(--font-size-sm);
-  line-height: 1.6;
-  color: var(--el-text-color-regular);
-  margin-bottom: 14px;
+.tip-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-card);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-primary);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+  transition: background var(--transition-base) ease, border-color var(--transition-base) ease;
 }
 
-.upstream-tip .tip-actions {
+.tip-toggle:hover {
+  background: var(--bg-input-hover);
+  border-color: var(--color-primary);
+}
+
+.tip-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--focus-ring-color);
+}
+
+.status-tip .tip-body {
+  padding: 6px 0 2px 22px;
   display: flex;
-  gap: 10px;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.status-tip .tip-body .tip-text {
+  flex: none;
+  white-space: normal;
+  overflow: visible;
+  font-size: var(--font-size-xs);
+}
+
+.status-tip .tip-input-row {
+  display: flex;
+  gap: 8px;
   align-items: center;
+  flex-wrap: wrap;
 }
 
-/* 深色主题适配 */
-[data-theme="dark"] .upstream-tip {
-  background: linear-gradient(135deg, var(--tint-primary-08) 0%, var(--tint-primary-04) 100%);
-  border-color: var(--tint-primary-22);
+.status-tip .tip-input-row .el-input {
+  flex: 1;
+  min-width: 180px;
 }
 
-[data-theme="dark"] .upstream-tip:hover {
-  border-color: var(--tint-primary-35);
-  box-shadow: var(--shadow-md);
+.upstream-tip .tip-header .el-button {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.tip-error {
+  margin: 4px 0 0 22px;
+  padding: 4px 0 0;
+  border-top: 1px dashed var(--border-card);
+  font-size: var(--font-size-xs);
+  color: var(--color-danger-dark);
+}
+
+.tip-error-message {
+  line-height: 1.5;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+
+.tip-error-details {
+  margin-top: 4px;
+}
+
+.tip-error-details summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.tip-error-details pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  max-height: 160px;
+  overflow: auto;
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 /* 选择模式提示条样式 */

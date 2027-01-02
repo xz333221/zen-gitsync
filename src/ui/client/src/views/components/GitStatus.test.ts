@@ -51,6 +51,9 @@ describe('GitStatus.vue', () => {
     mockGitStore.selectedFiles = new Set()
     mockGitStore.isSelectionMode = false
     mockGitStore.hasConflictedFiles = false
+    mockGitStore.remoteUrl = ''
+    mockGitStore.hasUpstream = true
+    mockGitStore.currentBranch = 'main'
     mockGitStore.fetchStatus.mockClear().mockResolvedValue(undefined)
     mockGitStore.stage.mockClear().mockResolvedValue(undefined)
     mockGitStore.unstage.mockClear().mockResolvedValue(undefined)
@@ -284,5 +287,61 @@ describe('GitStatus.vue', () => {
 
     expect(mockGitStore.gitInit).toHaveBeenCalled()
     expect(mockGitStore.createInitialCommit).not.toHaveBeenCalled()
+  })
+
+  // -------------------------------------------------------------------
+  // 无远程时的提示/推送链路（缺陷 A + 低成本改进 B）
+  // -------------------------------------------------------------------
+
+  test('GS-27: 无远程时只显示「添加远程仓库」紧凑行,不显示上游提示;点开才露出输入框', async () => {
+    mockGitStore.remoteUrl = ''
+    mockGitStore.hasUpstream = false
+    const w = mountGitStatus()
+
+    expect(w.find('.no-remote-tip').exists()).toBe(true)
+    expect(w.find('.upstream-tip').exists()).toBe(false)
+    expect(w.find('.no-remote-tip .tip-input-row').exists()).toBe(false)
+
+    await w.find('.no-remote-tip .tip-header').trigger('click')
+    expect(w.find('.no-remote-tip .tip-input-row').exists()).toBe(true)
+    expect(w.find('.no-remote-tip .tip-input-row input').exists()).toBe(true)
+  })
+
+  test('GS-28: 配置远程后不再显示添加远程提示,改为显示「设置上游并推送」入口', () => {
+    mockGitStore.remoteUrl = 'git@github.com:user/repo.git'
+    mockGitStore.hasUpstream = false
+    const w = mountGitStatus()
+
+    expect(w.find('.no-remote-tip').exists()).toBe(false)
+    expect(w.find('.upstream-tip').exists()).toBe(true)
+    expect(w.find('.upstream-tip').text()).toContain('@13D1C:设置上游并推送')
+  })
+
+  test('GS-29: 设置上游推送失败就在提示区就地展示原因,原始输出折叠在 details 里,不弹全站断网横幅', async () => {
+    mockGitStore.remoteUrl = 'git@github.com:user/repo.git'
+    mockGitStore.hasUpstream = false
+    mockFetchResponse('/api/git/push-with-upstream', {
+      success: false,
+      error: '当前仓库还没有配置远程仓库，请先添加远程仓库',
+      errorCode: 'NO_REMOTE',
+      details: 'fatal:  No such remote origin',
+    }, 400)
+    const w = mountGitStatus()
+
+    await (w.vm as any).setUpstreamAndPush()
+    await w.vm.$nextTick()
+
+    expect(w.find('.upstream-tip .tip-error-message').text()).toContain('当前仓库还没有配置远程仓库')
+    expect(w.find('.upstream-tip .tip-error-details pre').text()).toContain('No such remote origin')
+    expect(w.find('.app-error-banner').exists()).toBe(false)
+  })
+
+  test('GS-30: 无远程时不再请求上游推送入口(setUpstreamAndPush 仍由后端 400 兜底)', async () => {
+    mockGitStore.remoteUrl = ''
+    mockGitStore.hasUpstream = false
+    const w = mountGitStatus()
+    // DOM 上没有「设置上游并推送」按钮,用户点不到
+    const buttons = w.findAll('button').filter((b) => b.text().includes('@13D1C:设置上游并推送'))
+    expect(buttons).toHaveLength(0)
   })
 })
