@@ -212,6 +212,26 @@ const defaultModelName = computed(() => {
   return m.name || m.model
 })
 
+/**
+ * 2026-12-31：底栏模型名显示用的**短名**。
+ *
+ * 背景：底栏中列只有 ~200px 宽，之前直接拿全名走 CSS ellipsis 截断，像
+ * `deepseek-v4.1-flash-1214(百炼 Token Plan)` 会被切成 `deepseek-v4.1-flash-1214(百炼 Toke…`
+ * —— 带半截括号的残名比单纯的长更难读。而且 g ai 输入框右下本来就有一个模型胶囊
+ * （zen-ai-chat-ui 内置，宿主只能选「可下拉 / 只读牌」不能移除），底栏这处是**第二份**，
+ * 更没必要把渠道名括号也摊出来。
+ *
+ * 处理：截断前先把尾部括号后缀（"(" / "（" 开始的部分，含中文全角括号）整段去掉，
+ * 只留模型短名；全名放 title（hover 可见）与既有 aria-label（已是全名）。
+ * 去完为空（整串就是括号）时退回原名，避免空标签。
+ */
+const defaultModelShortName = computed(() => {
+  const full = defaultModelName.value
+  if (!full) return ''
+  const stripped = full.replace(/s*[（(].*$/, '').trim()
+  return stripped || full
+})
+
 // 更新浏览器标签标题
 function updateDocumentTitle() {
   const folderName = getFolderNameFromPath(currentDirectory.value)
@@ -571,44 +591,57 @@ function formatBytes(bytes: number): string {
 }
 
 /**
- * 顶栏那两个**数字**的颜色：低于 70% 不上色。
+ * 2026-12-31：顶栏 CPU/MEM 从「两行数字 + 两条进度条」收成**低存在感的两颗小圆点**
+ * （见模板 .header-monitor）。
  *
- * 浅色界面里饱和度最高的东西就是彩色文字，而顶栏是页面最贵的位置 ——
- * 15% / 58% 这种完全正常的读数不该被染成绿色抢注意力，越过 70%
- * （原本由绿转琥珀的那一档）才变色，那时候它才是真的需要被看见。
+ * 为什么改：顶栏是页面最贵的位置，原来 42px 高的两行彩色读数 + 30px 进度条
+ * 常驻在右上角，属于"平时没人盯着、但每时每刻都在抢眼"的信息。用户的要求是
+ * 常态只留 16–20px 的灰点，hover 给完整详情（tooltip 文案原样保留），
+ * 只有负载真的高了（≥80%）才变色并展开读数，点击跳到系统监控视图。
+ *
+ * 阈值口径：≥90% 红（--role-error-bar / --color-danger-dark），
+ * ≥80% 琥珀（--role-active-bar / --color-warning-dark），其余走中性灰。
+ * 颜色仍走 --role-*-bar（实心点，不继承文字对比度预算）与 --color-*-dark
+ * （主题翻转档，浅色=深档、暗色=亮档），与 docs/ui-audit/README.md 第四轮一致。
  */
-function usageAlert(percent: number): string | null {
-  // 颜色走**主题翻转档**（--color-*-dark：浅色=深档、暗色=亮档）。
-  // 原 --color-danger(#f56c6c) 压在浅色顶栏上只有 2.8:1，告警反而看不清
-  //（2026-10-16 对比度走查实测）。
-  if (percent >= 90) return 'var(--color-danger-dark)'
-  if (percent >= 70) return 'var(--color-warning-dark)'
+const MONITOR_HIGH_THRESHOLD = 80
+const MONITOR_DANGER_THRESHOLD = 90
+
+type MonitorLevel = 'warn' | 'danger'
+
+function monitorLevel(percent: number): MonitorLevel | null {
+  if (percent >= MONITOR_DANGER_THRESHOLD) return 'danger'
+  if (percent >= MONITOR_HIGH_THRESHOLD) return 'warn'
   return null
 }
 
-function usageStyle(percent: number): Record<string, string> {
-  const color = usageAlert(percent)
-  return color ? { color } : {}
+/** 圆点填充色：正常态返回空对象，交给 CSS 的中性灰 */
+function monitorDotStyle(percent: number): Record<string, string> {
+  const level = monitorLevel(percent)
+  if (level === 'danger') return { background: 'var(--role-error-bar)' }
+  if (level === 'warn') return { background: 'var(--role-active-bar)' }
+  return {}
 }
 
-/**
- * 进度条填充色，**三档都有值** —— 条常驻不隐藏（2026-10-05 用户要求恢复）。
- *
- * 上一版只让条在 ≥70% 时出现，用户反馈"看不到水位"。所以条一直都在，
- * 水位是这排读数里唯一能一眼读出的东西：CPU 抖到 95% 时数字"95"和
- * 相邻的"61"在字形上没区别，条长才是。
- *
- * 填充色不直接用 `--color-success`，走 `--role-*-bar`：实心色块不该继承文字的
- * 对比度预算（`--color-success` 是照小字压过的档，用户 2026-10-05 报过
- * "白色主题下黄色和绿色的进度条还是感觉有点深"）。这条口径在
- * docs/ui-audit/README.md 第四轮已固化：hue 70% + ink 30%，浅色档比 ink 亮一档。
- * 三档语义：绿 = 正常，琥珀 = 该留意，红 = 该动手。
- */
-function usageBarColor(percent: number): string {
-  if (percent >= 90) return 'var(--role-error-bar)'
-  if (percent >= 70) return 'var(--role-active-bar)'
-  return 'var(--role-done-bar)'
+/** 高负载时展开的那截百分比数字的颜色（颜色走主题翻转档 --color-*-dark） */
+function monitorValueStyle(percent: number): Record<string, string> {
+  const level = monitorLevel(percent)
+  if (level === 'danger') return { color: 'var(--color-danger-dark)' }
+  if (level === 'warn') return { color: 'var(--color-warning-dark)' }
+  return {}
 }
+
+const monitorCpuPercent = computed(() => monitorStore.overview?.cpu.usage ?? 0)
+const monitorMemPercent = computed(() => monitorStore.overview?.memory.usagePercent ?? 0)
+const monitorCpuLevel = computed(() => monitorLevel(monitorCpuPercent.value))
+const monitorMemLevel = computed(() => monitorLevel(monitorMemPercent.value))
+const monitorHighLoad = computed(() => !!monitorCpuLevel.value || !!monitorMemLevel.value)
+/** 顶栏按钮的无障碍名字：常态也给读数，读屏用户不用 hover 就能听到水位 */
+const headerMonitorAriaLabel = computed(() => {
+  const o = monitorStore.overview
+  if (!o) return $t('@MONITOR:系统监控')
+  return `${$t('@MONITOR:系统监控')}: CPU ${o.cpu.usage.toFixed(0)}% · ${$t('@MONITOR:内存占用')} ${o.memory.usagePercent.toFixed(0)}%`
+})
 
 // 添加分隔条相关逻辑
 // Git 视图现为 2 列布局:左 GitStatus | v-resizer | 右(上 commit-form / 下 log-list)
@@ -818,27 +851,30 @@ function stopVResize() {
               <div>空闲: {{ formatBytes(monitorStore.overview.memory.free) }}</div>
             </div>
           </template>
-          <div class="header-monitor__content">
-            <div class="header-monitor__item">
+          <button
+            type="button"
+            class="header-monitor__button"
+            :class="{ 'is-high-load': monitorHighLoad }"
+            :aria-label="headerMonitorAriaLabel"
+            @click="activeView = 'monitor'"
+          >
+            <span
+              class="header-monitor__item header-monitor__item--cpu"
+              :class="monitorCpuLevel ? `is-${monitorCpuLevel}` : ''"
+            >
+              <span class="header-monitor__dot" :style="monitorDotStyle(monitorCpuPercent)" aria-hidden="true"></span>
               <span class="header-monitor__label">CPU</span>
-              <span class="header-monitor__value" :style="usageStyle(monitorStore.overview.cpu.usage)">
-                {{ monitorStore.overview.cpu.usage.toFixed(0) }}%
-              </span>
-              <div class="header-monitor__bar">
-                <div class="header-monitor__fill" :style="{ width: `${Math.min(monitorStore.overview.cpu.usage, 100)}%`, background: usageBarColor(monitorStore.overview.cpu.usage) }"></div>
-              </div>
-            </div>
-            <div class="header-monitor__divider"></div>
-            <div class="header-monitor__item">
+              <span class="header-monitor__value" :style="monitorValueStyle(monitorCpuPercent)">{{ monitorCpuPercent.toFixed(0) }}%</span>
+            </span>
+            <span
+              class="header-monitor__item header-monitor__item--mem"
+              :class="monitorMemLevel ? `is-${monitorMemLevel}` : ''"
+            >
+              <span class="header-monitor__dot" :style="monitorDotStyle(monitorMemPercent)" aria-hidden="true"></span>
               <span class="header-monitor__label">MEM</span>
-              <span class="header-monitor__value" :style="usageStyle(monitorStore.overview.memory.usagePercent)">
-                {{ monitorStore.overview.memory.usagePercent.toFixed(0) }}%
-              </span>
-              <div class="header-monitor__bar">
-                <div class="header-monitor__fill" :style="{ width: `${Math.min(monitorStore.overview.memory.usagePercent, 100)}%`, background: usageBarColor(monitorStore.overview.memory.usagePercent) }"></div>
-              </div>
-            </div>
-          </div>
+              <span class="header-monitor__value" :style="monitorValueStyle(monitorMemPercent)">{{ monitorMemPercent.toFixed(0) }}%</span>
+            </span>
+          </button>
         </el-tooltip>
       </div>
       <!-- 用户信息 -->
@@ -1222,7 +1258,7 @@ function stopVResize() {
       <span class="footer-model-hint__label">
         {{ chatModelOverride.override ? $t('@F13B4:当前模型') : $t('@F13B4:默认模型') }}
       </span>
-      <span class="footer-model-hint__name">{{ defaultModelName }}</span>
+      <span class="footer-model-hint__name" :title="defaultModelName">{{ defaultModelShortName }}</span>
       <span v-if="chatModelOverride.override" class="footer-model-hint__auto">
         {{ $t('@F13B4:自动切换') }}
       </span>
@@ -1746,40 +1782,65 @@ h1 {
   gap: var(--spacing-base);
 }
 
-/* header 右侧系统监控指示器（CPU/内存）
-   不加边框容器：顶栏右侧已经有「实例切换器」和用户卡两个描边盒子，
-   再加第三个框会让整排变成一列方盒。这里退成纯读数，靠 tooltip 承载细节。 */
+/* header 右侧系统监控指示器（CPU/内存）—— 2026-12-31 降噪重写
+   原先是两行 42px 高的数字 + 30×4 进度条常驻右上角（随时在抢注意力）。
+   现在常态只是两颗 8px 中性灰圆点（--text-meta 压暗），不加边框/底色容器
+   （顶栏右侧已有实例切换器与用户卡两个盒子，再加第三个会变成一列方盒）。
+   - hover：保留完整详情 tooltip（CPU 型号 / 核数 / 内存 / 空闲，文案原样）
+   - ≥80%：对应圆点染琥珀 / ≥90% 红，并把这颗的百分比数字展开出来
+     （常态 .header-monitor__value 不占位；高负载才显示——"出问题时才需要读数字"）
+   - 点击：跳转系统监控视图（activeView = 'monitor'）
+   命中区按 --hit-target-min（28px）给，整块是一个真 button（键盘可达）。 */
 .header-monitor {
   display: flex;
   align-items: center;
   justify-content: center;
   height: 42px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  background: transparent;
-  transition: background var(--transition-base) var(--ease-custom);
-  cursor: default;
   flex-shrink: 0;
 }
 
-.header-monitor:hover {
+.header-monitor__button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--hit-target);
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-meta);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background var(--transition-base) var(--ease-custom);
+}
+
+.header-monitor__button:hover {
   background: var(--bg-hover);
 }
 
-.header-monitor__content {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
+.header-monitor__button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring-soft);
 }
 
 .header-monitor__item {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
+}
+
+/* 常态中和：小圆点 = 水位指示（灰 = 正常，琥珀 = ≥80%，红 = ≥90%）。
+   圆点本身是实心色块，仍走 --role-*-bar 口径（见 monitorDotStyle）。 */
+.header-monitor__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-meta);
+  opacity: 0.55;
+  flex-shrink: 0;
+  transition: background var(--transition-base) var(--ease-custom), opacity var(--transition-base) var(--ease-custom);
 }
 
 .header-monitor__label {
@@ -1787,32 +1848,40 @@ h1 {
   font-weight: 600;
   color: var(--text-meta);
   letter-spacing: 0.3px;
+  opacity: 0.8;
 }
 
+/* 百分比读数：常态收掉（display:none 不占位），高负载那颗才展开 */
 .header-monitor__value {
-  font-size: var(--font-size-sm);
+  display: none;
+  font-size: var(--font-size-xs);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  min-width: 30px;
+  min-width: 28px;
   text-align: right;
 }
 
-.header-monitor__bar {
-  width: 30px;
-  height: 4px;
-  border-radius: var(--radius-xs);
-  background: var(--border-color);
-  overflow: hidden;
+.header-monitor__item.is-warn .header-monitor__value {
+  display: inline;
 }
 
-.header-monitor__fill {
-  height: 100%;
-  border-radius: var(--radius-xs);
-  transition: width 0.4s ease, background 0.4s ease;
+.header-monitor__item.is-danger .header-monitor__value {
+  display: inline;
 }
 
-.header-monitor__divider {
-  display: none;
+.header-monitor__item.is-warn .header-monitor__label,
+.header-monitor__item.is-danger .header-monitor__label {
+  opacity: 1;
+}
+
+.header-monitor__item.is-warn .header-monitor__dot,
+.header-monitor__item.is-danger .header-monitor__dot {
+  opacity: 1;
+}
+
+/* 高负载时整块略微提亮，提示"这里有东西要看"（不改尺寸，不加边框） */
+.header-monitor__button.is-high-load {
+  background: var(--bg-subtle);
 }
 
 .header-monitor__tooltip {
@@ -2340,8 +2409,7 @@ h1 {
 }
 
 @media (max-width: 720px) {
-  .header-info .header-monitor { padding-inline: 4px; }
-  .header-info .header-monitor__bar { width: 16px; }
+  .header-info .header-monitor__button { padding-inline: 4px; gap: 6px; }
   .main-header .header-info { gap: 0; }
   .header-info #user-info { padding: 4px; }
   .header-info .user-name { display: none; }
@@ -2352,7 +2420,8 @@ h1 {
   .main-header.app-header { column-gap: 2px; }
   .header-center .directory-selector--header { padding-inline: 0; }
   .header-center .directory-selector--header .directory-display { min-width: 0; padding-inline: 2px; }
-  .header-info .header-monitor__item { gap: 2px; }
+  .header-info .header-monitor__button { gap: 4px; padding-inline: 2px; }
+  .header-info .header-monitor__item { gap: 3px; }
 }
 
 @media (max-width: 375px) {

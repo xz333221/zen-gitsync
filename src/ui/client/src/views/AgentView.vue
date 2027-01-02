@@ -109,6 +109,38 @@ const priorityChainTitle = computed(() =>
   priority.value.map(id => taskExecutorName(id)).join(' → ')
 )
 
+// ── 从派发栏直达「助手设置 → 派发设置」──────────────────────────────
+// 底栏那句 hint 原来写死"去「设置」里调整"，用户得自己去翻 Tab（而且根本不知道
+// 要翻到哪一块）。2026-12-31 改成可点的链接：切到设置 tab，等面板挂载后把
+// 「派发设置」那块（.dps）滚进视口并短暂高亮一下，给一个"到了"的反馈。
+// 注意设置面板是 v-if 挂载的，必须 nextTick + 帧稳定后才能量到 .dps 的位置。
+const dispatchHighlight = ref(false)
+let dispatchHighlightTimer: number | null = null
+async function openDispatchSettings() {
+  activeTab.value = 'settings'
+  await nextTick()
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  // 刚切过来时面板可能还在加载（.aps 已挂但 .dps 还没渲染出高度）——
+  // 用 rAF 再等一帧，随即滚动；找不到节点就只切 tab，不报错。
+  const root = rootRef.value
+  const dps = root?.querySelector('.dps') as HTMLElement | null
+  if (dps) {
+    dps.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    dispatchHighlight.value = true
+    if (dispatchHighlightTimer !== null) window.clearTimeout(dispatchHighlightTimer)
+    dispatchHighlightTimer = window.setTimeout(() => {
+      dispatchHighlight.value = false
+      dispatchHighlightTimer = null
+    }, 1600)
+  }
+}
+onBeforeUnmount(() => {
+  if (dispatchHighlightTimer !== null) {
+    window.clearTimeout(dispatchHighlightTimer)
+    dispatchHighlightTimer = null
+  }
+})
+
 // ── 面板宽度：够窄就把「会话列表」和「对话」折成两个页面 ──────────
 // 量的是这个视图容器自己的宽度（窄屏下拖动侧栏 / 分屏都会变；视口宽度反映不了）。
 const rootRef = ref<HTMLElement | null>(null)
@@ -166,9 +198,11 @@ const tabs = computed(() => [
     'M7 12l5 5l-1.5 1.5a3.536 3.536 0 1 1-5-5l1.5-1.5', 'M17 12l-5-5l1.5-1.5a3.536 3.536 0 1 1 5 5l-1.5 1.5',
     'M3 21l2.5-2.5', 'M18.5 5.5l2.5-2.5', 'M10 11l-2 2', 'M13 14l-2 2',
   ) },
-  // 设置放最后：它是配置项，不是日常入口。里面目前只有提示词设置
-  //（两块：g ai 默认提示词 + 派发任务的提示词，见 AgentPromptSettings.vue）
-  { id: 'settings' as const, label: $t('@AGENT:设置'), icon: tablerIcon(
+  // 「助手设置」放最后：它是配置项，不是日常入口（2026-12-31 从「设置」改名：
+  // 右上角齿轮已叫「设置」（全局 7 个 tab），这里只放助手相关内容 —— 提示词、
+  // 派发设置、跨机器、模型中心连接，见 AgentPromptSettings.vue —— 两个「设置」
+  // 并排出现时用户分不清哪个管全局、哪个管助手）。
+  { id: 'settings' as const, label: $t('@AGENT:助手设置'), icon: tablerIcon(
     'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 0 0-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 0 0-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 0 0-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 0 0-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 0 0 1.066-2.573c-.94-1.543.826-3.31 2.37-2.37c1 .608 2.296.07 2.572-1.065',
     'M9 12a3 3 0 1 0 6 0a3 3 0 0 0-6 0',
   ) },
@@ -1473,10 +1507,19 @@ defineExpose({
                   ? $t('@AGENT:按派发优先级挑选（{chain}）', { chain: priorityChainTitle })
                   : $t('@WORKBENCH:它派出去的任务由这个执行器跑（与执行按钮的临时切换共用）')"
               />
+              <!-- 2026-12-31：原来这句写「按优先级挑，去「设置」里调整」——前面只读胶囊上
+                   已经有一枚「按优先级」小标，这里再写一遍"按优先级"是重复，而且「去设置里调整」
+                   还得用户自己去翻 Tab。现在把调整入口做成可点链接：直接切到「助手设置」
+                   并滚到「派发设置」区块（见 openDispatchSettings）。 -->
               <span class="agent-dispatch-hint">
-                {{ hasPriority
-                  ? $t('@AGENT:按优先级挑，去「设置」里调整')
-                  : $t('@WORKBENCH:任务会落到看板，跑完有完成提示') }}
+                <template v-if="hasPriority">
+                  <button
+                    type="button"
+                    class="agent-dispatch-link"
+                    @click="openDispatchSettings"
+                  >{{ $t('@AGENT:去「助手设置」调整') }}</button>
+                </template>
+                <template v-else>{{ $t('@WORKBENCH:任务会落到看板，跑完有完成提示') }}</template>
               </span>
             </template>
           </div>
@@ -1491,8 +1534,8 @@ defineExpose({
         <!-- ── Skill 广场 / MCP 广场 ── -->
         <MarketplacePanel v-if="activeTab === 'skill' || activeTab === 'mcp'" :type="marketplaceType" />
 
-        <!-- ── 设置（提示词设置）── -->
-        <AgentPromptSettings v-if="activeTab === 'settings'">
+        <!-- ── 助手设置（提示词设置 + 派发设置；2026-12-31 从「设置」改名以区别右上角齿轮）── -->
+        <AgentPromptSettings v-if="activeTab === 'settings'" :class="{ 'is-dispatch-highlight': dispatchHighlight }">
           <DispatchSettings />
         </AgentPromptSettings>
       </div>
@@ -1814,6 +1857,36 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
 
 .agent-dispatch-label {
   color: var(--text-secondary);
+}
+
+/* 2026-12-31：hint 里的「去「助手设置」调整」—— 文字链接，不是按钮块 */
+.agent-dispatch-link {
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--color-primary) 40%, transparent);
+}
+.agent-dispatch-link:hover {
+  text-decoration-color: currentColor;
+}
+.agent-dispatch-link:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
+}
+
+/* 滚到派发设置后给一小段高亮，告诉用户"就是这块"（只闪底色，不画边框） */
+.agent-view :deep(.aps.is-dispatch-highlight .dps) {
+  animation: agent-dispatch-flash 1.6s var(--ease-custom);
+}
+@keyframes agent-dispatch-flash {
+  0%, 30% { background: var(--tint-primary-12); }
+  100% { background: transparent; }
 }
 
 .agent-dispatch-notice {

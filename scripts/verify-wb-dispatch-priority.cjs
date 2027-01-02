@@ -118,7 +118,7 @@ async function run() {
       JSON.stringify(emptyState))
 
     // ── ② 设置面板里有「派发设置」区块 ──
-    await page.click('.agent-tab[title="设置"]')
+    await page.click('.agent-tab[title="助手设置"]')
     await page.waitForSelector('.aps', { timeout: 15000 })
     const settings = await page.evaluate(() => {
       const root = document.querySelector('.dps')
@@ -144,7 +144,7 @@ async function run() {
     await page.waitForSelector('.agent-view', { timeout: 30000 })
     await page.click('.agent-dock__btn--max')
     await page.waitForSelector('.agent-tab', { timeout: 30000 })
-    await page.click('.agent-tab[title="设置"]')
+    await page.click('.agent-tab[title="助手设置"]')
     await page.waitForSelector('.dps', { timeout: 15000 })
 
     const rows = await page.$$eval('.dps__item', els => els.map(el => ({

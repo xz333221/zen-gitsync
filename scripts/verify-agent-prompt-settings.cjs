@@ -123,11 +123,15 @@ function staticChecks() {
     && /saveDefaultPrompt\(/.test(panel) && /saveProjectPrompt\(/.test(panel),
     '面板自己不存镜像 —— 两边各存一份必然分叉')
 
-  check('A9 智能体视图的 Tab 里有「设置」这一项',
-    /id:\s*'settings'/.test(view) && /@AGENT:设置/.test(view))
+  // 2026-12-31：「设置」改名「助手设置」（右上角齿轮才是全局「设置」）
+  check('A9 智能体视图的 Tab 里有「助手设置」这一项',
+    /id:\s*'settings'/.test(view) && /@AGENT:助手设置/.test(view))
 
+  // 2026-12-31：广场面板早在 HEAD 就从 v-else-if 改成了 v-if（两个广场共用实例），
+  // 旧正则钉死 v-else-if 导致 A10/R8 在 HEAD 就恒红/空转；判据放宽成 v-if 或 v-else-if，
+  // 只要不是 v-else 兜底就算过（v-else 会把新 Tab 抢走）。
   check('A10 广场面板不再是 v-else 兜底（新 Tab 会被它抢走）',
-    /v-else-if="activeTab === 'skill' \|\| activeTab === 'mcp'"/.test(view),
+    /v-(?:else-)?if="activeTab === 'skill' \|\| activeTab === 'mcp'"/.test(view),
     'v-else 兜底时，切到「设置」会渲染成广场')
 }
 
@@ -183,9 +187,10 @@ function reverseChecks() {
         panelSrc.replace(/saveAiSettings\(\{\s*agentDefaultPrompt/, 'noop(')),
         (src) => /saveAiSettings\(\{\s*agentDefaultPrompt/.test(src)],
       // R8：广场退回 v-else 兜底（设置 Tab 被抢）
+      // 注入用 v-(?:else-)?if，否则 HEAD 的 v-if 匹配不上、replace 空转、反向验证恒真
       ['R8 广场退回 v-else 兜底', write('R8.vue',
-        viewSrc.replace(/v-else-if="activeTab === 'skill' \|\| activeTab === 'mcp'"/, 'v-else')),
-        (src) => /v-else-if="activeTab === 'skill' \|\| activeTab === 'mcp'"/.test(src)],
+        viewSrc.replace(/v-(?:else-)?if="activeTab === 'skill' \|\| activeTab === 'mcp'"/, 'v-else')),
+        (src) => /v-(?:else-)?if="activeTab === 'skill' \|\| activeTab === 'mcp'"/.test(src)],
     ]
 
     for (const [label, file, re] of cases) {
@@ -320,9 +325,10 @@ async function browserChecks() {
 
     // ── B 组：Tab + 面板 ──
     const tabLabels = await page.$$eval('.agent-tab', els => els.map(e => e.textContent.trim()))
-    check('B1 Tab 栏里有「设置」', tabLabels.some(t => t.includes('设置')), tabLabels.join(' / '))
+    // 2026-12-31：「设置」改名「助手设置」，断言换成精确文案
+    check('B1 Tab 栏里有「助手设置」', tabLabels.some(t => t.includes('助手设置')), tabLabels.join(' / '))
 
-    await page.click('.agent-tab[title="设置"]')
+    await page.click('.agent-tab[title="助手设置"]')
     await page.waitForSelector('.aps', { timeout: 15000 })
     check('B2 切到设置后出现提示词面板', await page.isVisible('.aps'))
 
@@ -396,7 +402,7 @@ async function browserChecks() {
     const ROUND_TRIP = `${DISPATCH_TEXT}·改自工作台`
     await post('/api/workbench/orchestrator/default-prompt', { prompt: ROUND_TRIP })
     await page.click('.agent-tab:has-text("对话")')
-    await page.click('.agent-tab:has-text("设置")')
+    await page.click('.agent-tab:has-text("助手设置")')
     await page.waitForSelector('#aps-global', { timeout: 15000 })
     const shown = await waitFor(async () => {
       const v = await page.inputValue('#aps-global')

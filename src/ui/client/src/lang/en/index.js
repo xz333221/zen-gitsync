@@ -2933,7 +2933,9 @@ export default {
   '@AGENT:附件': 'Attachments',
   '@AGENT:本轮未输出正文': 'No text output in this turn',
   // @AGENT: 设置 Tab · 提示词设置（AgentPromptSettings.vue）
-  '@AGENT:设置': 'Settings',
+  // 2026-12-31 renamed from "Settings" to "Assistant settings": the header gear
+  // keeps "Settings" (global 7 tabs); this tab only holds assistant things.
+  '@AGENT:助手设置': 'Assistant settings',
   '@AGENT:提示词设置': 'Prompt settings',
   '@AGENT:这里配的两块提示词，和 g ai 对话时每一轮都会自动带上。改完下一次发消息就生效，不用新开会话。': 'Both prompts below are attached to every turn when you chat with g ai. Changes take effect on your next message — no need to start a new session.',
   '@AGENT:g ai 智能体的默认提示词': 'g ai default prompt',
@@ -2987,7 +2989,8 @@ export default {
   '@AGENT:派活时从列表头开始，挑第一个本机已安装的执行器；一个都没装就沿用下拉里的选择。': 'Dispatched work walks the list top-down and picks the first executor installed on this machine; if none is installed it falls back to the dropdown selection.',
   '@AGENT:按优先级': 'By priority',
   '@AGENT:按派发优先级挑选（{chain}）': 'Picked by dispatch priority ({chain})',
-  '@AGENT:按优先级挑，去「设置」里调整': 'Picked by priority — change it in Settings',
+  // 2026-12-31: dispatch footer hint is now a link jumping to Assistant settings → Dispatch
+  '@AGENT:去「助手设置」调整': 'Adjust in Assistant settings',
   '@AGENT:未安装执行器': 'No executor installed',
   '@AGENT:默认模型': 'Default model',
   '@AGENT:派活时这个执行器使用的模型': 'Model this executor uses when dispatching work',
