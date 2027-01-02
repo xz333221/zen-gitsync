@@ -51,6 +51,8 @@ export const MAX_AGENT_ATTACHMENT_TOTAL_BYTES = 20 * 1024 * 1024
 interface SessionMeta {
   sessionId: string
   title: string
+  /** 服务端从首条 user 消息解出的干净标题（剥掉跨机器/飞书系统说明头），供列表展示使用；title 仍保留原值 */
+  cleanTitle?: string
   source: string
   cwd: string
   /** 会话级文件空间（空串 / 缺省 = 不设定，由 Agent 自行查找） */
