@@ -14,7 +14,7 @@
  *   M3 「全部项目」那枚编号 = 接口里 exists !== false 的条数（计数口径跟着 listed 走）
  *   M4 行数：DOM 里的项目行数 = 接口里 exists !== false 的条数（不多不少）
  *   M5 自愈：把目录真的建出来 → 它自己回到列表里；再删掉 → 又消失
- *   M6 零副作用：tasks.json 字节前后一致（不展示 ≠ 删任务）
+ *   M6 零副作用：接口里的任务 id 集合前后一致（不展示 ≠ 删任务）
  *
  * 为什么用真实后端 + 合成夹具：
  *   存在性是服务端探盘的结果（projectRegistry 的三态 exists），桩掉接口就只测了个假数据。
@@ -34,11 +34,27 @@
  * 退出码：0 全通过，1 有失败项，2 环境没起。
  */
 const path = require('node:path')
-const os = require('node:os')
 const fs = require('node:fs')
 // playwright 装在 src/ui/client 下，把它的 node_modules 挂进解析路径，脚本才能独立跑
 module.paths.unshift(path.resolve(__dirname, '../src/ui/client/node_modules'))
 const { chromium } = require('playwright')
+
+/**
+ * 有哪个浏览器就用哪个：playwright 自带的 chromium 没装（本机只装了 Edge）时退到 msedge / chrome。
+ * 同一套回退在 verify-commit-area-no-bounce / verify-wb-dispatch-priority 里也是这么写的。
+ */
+async function launchBrowser() {
+  const attempts = [['chromium', {}], ['msedge', { channel: 'msedge' }], ['chrome', { channel: 'chrome' }]]
+  const errors = []
+  for (const [name, opts] of attempts) {
+    try {
+      return await chromium.launch({ headless: true, args: ['--no-sandbox'], ...opts })
+    } catch (err) {
+      errors.push(`${name}: ${String(err?.message || err).split('\n')[0]}`)
+    }
+  }
+  throw new Error('没有可用的浏览器（chromium / msedge / chrome 都起不来）:\n  ' + errors.join('\n  '))
+}
 
 const BASE = process.env.ZEN_BASE || 'http://127.0.0.1:5598'
 const API = process.env.ZEN_API || 'http://127.0.0.1:5598'
@@ -48,12 +64,16 @@ const FIXTURE_DIR = 'C:\\__zen-verify-missing-project__'
 const FIXTURE_NAME = '__zen-verify-missing-project__'
 const FIXTURE_KEY = FIXTURE_DIR.toLowerCase()
 
-const DATA_DIR = path.join(os.homedir(), '.zen-gitsync')
-const TASKS_FILE = path.join(DATA_DIR, 'tasks.json')
 
 const results = []
 const consoleErrors = []
 const pageErrors = []
+/**
+ * 页面里 5xx 的请求地址。只用来给「控制台那条 500」定性：
+ * /api/fetch-all（进工作台时顺手批量拉取，hub 上本来就 500，与本功能无关）算噪音，
+ * 其它 5xx 照旧算真错误 —— 不然一条已知噪音就能让整份探针永远 FAIL。
+ */
+const http5xx = []
 
 function check(name, ok, extra = '') {
   results.push({ name, ok, extra })
@@ -109,17 +129,17 @@ async function main() {
     process.exit(2)
   }
 
-  const tasksBefore = fs.readFileSync(TASKS_FILE, 'utf8')
   let browser = null
   try {
     // ── 夹具：把不存在的目录写进常用目录 ────────────────────────────
     const saved = await post(`${API}/api/save_recent_directory`, { path: FIXTURE_DIR })
     check('M0a 夹具就绪：合成目录（不存在）写进常用目录', saved?.success === true, JSON.stringify(saved))
 
-    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
+    browser = await launchBrowser()
     const page = await (await browser.newContext({ viewport: { width: 1600, height: 950 } })).newPage()
     page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()) })
     page.on('pageerror', (e) => pageErrors.push(String(e)))
+    page.on('response', (r) => { if (r.status() >= 500) http5xx.push(r.url()) })
 
     await page.goto(BASE, { waitUntil: 'domcontentloaded' })
     const boardOk = await enterWorkbench(page)
@@ -127,7 +147,9 @@ async function main() {
 
     const obs = () => page.evaluate(OBS)
     const apiProjects = async () => ((await getProjects())?.projects || [])
-    const shownApi = async () => (await apiProjects()).filter(p => p.exists !== false)
+    /** 任务快照（只看 id）：M6 拿它证明"不展示 ≠ 删任务"，不依赖磁盘上的 tasks.json 在哪 */
+    const apiTaskIds = async () => ((await getProjects())?.tasks || []).map(t => t.id).sort()
+    const taskIdsBefore = await apiTaskIds()
 
     // ── M1：夹具行不该出现在左栏里 ─────────────────────────────────
     // 先等列表真的渲染出来（否则"没有夹具行"是加载失败换来的假绿）
@@ -155,18 +177,23 @@ async function main() {
       o1.names.length === shown1.length, `dom=${o1.names.length} api=${shown1.length}`)
 
     // ── M5：自愈 —— 目录真的建出来 → 它自己回来；删掉 → 又消失 ──────
+    // 等待窗口给 45s：服务端目录探测自带 15s TTL 缓存（directoryGitState），
+    // 看板 5s 轮询 —— 最坏情况要等一个缓存过期 + 一次轮询。
     fs.mkdirSync(FIXTURE_DIR, { recursive: true })
-    const back = await waitUntil(async () => (await obs()).names.includes(FIXTURE_NAME), 20000)
+    const back = await waitUntil(async () => (await obs()).names.includes(FIXTURE_NAME), 45000)
     check('M5a 目录建出来后那一行自己回来了（不做永久隐藏）', back,
       `names=${JSON.stringify((await obs()).names)}`)
     fs.rmdirSync(FIXTURE_DIR)
-    const gone = await waitUntil(async () => !(await obs()).names.includes(FIXTURE_NAME), 20000)
+    const gone = await waitUntil(async () => !(await obs()).names.includes(FIXTURE_NAME), 45000)
     check('M5b 目录再没了 → 那一行又自己消失', gone,
       `names=${JSON.stringify((await obs()).names)}`)
 
-    // ── M6：零副作用 ────────────────────────────────────────────────
-    check('M6 端到端零任务损失（tasks.json 字节一致）',
-      fs.readFileSync(TASKS_FILE, 'utf8') === tasksBefore)
+    // ── M6：零副作用（按接口里的任务 id 比，文件字节不再当判据 ——
+    //     探针可能对着另一个数据目录的实例跑，磁盘上那份不是被测对象） ──
+    const taskIdsAfter = await apiTaskIds()
+    check('M6 端到端零任务损失（任务 id 集合前后一致）',
+      taskIdsAfter.length === taskIdsBefore.length && taskIdsAfter.every((id, i) => id === taskIdsBefore[i]),
+      `before=${taskIdsBefore.length} after=${taskIdsAfter.length}`)
   } catch (err) {
     check('脚本异常', false, String(err?.message || err))
   } finally {
@@ -179,7 +206,12 @@ async function main() {
   const failed = results.filter(r => !r.ok)
   console.log(`\n用例 ${results.length}，通过 ${results.length - failed.length}，失败 ${failed.length}`)
   failed.forEach(f => console.log(`  - ${f.name} ${f.extra}`))
-  const real = consoleErrors.filter(e => !/Failed to fetch|获取当前目录失败|404|net::ERR|没有匹配的项目/.test(e))
+  const onlyKnown5xx = http5xx.length > 0 && http5xx.every(u => u.includes('/api/fetch-all'))
+  const real = consoleErrors.filter((e) => {
+    if (/Failed to fetch|获取当前目录失败|404|net::ERR|没有匹配的项目/.test(e)) return false
+    if (onlyKnown5xx && /status of 500/.test(e)) return false
+    return true
+  })
   console.log(`控制台错误(过滤噪音): ${real.length}`)
   real.slice(0, 8).forEach(e => console.log('  ! ' + e.slice(0, 220)))
   if (pageErrors.length) {
