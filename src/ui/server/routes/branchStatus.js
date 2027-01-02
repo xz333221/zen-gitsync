@@ -38,23 +38,29 @@ export function registerBranchStatusRoutes({
   // 获取分支与远程的差异状态（领先/落后提交数）
   app.get('/api/branch-status', asyncRoute(async (req, res) => {
       try {
-        if (!getIsGitRepo()) {
-          return res.json({ hasUpstream: false, ahead: 0, behind: 0 });
-        }
-      
         const now = Date.now();
         const forceRefresh = req.query.force === 'true';
       
-        const recentPushStatus = getRecentPushStatus();
-        const branchStatusCache = getBranchStatusCache();
+        const recentPushStatus = getRecentPushStatus() || {};
+        const branchStatusCache = getBranchStatusCache() || {};
+
+        // 非 git 仓库没有分支状态可言；顺手清掉缓存，避免切走/切回时串用旧仓库的数据
+        if (!getIsGitRepo()) {
+          setBranchStatusCache({ currentBranch: null, upstreamBranch: null, lastUpdate: 0, cacheTimeout: 5000 });
+          return res.json({ hasUpstream: false, ahead: 0, behind: 0 });
+        }
       
-        // push 后10秒内直接返回同步状态
-        if (recentPushStatus.justPushed &&
-            (now - recentPushStatus.pushTime) < recentPushStatus.validDuration) {
+        // push 后10秒内直接返回同步状态。
+        // force=true 必须绕过这个快捷返回（推送后紧接着又提交时，这里会谎报 ahead=0）。
+        // 上游分支只认缓存里真实存在的名字，绝不猜 'origin/main'；缓存没命中就走下面的 git 查询。
+        if (!forceRefresh &&
+            recentPushStatus.justPushed &&
+            (now - recentPushStatus.pushTime) < recentPushStatus.validDuration &&
+            branchStatusCache.upstreamBranch) {
           logger.info('检测到最近推送过，直接返回同步状态');
           return res.json({
             hasUpstream: true,
-            upstreamBranch: branchStatusCache.upstreamBranch || 'origin/main',
+            upstreamBranch: branchStatusCache.upstreamBranch,
             ahead: 0,
             behind: 0
           });
@@ -85,6 +91,10 @@ export function registerBranchStatusRoutes({
       
           if (!upstreamBranch) {
             setBranchStatusCache({ currentBranch: null, upstreamBranch: null, lastUpdate: 0, cacheTimeout: 5000 });
+            // 已经拿到真实 git 结果，旧的推送快捷标记不再可信
+            if (recentPushStatus.justPushed) {
+              setRecentPushStatus({ justPushed: false, pushTime: 0, validDuration: recentPushStatus.validDuration || 10000 });
+            }
             return res.json({ hasUpstream: false, ahead: 0, behind: 0 });
           }
       
@@ -95,6 +105,11 @@ export function registerBranchStatusRoutes({
           ['rev-list', '--left-right', '--count', `${currentBranch}...${upstreamBranch}`]
         );
         const [ahead, behind] = aheadBehindOutput.trim().split('\t').map(Number);
+
+        // 真实查询完成后清掉 push 快捷标记：后续不再用"刚推送所以一定同步"的假设掩盖新提交
+        if (recentPushStatus.justPushed) {
+          setRecentPushStatus({ justPushed: false, pushTime: 0, validDuration: recentPushStatus.validDuration || 10000 });
+        }
       
         res.json({ hasUpstream: true, upstreamBranch, ahead, behind });
       } catch (error) {

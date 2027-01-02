@@ -625,3 +625,76 @@ describe('buildInitialCommitGitignoreRules', () => {
     expect(buildInitialCommitGitignoreRules(scope)).toEqual(buildInitialCommitGitignoreRules(scope))
   })
 })
+
+// ---------------------------------------------------------------------------
+// getBranchStatus 的 force 参数：服务端只有看到 force=true 才会绕过
+// "push 后 10 秒直接报同步"和 5 秒分支名缓存。提交成功 / 切换分支 / 切换目录
+// 后的刷新必须带 force=true，否则推送后马上再提交会被显示成已同步。
+// ---------------------------------------------------------------------------
+describe('gitStore.getBranchStatus force 刷新', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function stubBranchStatusApi() {
+    const urls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const target = String(url)
+      urls.push(target)
+      const json = (payload: unknown) => new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+      if (target.startsWith('/api/branch-status')) {
+        return json({ hasUpstream: true, upstreamBranch: 'origin/ux-check', ahead: 1, behind: 0 })
+      }
+      if (target.startsWith('/api/branch')) {
+        return json({ branch: 'ux-check' })
+      }
+      if (target === '/api/checkout') {
+        return json({ success: true, branch: 'ux-check' })
+      }
+      return json({})
+    }))
+    return urls
+  }
+
+  test('force=true 请求带 force=true，并把真实 ahead 写入 store', async () => {
+    const urls = stubBranchStatusApi()
+    const store = useGitStore()
+    store.isGitRepo = true
+
+    await store.getBranchStatus(true)
+
+    expect(urls).toContain('/api/branch-status?force=true')
+    expect(store.branchAhead).toBe(1)
+    expect(store.upstreamBranch).toBe('origin/ux-check')
+  })
+
+  test('不带 force 的普通刷新不附加 force 参数', async () => {
+    const urls = stubBranchStatusApi()
+    const store = useGitStore()
+    store.isGitRepo = true
+
+    await store.getBranchStatus()
+
+    expect(urls).toContain('/api/branch-status')
+    expect(urls.some(u => u.includes('force=true'))).toBe(false)
+  })
+
+  test('切换分支成功后强刷分支名与分支状态（两者都带 force=true）', async () => {
+    const urls = stubBranchStatusApi()
+    const store = useGitStore()
+    store.isGitRepo = true
+
+    const ok = await store.changeBranch('ux-check')
+
+    expect(ok).toBe(true)
+    expect(urls).toContain('/api/branch?force=true')
+    expect(urls).toContain('/api/branch-status?force=true')
+  })
+})

@@ -806,7 +806,7 @@ export const useGitStore = defineStore('git', () => {
         });
 
         // 并行刷新分支状态 + 分支列表:新拉到的远程分支能立刻在左下角出现
-        await Promise.all([getBranchStatus(), getAllBranches()]);
+        await Promise.all([getBranchStatus(true), getAllBranches()]);
         return true;
       } else {
         ElMessage({
@@ -1735,9 +1735,9 @@ export const useGitStore = defineStore('git', () => {
           type: 'success'
         });
 
-        // 刷新Git状态
+        // 刷新Git状态（合并会产生新提交，强制重查分支状态）
         await fetchStatus();
-        await getBranchStatus();
+        await getBranchStatus(true);
 
         return true;
       } else {
@@ -1830,7 +1830,7 @@ export const useGitStore = defineStore('git', () => {
         await Promise.all([
           fetchStatus(),
           fetchLog(),
-          getBranchStatus()
+          getBranchStatus(true)
         ])
       } catch (refreshError) {
         console.error('刷新状态失败:', refreshError)

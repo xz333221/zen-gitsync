@@ -433,12 +433,16 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
     getBranchStatusCache: () => branchStatusCache,
     setBranchStatusCache: (v) => { branchStatusCache = v; },
     getRecentPushStatus: () => recentPushStatus,
-    setRecentPushStatus: (v) => { recentPushStatus = v; }
+    setRecentPushStatus: (v) => {
+      recentPushStatus = v;
+      // push 成功后分支名缓存也必须失效（上游可能刚建立/改名），
+      // 只清 branchStatusCache，保留这次 push 的 recentPushStatus 标记
+      if (v?.justPushed) resetBranchStatusCache();
+    }
   });
 
-  // 清除分支缓存的函数（在分支切换时调用）
-  function clearBranchCache() {
-    logger.info('清除分支缓存');
+  // 清除分支缓存的函数（在分支切换 / 切换目录 / 推送等改变分支状态的操作后调用）
+  function resetBranchStatusCache() {
     // 清除5秒分支状态缓存
     branchStatusCache = {
       currentBranch: null,
@@ -446,6 +450,11 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
       lastUpdate: 0,
       cacheTimeout: 5000
     };
+  }
+
+  function clearBranchCache() {
+    logger.info('清除分支缓存');
+    resetBranchStatusCache();
     // 清除推送状态标记
     recentPushStatus = {
       justPushed: false,
@@ -468,6 +477,8 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
     getCurrentProjectPath: () => currentProjectPath,
     setCurrentProjectPath: (v) => {
       currentProjectPath = v;
+      // 切换项目/目录后旧仓库的分支名缓存与推送标记必须失效，否则会串到新仓库
+      clearBranchCache();
       // project 切换后清掉 _lastBroadcastedPorcelain 缓存,
       // 否则两个 project 都是 clean 时(porcelain 都是 '')会误判
       // 内容未变 → 漏推新 projectPath
@@ -596,9 +607,17 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
   // 健康探针：前端在「疑似服务端已退出」的确认窗口内轮询(带 pid，用于识别热重启)
   registerHealthRoutes({ app });
 
+  // gitOps 里提交成功会改变领先/落后状态：提交后立刻清掉分支缓存与 push 快捷标记，
+  // 否则推送后马上再提交，10 秒内仍会被"刚推送=已同步"的旧标记掩盖。
+  const execGitOpsCommand = async (args, ...rest) => {
+    const result = await execGitCommand(args, ...rest);
+    if (Array.isArray(args) && args[0] === 'commit') clearBranchCache();
+    return result;
+  };
+
   registerGitOpsRoutes({
     app,
-    execGitCommand,
+    execGitCommand: execGitOpsCommand,
     configManager,
     execGitAddWithLockFilter,
     addCommandToHistory,
@@ -606,7 +625,12 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
     checkAndClearGitLock,
     getIsGitRepo: () => isGitRepo,
     setIsGitRepo: (v) => { isGitRepo = v; },
-    setRecentPushStatus: (v) => { recentPushStatus = v; }
+    setRecentPushStatus: (v) => {
+      recentPushStatus = v;
+      // push 成功后分支名缓存也必须失效（上游可能刚建立/改名），
+      // 只清 branchStatusCache，保留这次 push 的 recentPushStatus 标记
+      if (v?.justPushed) resetBranchStatusCache();
+    }
   });
 
   // 系统监控：CPU / 内存 / 端口占用 + kill 进程
