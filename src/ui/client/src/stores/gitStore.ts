@@ -14,7 +14,7 @@
 //
 import { $t } from '@/lang/static'
 import { defineStore } from 'pinia'
-import { ref, computed, onMounted, onUnmounted, h } from 'vue'
+import { ref, computed, onMounted, onUnmounted, h, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { io, Socket } from 'socket.io-client'
 import { useConfigStore } from './configStore'
@@ -153,6 +153,9 @@ export const useGitStore = defineStore('git', () => {
   // 多远程仓库管理
   const remotes = ref<RemoteInfo[]>([]) // 全部远程仓库列表
   const isLoadingRemotes = ref(false)
+  // 竞态保护：每次请求递增，只接受最新一次请求的响应（旧响应丢弃）
+  let remotesRequestSeq = 0
+  let statusRequestSeq = 0
   const pushDefaultRemote = ref('') // git remote.pushDefault 配置(可为空)
   const isRemoteManagerVisible = ref(false) // 远程管理弹窗可见性(RemoteRepoCard / PushButton 共用入口)
   const hasMultipleRemotes = computed(() => remotes.value.length > 1)
@@ -197,6 +200,10 @@ export const useGitStore = defineStore('git', () => {
   const fileList = ref<{path: string, type: string}[]>([])
   const isLoadingLog = ref(false)
   const isLoadingStatus = ref(false)
+  // 状态读取的三态之一：idle(尚未读取) / loading(读取中) / success(已确认) / error(读取失败)
+  // 失败时不清空 fileList，保留同一仓库上一次成功结果，由 UI 标注「未更新」并重试。
+  const statusLoadState = ref<'idle' | 'loading' | 'success' | 'error'>('idle')
+  const lastStatusError = ref('')
   // 用户配置(user.name / user.email)**问过服务端一次没有**。只服务一件事：让提交区在
   // "还不知道配置"时不要擅自按"未配置"渲染出引导卡（见 commitAreaNeeded）。
   // getUserInfo() 一回来就置位（失败也置位 —— 读不到就按未配置如实提示）。
@@ -217,6 +224,20 @@ export const useGitStore = defineStore('git', () => {
   // refreshStatusOnFocus 是否正在跑。visibilitychange 与 window focus 在
   // 切回标签页时同时触发,靠它去重(见 refreshStatusOnFocus)。
   let isFocusRefreshing = false
+
+  // 最近一次「提交成功后的发布分支提示」实例与上下文快照。
+  // 切分支 / 切项目 / 远程变更时只关闭这一条提示，不触碰其它 ElMessage。
+  let activePublishToast: any = null
+  function closePublishToast() {
+    const toast = activePublishToast
+    activePublishToast = null
+    try { toast?.close?.() } catch { /* ignore */ }
+  }
+  // 发布提示只在当时的仓库/分支/远程上下文里有效：任一变化就关掉旧提示
+  watch(currentBranch, closePublishToast)
+  watch(() => configStore.currentDirectory, closePublishToast)
+  watch(remotes, closePublishToast, { deep: true })
+  watch(pushDefaultRemote, closePublishToast)
   
   // 在状态部分添加stash相关的状态变量
   const stashes = ref<{ id: string; description: string }[]>([])
@@ -262,10 +283,18 @@ export const useGitStore = defineStore('git', () => {
     fileList.value = []
     isLoadingLog.value = false
     isLoadingStatus.value = false
+    statusLoadState.value = 'idle'
+    lastStatusError.value = ''
     userInfoLoadedOnce.value = false
     isAddingFiles.value = false
     isCommiting.value = false
     isResetting.value = false
+    // 作废在途远程请求，避免旧仓库的响应写回新仓库
+    remotesRequestSeq++
+    statusRequestSeq++
+    // 清理选择模式与发布提示，防止旧仓库/旧分支状态残留
+    exitSelectionMode()
+    closePublishToast()
     
     // 重置提交历史分页状态
     currentPage.value = 1
@@ -504,6 +533,9 @@ export const useGitStore = defineStore('git', () => {
       
       const result = await response.json()
       if (result.success) {
+        // 分支切换后旧分支的勾选路径可能已不在新分支的工作区，保留会误提交别的文件；
+        // 这里直接退出选择模式并清空勾选（用现有 helper）。
+        exitSelectionMode()
         // 选中远程分支时服务端会切到/创建同名本地分支，提示以实际分支名为准
         ElMessage({
           message: `${$t('@C298B:已切换到分支: ')}${result.branch || branch}`,
@@ -581,6 +613,7 @@ export const useGitStore = defineStore('git', () => {
       
       const result = await response.json()
       if (result.success) {
+        exitSelectionMode()
         ElMessage({
           message: `${$t('@C298B:已创建并切换到分支: ')}${newBranchName}`,
           type: 'success'
@@ -1081,60 +1114,92 @@ export const useGitStore = defineStore('git', () => {
   }
   
   // 获取Git状态 (优化版本 - 只获取porcelain格式)
-  async function fetchStatus() {
+  // 返回是否读取成功：true=已确认（含确实无变更），false=读取失败
+  async function fetchStatus(): Promise<boolean> {
     // 检查是否是Git仓库
     if (!isGitRepo.value) {
       console.log($t('@C298B:当前目录不是Git仓库，跳过加载Git状态'))
-      return
+      return true
     }
 
     try {
       isLoadingStatus.value = true
+      statusLoadState.value = 'loading'
       // 直接获取porcelain格式的状态，不再获取完整的git status
-      await fetchStatusPorcelain()
+      return await fetchStatusPorcelain()
     } catch (error) {
       console.error('获取Git状态失败:', error)
+      const message = (error as Error).message || String(error)
+      lastStatusError.value = message
+      statusLoadState.value = 'error'
       ElMessage({
-        message: `${$t('@C298B:获取Git状态失败: ')}${(error as Error).message}`,
+        message: `${$t('@C298B:获取Git状态失败: ')}${message}`,
         type: 'error'
       })
+      return false
     } finally {
       isLoadingStatus.value = false
     }
   }
   
   // 获取Git状态 (porcelain格式)
-  async function fetchStatusPorcelain() {
+  // 失败时保留 fileList（同一仓库上次成功结果），并记录 statusLoadState/lastStatusError
+  async function fetchStatusPorcelain(): Promise<boolean> {
     console.log($t('@C298B:开始获取Git状态(porcelain格式)...'))
     // 检查是否是Git仓库
     if (!isGitRepo.value) {
       console.log($t('@C298B:当前目录不是Git仓库，跳过加载Git状态'))
-      return
+      return true
     }
+    const seq = ++statusRequestSeq
+    const contextDir = configStore.currentDirectory || ''
+    const isStale = () =>
+      seq !== statusRequestSeq || (configStore.currentDirectory || '') !== contextDir
     
     try {
       const response = await fetch('/api/status_porcelain')
-      const data = await response.json()
-      if (data.status !== undefined) {
+      let data: any = null
+      try { data = await response.json() } catch { /* 非 JSON 响应走 HTTP 状态兜底 */ }
+      if (isStale()) return false
+      if (!response.ok || data?.success === false) {
+        throw new Error(data?.error || data?.message || `HTTP ${response.status}`)
+      }
+      if (data && data.status !== undefined) {
         parseStatusPorcelain(data.status)
+      } else if (data && data.error) {
+        throw new Error(String(data.error))
       } else {
         // 如果没有收到有效的 status 字段，清空文件列表
         fileList.value = []
       }
-      isMergeInProgress.value = Boolean(data.isMergeInProgress)
+      isMergeInProgress.value = Boolean(data?.isMergeInProgress)
       // 若处于 MERGING 状态且有默认合并信息，且用户尚未手动填写，则自动填入
-      if (data.isMergeInProgress && data.mergeMessage && !pendingMergeMessage.value) {
+      if (data?.isMergeInProgress && data?.mergeMessage && !pendingMergeMessage.value) {
         pendingMergeMessage.value = String(data.mergeMessage)
       }
+      statusLoadState.value = 'success'
+      lastStatusError.value = ''
+      return true
     } catch (error) {
+      if (isStale()) return false
       console.error('获取Git状态(porcelain)失败:', error)
+      const message = (error as Error).message || String(error)
+      lastStatusError.value = message
+      statusLoadState.value = 'error'
       ElMessage({
-        message: `${$t('@C298B:获取Git状态(porcelain)失败: ')}${(error as Error).message}`,
+        message: `${$t('@C298B:获取Git状态(porcelain)失败: ')}${message}`,
         type: 'error'
       })
-      // 清空文件列表
-      fileList.value = []
+      // 不清空 fileList：保留当前仓库上一次成功读取的结果（UI 标注「未更新」）
+      return false
     }
+  }
+
+  // 切换仓库时清空状态读取态，避免旧仓库的错误/成功标记残留
+  function resetStatusLoadState() {
+    statusRequestSeq++
+    statusLoadState.value = 'idle'
+    lastStatusError.value = ''
   }
   
   // 添加文件到暂存区 (过滤锁定文件)
@@ -1516,23 +1581,37 @@ export const useGitStore = defineStore('git', () => {
             ? resolvePublishRemoteName()
             : ''
           if (targetRemote) {
+            const snapshot = {
+              directory: configStore.currentDirectory || '',
+              branch: currentBranch.value,
+              remote: targetRemote,
+            }
             const msgText = successMsg + $t('@C298B:（尚无上游分支，可发布到 {remote}）', { remote: targetRemote })
-            let toastInstance: any = null
-            toastInstance = ElMessage({
+            closePublishToast()
+            const toastInstance: any = ElMessage({
               message: h('span', { style: 'display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;' }, [
                 h('span', msgText),
                 h('button', {
                   type: 'button',
                   class: 'el-button el-button--primary el-button--small',
                   onClick: () => {
-                    try { toastInstance?.close?.() } catch (_) { /* ignore */ }
-                    void publishCurrentBranch(targetRemote)
+                    closePublishToast()
+                    const currentRepo = configStore.currentDirectory || ''
+                    if (currentRepo !== snapshot.directory || currentBranch.value !== snapshot.branch) {
+                      ElMessage.warning($t('@13D1C:操作已过期，当前分支或仓库已变化'))
+                      return
+                    }
+                    void publishCurrentBranch(snapshot.remote)
                   }
-                }, $t('@C298B:发布分支'))
+                }, $t('@13D1C:发布 {branch} 到 {remote}', { branch: snapshot.branch, remote: snapshot.remote }))
               ]),
               type: 'success',
-              duration: 5000
+              duration: 5000,
+              onClose: () => {
+                if (activePublishToast === toastInstance) activePublishToast = null
+              }
             })
+            activePublishToast = toastInstance
           } else {
             ElMessage({
               message: successMsg,
@@ -2200,29 +2279,12 @@ export const useGitStore = defineStore('git', () => {
     }
   }
   
-  // 获取远程仓库地址
+  // 获取远程仓库地址。
+  // 远程数据的唯一来源是 GET /api/remotes（remotes + remoteUrl 同源推导），
+  // 不再单独请求 /api/remote-url —— 否则只读 origin 的 /api/remote-url
+  // 晚返回时会把仅配置 upstream 的 remoteUrl 覆盖成空。
   async function getRemoteUrl() {
-    if (!isGitRepo.value) return;
-    
-    try {
-      isLoadingRemoteUrl.value = true;
-      console.log($t('@C298B:获取远程仓库地址...'));
-      const response = await fetch('/api/remote-url');
-      const data = await response.json();
-      
-      if (data.success) {
-        remoteUrl.value = data.url || '';
-        console.log(`${$t('@C298B:获取到远程仓库地址: ')}${remoteUrl.value}`);
-      } else {
-        console.warn('获取远程仓库地址失败:', data.error);
-        remoteUrl.value = '';
-      }
-    } catch (error) {
-      console.error('获取远程仓库地址失败:', error);
-      remoteUrl.value = '';
-    } finally {
-      isLoadingRemoteUrl.value = false;
-    }
+    await fetchRemotes()
   }
 
   // 初始化Git仓库
@@ -2253,7 +2315,7 @@ export const useGitStore = defineStore('git', () => {
       });
       const data = await response.json();
       if (data.success) {
-        await Promise.all([getRemoteUrl(), fetchRemotes()]);
+        await fetchRemotes();
         return true;
       } else {
         ElMessage.error(data.error || $t('@C298B:添加远程仓库失败'));
@@ -2272,10 +2334,14 @@ export const useGitStore = defineStore('git', () => {
   // 解决多 remote 下状态栏只认 remote.origin.url 的偏差;单 remote 行为不变。
   async function fetchRemotes() {
     if (!isGitRepo.value) return;
+    const seq = ++remotesRequestSeq;
+    const contextDir = configStore.currentDirectory || '';
     try {
       isLoadingRemotes.value = true;
       const response = await fetch('/api/remotes');
       const data = await response.json();
+      // 过期响应（晚返回的旧请求 / 旧仓库请求）直接丢弃，避免覆盖更新的远程列表/地址
+      if (seq !== remotesRequestSeq || (configStore.currentDirectory || '') !== contextDir) return;
       if (data.success) {
         remotes.value = data.remotes || [];
         pushDefaultRemote.value = data.pushDefault || '';
@@ -2283,11 +2349,13 @@ export const useGitStore = defineStore('git', () => {
         const origin = remotes.value.find(r => r.name === 'origin');
         const preferred = upstream || origin || remotes.value[0];
         remoteUrl.value = preferred?.fetchUrl || '';
+        isLoadingRemoteUrl.value = false;
       }
     } catch (error) {
+      if (seq !== remotesRequestSeq) return;
       console.error('获取远程仓库列表失败:', error);
     } finally {
-      isLoadingRemotes.value = false;
+      if (seq === remotesRequestSeq) isLoadingRemotes.value = false;
     }
   }
 
@@ -3200,6 +3268,8 @@ export const useGitStore = defineStore('git', () => {
     fileList,
     isLoadingLog,
     isLoadingStatus,
+    statusLoadState,
+    lastStatusError,
     userInfoLoadedOnce,
     isAddingFiles,
     isCommiting,
@@ -3253,6 +3323,7 @@ export const useGitStore = defineStore('git', () => {
     refreshLog,
     fetchStatus,
     fetchStatusPorcelain,
+    resetStatusLoadState,
     addToStage,
     addAllToStage,
     addFileToStage,

@@ -316,8 +316,7 @@ onMounted(async () => {
       await Promise.all([
         gitStore.getCurrentBranch(true), // 强制获取当前分支（页面首次加载）
         gitStore.getAllBranches(),       // 获取所有分支
-        gitStore.getRemoteUrl(),         // 获取远程仓库地址
-        gitStore.fetchRemotes(),         // 获取全部远程仓库列表(多远程管理)
+        gitStore.fetchRemotes(),         // 获取全部远程仓库列表(多远程管理，remoteUrl 同源推导)
         gitStore.getBranchStatus(true)   // 强制获取分支状态（页面首次加载）
       ])
 

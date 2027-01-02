@@ -166,6 +166,8 @@ describe('CommitForm.vue', () => {
     mockGitStore.fetchStatus = vi.fn().mockResolvedValue(undefined)
     mockGitStore.getBranchStatus = vi.fn().mockResolvedValue(undefined)
     mockConfigStore.lockedFiles = []
+    mockConfigStore.currentDirectory = ''
+    mockGitStore.currentBranch = 'main'
     mockConfigStore.pullBeforePush = false
     mockConfigStore.isStandardCommit = true
     mockConfigStore.skipHooks = false
@@ -624,5 +626,110 @@ describe('CommitForm.vue', () => {
     await vm.handleAiQuickPush()
     expect(vm.commitMessage).toContain('fix(core)')
     expect(vm.commitMessage).toContain('修复 bug')
+  })
+
+  // ========== AI 提交并推送：生成期间上下文变化不自动提交 ==========
+
+  test('CF-38: 生成期间退出选择模式 → 不自动提交，生成内容保留并提示重新生成', async () => {
+    mockGitStore.fileList = [
+      { path: 'a.txt', type: 'modified' },
+      { path: 'b.txt', type: 'modified' },
+    ]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set(['a.txt'])
+    mockGitStore.selectedUnstagedPaths = ['a.txt']
+    let release: (r: Response) => void = () => {}
+    const pending = new Promise<Response>((r) => { release = r })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => pending as any)
+
+    const w = await mountCommitFormReal()
+    const vm: any = w.vm
+    const running = vm.handleAiQuickPush()
+    await Promise.resolve()
+    // 生成请求里的范围确实是所选文件
+    const call = vi.mocked(globalThis.fetch).mock.calls[0]
+    expect(JSON.parse((call[1] as any).body).selectedPaths).toEqual(['a.txt'])
+
+    // 响应返回前退出选择模式
+    mockGitStore.isSelectionMode = false
+    mockGitStore.selectedFiles = new Set()
+    mockGitStore.selectedUnstagedPaths = []
+    release(new Response(JSON.stringify({ success: true, type: 'fix', description: '修复按钮' }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }))
+    await running
+    await nextTick()
+
+    expect(vm.aiStaleContext).toBe(true)
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.stageSelectedAndCommit).not.toHaveBeenCalled()
+    expect(vm.commitDescription).toBe('修复按钮')
+    expect(w.text()).toContain('@13D1C:上下文已变化，未自动提交')
+    expect(w.text()).toContain('@13D1C:按当前选择重新生成')
+  })
+
+  test.each([
+    ['改选文件', () => { mockGitStore.selectedFiles = new Set(['b.txt']); mockGitStore.selectedUnstagedPaths = ['b.txt'] }],
+    ['清空所选', () => { mockGitStore.selectedFiles = new Set(); mockGitStore.selectedUnstagedPaths = [] }],
+    ['退出选择模式', () => { mockGitStore.isSelectionMode = false; mockGitStore.selectedFiles = new Set() }],
+    ['切项目目录', () => { mockConfigStore.currentDirectory = '/another/repo' }],
+    ['切分支', () => { mockGitStore.currentBranch = 'other-branch' }],
+  ])('CF-39: 生成期间%s → 不自动提交', async (_label, mutate) => {
+    mockGitStore.fileList = [
+      { path: 'a.txt', type: 'modified' },
+      { path: 'b.txt', type: 'modified' },
+    ]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set(['a.txt'])
+    mockGitStore.selectedUnstagedPaths = ['a.txt']
+    mockGitStore.currentBranch = 'main'
+    mockConfigStore.currentDirectory = '/repo'
+    let release: (r: Response) => void = () => {}
+    const pending = new Promise<Response>((r) => { release = r })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => pending as any)
+
+    const w = await mountCommitFormReal()
+    const vm: any = w.vm
+    const running = vm.handleAiQuickPush()
+    await Promise.resolve()
+    mutate()
+    release(new Response(JSON.stringify({ success: true, type: 'fix', description: '修复按钮' }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }))
+    await running
+    await nextTick()
+
+    expect(vm.aiStaleContext).toBe(true)
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.stageSelectedAndCommit).not.toHaveBeenCalled()
+  })
+
+  test('CF-40: 上下文未变化 → 仍按原选择自动提交（不回归正常链路）', async () => {
+    mockGitStore.fileList = [
+      { path: 'a.txt', type: 'modified' },
+      { path: 'b.txt', type: 'modified' },
+    ]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set(['a.txt'])
+    mockGitStore.selectedUnstagedPaths = ['a.txt']
+    mockGitStore.currentBranch = 'main'
+    mockConfigStore.currentDirectory = '/repo'
+    let release: (r: Response) => void = () => {}
+    const pending = new Promise<Response>((r) => { release = r })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => pending as any)
+
+    const w = await mountCommitFormReal()
+    const vm: any = w.vm
+    const running = vm.handleAiQuickPush()
+    await Promise.resolve()
+    release(new Response(JSON.stringify({ success: true, type: 'fix', description: '修复按钮' }), {
+      status: 200, headers: { 'Content-Type': 'application/json' },
+    }))
+    await running
+    await flushPromises()
+
+    expect(vm.aiStaleContext).toBe(false)
+    expect(mockGitStore.stageSelectedAndCommit).toHaveBeenCalledTimes(1)
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
   })
 })

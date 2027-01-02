@@ -853,6 +853,10 @@ async function changeDirectory() {
       isDirectoryDialogVisible.value = false;
       await saveRecentDirectory(result.directory);
 
+      // 只有切换成功才清理旧项目的选择/状态：失败分支保持原状态不动
+      gitStore.exitSelectionMode?.();
+      gitStore.resetStatusLoadState?.();
+
       // 立即清空文件列表和提交历史，避免显示旧目录的数据
       gitStore.log = [];
       gitStore.fileList = [];
@@ -870,6 +874,10 @@ async function changeDirectory() {
       // 否则会停在上一个项目的图标上（服务端 change_directory 已把它算好）。
       configStore.setCurrentDirectory(result.directory, result.iconUrl || '');
       gitStore.isGitRepo = result.isGitRepo;
+      // 通知 GitStatus 关闭旧项目的差异面板/旧错误提示
+      window.dispatchEvent(new CustomEvent('zen-gitsync:directory-changed', {
+        detail: { directory: result.directory }
+      }));
 
       // 切换目录后强制重新加载配置
       await configStore.loadConfig(true);
@@ -888,7 +896,6 @@ async function changeDirectory() {
           gitStore.getCurrentBranch(),
           gitStore.getAllBranches(),
           gitStore.getUserInfo(),
-          gitStore.getRemoteUrl(),
           gitStore.fetchRemotes(),
           gitStore.getBranchStatus(true)
         ]);
