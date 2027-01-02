@@ -154,6 +154,8 @@ function toggleSearch() {
   searchOpen.value = !searchOpen.value
   if (searchOpen.value) {
     nextTick(() => searchInputRef.value?.focus())
+  } else {
+    searchInputRef.value?.blur()
   }
 }
 function closeSearch() {
@@ -161,6 +163,20 @@ function closeSearch() {
 }
 function onSearchBlur() {
   if (!search.value.trim()) searchOpen.value = false
+}
+/* 关键词非空且输入框收起时，在搜索按钮旁留一枚可读标签 + 匹配计数，
+   否则"筛选还在生效"这件事没有可见线索，用户会以为任务不见了。 */
+const searchTerm = computed(() => search.value.trim())
+const showSearchChip = computed(() => !searchOpen.value && searchTerm.value.length > 0)
+const searchMatchCount = computed(() => {
+  const q = searchTerm.value.toLowerCase()
+  if (!q) return visibleTasks.value.length
+  return visibleTasks.value.filter(t =>
+    (t.title || '').toLowerCase().includes(q) || (t.desc || '').toLowerCase().includes(q)
+  ).length
+})
+function clearSearch() {
+  search.value = ''
 }
 
 const selectedProject = computed<ProjectSummary | null>(() => {
@@ -1054,6 +1070,22 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
             </div>
 
             <div class="board__head-search" :class="{ 'is-open': searchOpen }">
+              <span v-if="showSearchChip" class="board__search-chip">
+                <span class="board__search-chip-text" :title="searchTerm">
+                  {{ $t('@WORKBENCH:搜索 {q}', { q: searchTerm }) }}
+                </span>
+                <span
+                  class="board__search-chip-count"
+                  :aria-label="$t('@WORKBENCH:匹配 {n} / {total}', { n: searchMatchCount, total: visibleTasks.length })"
+                >{{ searchMatchCount }} / {{ visibleTasks.length }}</span>
+                <button
+                  type="button"
+                  class="board__search-chip-clear"
+                  :aria-label="$t('@WORKBENCH:清空搜索')"
+                  :title="$t('@WORKBENCH:清空搜索')"
+                  @click="clearSearch"
+                >×</button>
+              </span>
               <input
                 ref="searchInputRef"
                 class="board__search-input"
@@ -1061,6 +1093,8 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
                 v-model="search"
                 :placeholder="$t('@WORKBENCH:搜索任务标题或描述')"
                 :aria-label="$t('@WORKBENCH:搜索任务标题或描述')"
+                :tabindex="searchOpen ? undefined : -1"
+                :aria-hidden="searchOpen ? undefined : 'true'"
                 @blur="onSearchBlur"
                 @keydown.esc="closeSearch"
               />
@@ -1412,7 +1446,51 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
   position: relative;
   display: inline-flex;
   align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
+/* 收起态仍生效的搜索：弱文字 chip，跟现有 chip 同一套底色/圆角，不加边框 */
+.board__search-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  max-width: 220px;
+  border-radius: var(--radius-base);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1;
+}
+.board__search-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board__search-chip-count {
+  flex-shrink: 0;
+  color: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.board__search-chip-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-base);
+  background: transparent;
+  color: var(--text-meta);
+  font-size: var(--font-size-base);
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.board__search-chip-clear:hover { color: var(--color-primary); background: var(--bg-subtle-hover); }
+.board__search-chip-clear:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 .board__search-input {
   width: 0;
   height: 24px;
