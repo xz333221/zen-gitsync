@@ -768,8 +768,8 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
           return;
         }
 
-        // 只获取porcelain格式状态，不再获取完整的git status
-        const { stdout: porcelainOutput } = await execGitCommand(['status', '--porcelain', '--untracked-files=all']);
+        // 只获取porcelain格式状态（-z：NUL 分隔，重命名有独立旧路径字段），不再获取完整的git status
+        const { stdout: porcelainOutput } = await execGitCommand(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
 
         // 内容未变就不广播 — 防止每次前端 reconnect 都推一份完全一样的字符串
         // 跨项目切换时 isGitRepo/projectPath 会变,这里只按内容去重

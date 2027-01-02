@@ -24,6 +24,7 @@ import {
   assertGitRef,
   assertGitHash,
   assertGitPath,
+  assertGitPathArg,
   assertGitRemoteUrl,
   assertGitConfigKey,
   assertGitConfigValue
@@ -127,6 +128,30 @@ test('assertGitPath: 拒绝绝对路径、盘符、UNC、.. 与选项形态', ()
     'a\x00b'
   ]) {
     assertRejected(assertGitPath, bad, 'assertGitPath')
+  }
+})
+
+test('assertGitPathArg: 放行 -draft.txt 这类单横线开头文件名与普通路径', () => {
+  for (const ok of ['-draft.txt', 'src/-x.ts', '[id].ts', 'pages/[id]/index.ts', 'a b.md', 'dir\\next.txt']) {
+    assert.equal(assertGitPathArg(ok), ok.replace(/\\/g, '/'))
+  }
+})
+
+test('assertGitPathArg: 仍拒绝 -- 选项形态、绝对路径、盘符、UNC、.. 与控制字符', () => {
+  for (const bad of [
+    '--output=x',
+    '--upload-pack=x',
+    '../etc/passwd',
+    'a/../../b',
+    '/etc/passwd',
+    'C:/Windows',
+    'C:\\Windows\\system32',
+    '\\\\server\\share',
+    '',
+    'a\x00b',
+    'a\nb'
+  ]) {
+    assertRejected(assertGitPathArg, bad, 'assertGitPathArg')
   }
 })
 

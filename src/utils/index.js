@@ -239,13 +239,17 @@ function execGitCommand(command, options = {}) {
     // - argv 数组天然免疫 shell 注入,文件名/参数无需 shellQuote
     // - 所有调用点约定只跑 git 子命令,见 src/utils/index.js 内的 execGitCommand 调用清单
     // - timeout 显式传 0 表示禁用;否则按 getDefaultGitTimeout() 自动选值
+    // options.env: 单次调用的环境变量覆盖（如 GIT_LITERAL_PATHSPECS=1 / GIT_INDEX_FILE），
+    // 只合并进本次子进程，不改 process.env 全局，避免影响并发的其它 git 命令。
+    const childEnv = {
+      ...process.env,
+      // LANG: 'en_US.UTF-8',    // Linux/macOS
+      // LC_ALL: 'en_US.UTF-8',  // Linux/macOS
+      GIT_CONFIG_PARAMETERS: "'core.quotepath=false'", // 关闭路径转义
+      ...(options.env || {})
+    }
     execFile('git', command, {
-      env: {
-        ...process.env,
-        // LANG: 'en_US.UTF-8',    // Linux/macOS
-        // LC_ALL: 'en_US.UTF-8',  // Linux/macOS
-        GIT_CONFIG_PARAMETERS: "'core.quotepath=false'" // 关闭路径转义
-      },
+      env: childEnv,
       encoding,
       maxBuffer,
       cwd,
