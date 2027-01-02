@@ -121,7 +121,7 @@ export function registerFsRoutes({
       const iconUrl = await currentIconUrl(directory);
 
       // 检查当前目录是否是Git仓库(探测命令本身静默:非仓库的报错是预期路径,
-      // 下面的 400 响应已携带足够信息,不用再往控制台打两个报错框)
+      // 不用再往控制台打两个报错框)
       try {
         await execGitCommand(['rev-parse', '--is-inside-work-tree'], { log: false });
         // 用实时检测结果回写服务端 isGitRepo 标志,自愈启动后目录状态
@@ -129,7 +129,12 @@ export function registerFsRoutes({
         setIsGitRepo(true);
       } catch (error) {
         setIsGitRepo(false);
-        return res.status(400).json({
+        // 2026-12-31：非 Git 目录以前回 400，浏览器网络面板/控制台每条 400 都打一行红字
+        // （hub 形态进程 cwd 通常不是仓库，打开 g ui 就必现）。但「不是仓库」是
+        // **正常的业务答案**，不是请求失败 —— 客户端所有消费者（App / gitStore /
+        // GitStatus / CommandConsole / 各 verify 脚本）都只读 body 里的 isGitRepo，
+        // 没人靠状态码判分支。改成 200 + isGitRepo:false；error 字段保留，兼容旧读法。
+        return res.json({
           error: '当前目录不是一个Git仓库',
           directory,
           isGitRepo: false,
