@@ -111,6 +111,8 @@ export interface Task {
   desc: string
   /** 派发时冻结的提示词快照（合并文本，执行链路读它） */
   simpleOverride?: string
+  /** 新建后从未填写过的空白草稿标记（只允许自动丢弃这种任务，显式删除不要求） */
+  draft?: boolean
   /** 提示词快照的分段形式，任务详情只读拆「全局/项目」两段展示用（可缺省） */
   promptParts?: { global: string; project: string }
   projectPath?: string

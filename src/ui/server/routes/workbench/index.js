@@ -361,10 +361,26 @@ export function registerWorkbenchRoutes({
       if (typeof simpleOverride === 'string') tasks[i].simpleOverride = safeOverride;
       // worktree 开关同口径:显式带布尔才覆盖(老前端整 task 体提交不带它,不能误清)
       if (typeof req.body?.worktree === 'boolean') tasks[i].worktree = req.body.worktree;
+      // 「只自动丢弃新建且从未填写过的草稿」：一旦保存了非空内容，或前端显式带了
+      // 非 draft 的保存，就永久去掉草稿标记；已有任务本来就没有这个标记，清空后仍保留
+      if (tasks[i].draft === true) {
+        const stillDraft = req.body?.draft === true
+          && !safeTitle
+          && !String(desc || '').trim()
+          && !String(tasks[i].simpleOverride || '').trim()
+          && !(Array.isArray(tasks[i].attachments) && tasks[i].attachments.length > 0);
+        if (!stillDraft) delete tasks[i].draft;
+      }
       await writeJson(TASKS_FILE, { tasks });
       return res.json({ success: true, task: tasks[i] });
     }
     const taskId = genId();
+    const claimedAttachments = await claimStagedAttachments(req.body?.stagedAttachments, taskId, now);
+    const isBlankDraft = !safeTitle
+      && !String(desc || '').trim()
+      && !safeOverride
+      && claimedAttachments.length === 0
+      && !(safeParts && (safeParts.global || safeParts.project));
     const task = {
       id: taskId,
       title: safeTitle,
@@ -377,8 +393,10 @@ export function registerWorkbenchRoutes({
       // 字段名刻意**不叫** attachments：编辑器保存走的是整 task 体提交
       // （WorkbenchView.persistTask），里面的 attachments 是已挂好的记录（带 absolutePath），
       // 混进来会被当成"暂存区里的草稿"去认领，结果是保存一次就把附件全判失效。
-      attachments: await claimStagedAttachments(req.body?.stagedAttachments, taskId, now),
+      attachments: claimedAttachments,
       status: 'todo',
+      // 新建后从未填写过的空白草稿标记：只允许这类任务被关门时自动丢弃
+      ...(isBlankDraft ? { draft: true } : {}),
       // 新建时就能带上隔离开关(编辑器开关对空任务同样可开)
       ...(req.body?.worktree === true ? { worktree: true } : {}),
       createdAt: now,
@@ -396,6 +414,20 @@ export function registerWorkbenchRoutes({
     const allTasks = data.tasks || [];
     const task = allTasks.find(t => t.id === taskId);
     if (!task) throw new HttpError(404, '任务不存在');
+
+    // 自动丢弃路径带 draftOnly：只有「新建且从未填写过」的草稿才允许被条件删除；
+    // 显式删除（侧栏/菜单）不带这个参数，仍可删任意任务。
+    const draftOnlyRaw = String(req.query?.draftOnly ?? '').toLowerCase();
+    const draftOnly = draftOnlyRaw === '1' || draftOnlyRaw === 'true';
+    if (draftOnly) {
+      const blank = !String(task.title || '').trim()
+        && !String(task.desc || '').trim()
+        && !String(task.simpleOverride || '').trim()
+        && !(Array.isArray(task.attachments) && task.attachments.length > 0);
+      if (task.draft !== true || !blank) {
+        throw new HttpError(409, '只能自动丢弃未填写的新建草稿任务');
+      }
+    }
 
     // 检查活跃 job —— 有 running/pending 直接拒绝
     const live = [];
@@ -982,26 +1014,27 @@ export function registerWorkbenchRoutes({
     const taskId = req.params.taskId;
     if (!taskId) throw new HttpError(400, '缺少 taskId');
     const keepDone = String(req.query.keepDone || '').toLowerCase() === 'true';
-    const ids = [];
+    const removedIds = new Set();
     for (const j of jobs.values()) {
       if (j.taskId !== taskId) continue;
       if (j.status === 'running' || j.status === 'pending') continue;
       if (keepDone && j.status === 'done') continue;
       jobs.delete(j.id);
-      ids.push(j.id);
+      removedIds.add(j.id);
     }
     const data = await readJson(JOBS_FILE, { version: 1, jobs: [] });
     if (data && Array.isArray(data.jobs)) {
       const before = data.jobs.length;
       data.jobs = data.jobs.filter(j => {
         if (j.taskId !== taskId) return true;
+        if (j.status === 'running' || j.status === 'pending') return true;
         if (keepDone && j.status === 'done') return true;
-        return !ids.includes(j.id);
+        removedIds.add(j.id);
+        return false;
       });
-      const removed = before - data.jobs.length;
-      if (removed > 0) await writeJson(JOBS_FILE, data);
-      return res.json({ success: true, removed: ids.length + removed, ids });
+      if (data.jobs.length !== before) await writeJson(JOBS_FILE, data);
     }
+    const ids = [...removedIds];
     res.json({ success: true, removed: ids.length, ids });
   }));
 
@@ -1293,6 +1326,8 @@ export function registerWorkbenchRoutes({
     const att = await writeAttachmentTo({ req, target });
     task.attachments = Array.isArray(task.attachments) ? task.attachments : [];
     task.attachments.push(att);
+    // 有了附件就不再是"从未填写过的空白草稿"，自动丢弃路径不能再命中它
+    if (task.draft === true) delete task.draft;
     task.updatedAt = nowIso();
     await writeJson(TASKS_FILE, data);
     res.json({ success: true, attachment: att });

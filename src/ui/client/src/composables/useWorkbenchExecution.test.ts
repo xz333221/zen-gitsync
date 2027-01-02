@@ -35,6 +35,7 @@ vi.mock('element-plus', () => ({
 }))
 
 import { useWorkbenchExecution } from './useWorkbenchExecution'
+import { useWorkbenchTaskEditor } from './useWorkbenchTaskEditor'
 import { ElMessage } from 'element-plus'
 
 function makeTask(patch: Partial<Task> = {}): Task {
@@ -86,6 +87,10 @@ let releaseContinue: (() => void) | null = null
 let httpCalls: { url: string; method: string }[] = []
 /** DELETE /jobs/:id 的返回，默认成功 */
 let deleteJobResult: any = { success: true, removed: 1 }
+/** /continue 的返回，默认成功 */
+let continueResult: any = { success: true, message: '已加入续接队列' }
+/** /run 的返回，默认成功 */
+let runResult: any = { success: true, message: '已开始执行任务' }
 
 beforeEach(() => {
   continueBodies = []
@@ -93,6 +98,8 @@ beforeEach(() => {
   releaseContinue = null
   httpCalls = []
   deleteJobResult = { success: true, removed: 1 }
+  continueResult = { success: true, message: '已加入续接队列' }
+  runResult = { success: true, message: '已开始执行任务' }
   vi.mocked(ElMessage.error).mockClear()
   vi.mocked(ElMessage.success).mockClear()
   vi.mocked(ElMessage.warning).mockClear()
@@ -102,7 +109,10 @@ beforeEach(() => {
     if (u.includes('/continue')) {
       continueBodies.push(JSON.parse(init.body))
       if (holdContinue) await new Promise<void>(res => { releaseContinue = res })
-      return { json: async () => ({ success: true, message: '已加入续接队列' }) }
+      return { json: async () => continueResult }
+    }
+    if (u.includes('/run')) {
+      return { json: async () => runResult }
     }
     if (String(init?.method || '').toUpperCase() === 'DELETE' && u.includes('/api/workbench/jobs/')) {
       return { json: async () => deleteJobResult }
@@ -124,13 +134,18 @@ function setup(initialJobs: Job[]) {
     ext: 'png',
     absolutePath: `C:\\att\\${file.name}`
   }))
+  const clearJobsByTask = vi.fn(async () => {
+    httpCalls.push({ url: 'clearJobsByTask', method: 'CALL' })
+    return 0
+  })
+  const ensureTaskSaved = vi.fn(async () => true)
   const api = useWorkbenchExecution(jobs, tasks, selectedTask, {
-    clearJobsByTask: vi.fn(async () => 0),
-    persistTask: vi.fn(async () => true),
+    clearJobsByTask,
+    ensureTaskSaved,
     uploadAttachment,
     getExecutor: () => 'claude' as TaskExecutorId
   })
-  return { jobs, tasks, uploadAttachment, api }
+  return { jobs, tasks, uploadAttachment, clearJobsByTask, ensureTaskSaved, api }
 }
 
 describe('排队续聊', () => {
@@ -359,24 +374,24 @@ describe('重试失败的那一轮', () => {
     prompt: '[运行环境 · zen-gitsync]\n某个项目\n\n---\n\n开始今天的签到\n\n续接 #1'
   })
 
-  test('续接轮失败 → 删掉这轮记录，用原句从上一轮续接', async () => {
+  test('续接轮失败 → 先续接成功，再删掉这轮记录', async () => {
     const { jobs, api } = setup([prevJob, failedJob])
 
     expect(await api.retryRound(makeTask(), failedJob, prevJob)).toBe(true)
 
-    // 顺序有讲究：先删再从上一轮续 —— 反过来的话服务端按最大轮次 +1 发号，会跳号
+    // 顺序有讲究：先把新请求交给服务端，接受后才清理旧失败记录
     expect(httpCalls.map(c => `${c.method} ${c.url.replace(/^.*\/api/, '/api')}`)).toEqual([
-      'DELETE /api/workbench/jobs/j2',
-      'POST /api/workbench/jobs/j1/continue'
+      'POST /api/workbench/jobs/j1/continue',
+      'DELETE /api/workbench/jobs/j2'
     ])
     // 重发的是用户那句话本身（环境块 / 续接标记都已经剥掉），不是整段 prompt
     expect(continueBodies).toHaveLength(1)
     expect(continueBodies[0].userMessage).toBe('开始今天的签到')
-    // 上一轮还在，失败那轮消失 —— 对话流里不留一条已经重发过的错误气泡
+    // 上一轮还在，失败那轮在续接成功后被清理
     expect(jobs.value.map(j => j.id)).toEqual(['j1'])
   })
 
-  test('上一轮没有会话标识 → 先判再删：记录不删、续接不发', async () => {
+  test('上一轮没有会话标识 → 先判再发：记录不删、续接不发', async () => {
     const noSession = makeJob({ id: 'j1', status: 'done', claudeSessionId: null })
     const { jobs, api } = setup([noSession, failedJob])
 
@@ -387,14 +402,128 @@ describe('重试失败的那一轮', () => {
     expect(ElMessage.error).toHaveBeenCalled()
   })
 
-  test('删除失败 → 不续接，失败记录留在原地', async () => {
-    deleteJobResult = { success: false, error: 'job 不存在' }
+  test('删除接口成功但续接失败 → 原失败记录仍保留在界面（不发 DELETE）', async () => {
+    deleteJobResult = { success: true, removed: 1 }
+    continueResult = { success: false, error: 'continue boom' }
     const { jobs, api } = setup([prevJob, failedJob])
 
     expect(await api.retryRound(makeTask(), failedJob, prevJob)).toBe(false)
 
-    expect(continueBodies).toHaveLength(0)
+    expect(httpCalls.map(c => `${c.method} ${c.url.replace(/^.*\/api/, '/api')}`)).toEqual([
+      'POST /api/workbench/jobs/j1/continue'
+    ])
     expect(jobs.value.map(j => j.id)).toEqual(['j1', 'j2'])
+    expect(ElMessage.error).toHaveBeenCalled()
+  })
+
+  test('续接成功但清理旧记录失败 → 新轮已入队，旧失败记录不假装删掉', async () => {
+    continueResult = { success: true, message: '已加入续接队列' }
+    deleteJobResult = { success: false, error: 'job 不存在' }
+    const { jobs, api } = setup([prevJob, failedJob])
+
+    expect(await api.retryRound(makeTask(), failedJob, prevJob)).toBe(true)
+
+    expect(httpCalls.map(c => `${c.method} ${c.url.replace(/^.*\/api/, '/api')}`)).toEqual([
+      'POST /api/workbench/jobs/j1/continue',
+      'DELETE /api/workbench/jobs/j2'
+    ])
+    expect(jobs.value.map(j => j.id)).toEqual(['j1', 'j2'])
+    expect(ElMessage.warning).toHaveBeenCalled()
+  })
+})
+
+// W1：执行前必须把编辑器当前内容保存成功；保存失败绝不发 run。
+describe('执行前保存（W1）', () => {
+  test('脏编辑 → 先保存成功（提交的是当前内容）再发 run', async () => {
+    const tasks = ref<Task[]>([makeTask({ title: '旧标题', desc: 'original' })])
+    const selectedTask = computed<Task | null>(() => tasks.value[0] ?? null)
+    const editor = useWorkbenchTaskEditor({ tasks, selectedTask })
+    const jobs = ref<Job[]>([])
+
+    tasks.value[0].desc = 'EDITED'
+    const bodies: any[] = []
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: any, init?: any) => {
+      const u = String(url)
+      if (u === '/api/workbench/tasks') {
+        calls.push('save')
+        bodies.push(JSON.parse(init.body))
+        return { json: async () => ({ success: true, task: JSON.parse(init.body) }) }
+      }
+      if (u.endsWith('/run')) {
+        calls.push('run')
+        return { json: async () => ({ success: true }) }
+      }
+      calls.push('other')
+      return { json: async () => ({ success: true }) }
+    }))
+    const clearJobsByTask = vi.fn(async () => 0)
+    const api = useWorkbenchExecution(jobs, tasks, selectedTask, {
+      clearJobsByTask,
+      ensureTaskSaved: editor.ensureTaskSaved,
+      uploadAttachment: vi.fn(async () => undefined),
+      getExecutor: () => 'claude' as TaskExecutorId
+    })
+
+    const ok = await api.runTask(tasks.value[0])
+    expect(ok).toBe(true)
+    expect(calls).toEqual(['save', 'run'])
+    expect(bodies[0].desc).toBe('EDITED')
+    expect(clearJobsByTask).toHaveBeenCalledTimes(1)
+    editor.clearMetaSaveTimers()
+  })
+
+  test('保存失败 → 不发起 run，保留编辑内容与历史记录', async () => {
+    const tasks = ref<Task[]>([makeTask({ title: '旧标题', desc: 'original' })])
+    const selectedTask = computed<Task | null>(() => tasks.value[0] ?? null)
+    const editor = useWorkbenchTaskEditor({ tasks, selectedTask })
+    const history = makeJob({ id: 'old-job', status: 'done' })
+    const jobs = ref<Job[]>([history])
+    let runCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: any) => {
+      if (String(url) === '/api/workbench/tasks') {
+        return { json: async () => ({ success: false, error: 'disk full' }) }
+      }
+      if (String(url).endsWith('/run')) runCalls++
+      return { json: async () => ({ success: true }) }
+    }))
+    const clearJobsByTask = vi.fn(async () => 0)
+    const api = useWorkbenchExecution(jobs, tasks, selectedTask, {
+      clearJobsByTask,
+      ensureTaskSaved: editor.ensureTaskSaved,
+      uploadAttachment: vi.fn(async () => undefined),
+      getExecutor: () => 'claude' as TaskExecutorId
+    })
+
+    tasks.value[0].desc = 'EDITED'
+    const ok = await api.runTask(tasks.value[0])
+    expect(ok).toBe(false)
+    expect(runCalls).toBe(0)
+    expect(clearJobsByTask).not.toHaveBeenCalled()
+    expect(tasks.value[0].desc).toBe('EDITED')
+    expect(jobs.value.map(j => j.id)).toEqual(['old-job'])
+    expect(ElMessage.error).toHaveBeenCalled()
+    editor.clearMetaSaveTimers()
+  })
+})
+
+// W7：整任务重跑也必须先让服务端接受 run，再清理旧记录
+describe('整任务重跑的先接受后清理（W7）', () => {
+  test('run 失败 → 不清理旧记录；run 成功 → 接受后才清旧记录', async () => {
+    const { jobs, api, clearJobsByTask } = setup([makeJob({ id: 'old', status: 'done' })])
+    runResult = { success: false, error: '该任务已有正在执行的 job' }
+    expect(await api.runTask(makeTask())).toBe(false)
+    expect(clearJobsByTask).not.toHaveBeenCalled()
+    expect(jobs.value.map(j => j.id)).toEqual(['old'])
+
+    runResult = { success: true, message: '已开始执行任务' }
+    httpCalls = []
+    expect(await api.runTask(makeTask())).toBe(true)
+    expect(httpCalls.map(c => `${c.method} ${c.url.replace(/^.*\/api/, '/api')}`)).toEqual([
+      'POST /api/workbench/tasks/t1/run',
+      'CALL clearJobsByTask'
+    ])
+    expect(clearJobsByTask).toHaveBeenCalledTimes(1)
   })
 })
 

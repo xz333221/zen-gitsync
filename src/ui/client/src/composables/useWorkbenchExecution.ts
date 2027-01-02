@@ -39,7 +39,8 @@ export function useWorkbenchExecution(
   selectedTask: ComputedRef<Task | null>,
   options: {
     clearJobsByTask: (taskId: string) => Promise<number>
-    persistTask: (showSuccess: boolean) => Promise<boolean>
+    /** 执行前确认任务当前编辑器内容已真实落盘（保存失败返回 false） */
+    ensureTaskSaved: (task: Task) => Promise<boolean>
     uploadAttachment: (target: any, file: File) => Promise<Attachment | undefined>
     /** 本次执行用哪个本地 CLI（claude | opencode | codex）。工作台执行按钮旁的临时选择 */
     getExecutor: () => TaskExecutorId
@@ -50,21 +51,14 @@ export function useWorkbenchExecution(
     return { executor: options.getExecutor() }
   }
 
-  /** 编辑器里改了没落盘时，执行前先存一次 —— 否则跑的还是旧内容 */
-  async function persistIfDirty(t: Task): Promise<boolean> {
-    if (!selectedTask.value || selectedTask.value.id !== t.id) return true
-    const onDisk = tasks.value.find(x => x.id === t.id)
-    const dirty = !onDisk
-      || onDisk.title !== selectedTask.value.title
-      || onDisk.desc !== selectedTask.value.desc
-    if (!dirty) return true
-    return await options.persistTask(false)
-  }
-
-  async function runTask(t: Task) {
-    if (!(await persistIfDirty(t))) return
-    // 重跑 = 新的一轮：先清掉这个任务旧的执行记录，否则对话区会把上一轮和这一轮混在一起
-    await options.clearJobsByTask(t.id)
+  async function runTask(t: Task): Promise<boolean> {
+    // 先把编辑器里当前内容真正落盘并确认成功；保存失败就绝不发起执行，
+    // 否则服务端仍会按磁盘上的旧描述跑（用户看到的是刚改完的新内容）。
+    const saved = await options.ensureTaskSaved(t)
+    if (!saved) {
+      ElMessage.error($t('@WORKBENCH:保存失败，本次未启动执行'))
+      return false
+    }
     const res = await fetch(`/api/workbench/tasks/${encodeURIComponent(t.id)}/run`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -72,11 +66,14 @@ export function useWorkbenchExecution(
     })
       .then(r => r.json())
       .catch(err => ({ success: false, error: err?.message || String(err) }))
-    if (res.success) {
-      ElMessage.success(res.message || $t('@WORKBENCH:已加入执行队列'))
-    } else {
+    if (!res.success) {
       ElMessage.error(res.error || $t('@WORKBENCH:执行失败'))
+      return false
     }
+    // 运行请求已被服务端接受，才替换旧记录；失败时原历史原封不动
+    await options.clearJobsByTask(t.id)
+    ElMessage.success(res.message || $t('@WORKBENCH:已加入执行队列'))
+    return true
   }
 
   /**
@@ -146,15 +143,16 @@ export function useWorkbenchExecution(
    * 重试失败的那一轮（任务对话流错误气泡上的「重试」）。
    *
    * 与 `runTask` 的「整条任务重跑」不是一回事：那一轮失败不该让前面已经跑完的轮次
-   * 一起消失（`runTask` 第一件事就是 clearJobsByTask）。这里的做法是
-   * **把失败这轮的记录删掉，再用同一句用户消息从上一轮续接一次** —— 服务端按
-   * mergedJobs 里的最大轮次号 +1 重新发号，所以删完接着续，编号还是原来那个 `__rN`。
+   * 一起消失。这里的做法是 **先用同一句用户消息从上一轮续接一次，服务端接受后再
+   * 删掉失败那轮记录** —— 续接失败/网络出错时原失败记录一条都不动，用户仍能看到
+   * 失败原因；成功后才清理旧气泡。清空全部历史是另一个显式动作
+   * （clearExecutionForSelectedTask），不混在重试里。
    *
    * 用户那句话从 `job.prompt` 里取（`userFacingPrompt` 剥掉环境块/记忆块/附件清单/
    * 「续接 #N」），与气泡上显示的是同一份文本 —— 别另存字段，老 job 没有它。
    */
   async function retryRound(t: Task, failed: Job, prev: Job): Promise<boolean> {
-    // 先判再删：反过来会白删掉这条失败记录，用户连失败原因都看不到
+    // 先判再发请求：参数不满足时连续接都不该发，更不能动原记录
     if (!prev.claudeSessionId) {
       ElMessage.error($t('@WORKBENCH:上一轮没有会话标识,无法重试这一轮,请重新发送'))
       return false
@@ -164,18 +162,23 @@ export function useWorkbenchExecution(
       ElMessage.error($t('@WORKBENCH:这一轮没有可重发的消息'))
       return false
     }
+    // 重发失败那轮时把它**当时**带的附件原样带上（从它的 prompt 尾块还原），
+    // 不带任务现在的全量 —— 否则重试气泡会比原来多挂别的轮次的图
+    const roundAtts = jobMessageAttachmentRecords(failed.prompt, t.attachments)
+    // 先让服务端接受新请求；失败时原失败记录与界面都保持原样
+    const accepted = await continueChat(t, message, prev, roundAtts)
+    if (!accepted) return false
+    // 新请求已被接受 → 才清理旧的失败轮次记录
     const res = await fetch(`/api/workbench/jobs/${encodeURIComponent(failed.id)}`, { method: 'DELETE' })
       .then(r => r.json())
       .catch(err => ({ success: false, error: err?.message || String(err) }))
     if (!res?.success) {
-      ElMessage.error(res?.error || $t('@WORKBENCH:重试失败,请稍后再试'))
-      return false
+      // 新一轮已入队，但旧失败记录没清掉：保留在界面上并说明，不假装已删
+      ElMessage.warning($t('@WORKBENCH:新的一轮已开始，但清理旧的失败记录失败'))
+      return true
     }
     jobs.value = jobs.value.filter(j => j.id !== failed.id)
-    // 重发失败那轮时把它**当时**带的附件原样带上（从它的 prompt 尾块还原），
-    // 不带任务现在的全量 —— 否则重试气泡会比原来多挂别的轮次的图
-    const roundAtts = jobMessageAttachmentRecords(failed.prompt, t.attachments)
-    return await continueChat(t, message, prev, roundAtts)
+    return true
   }
 
   // ── 排队续聊 ──────────────────────────────────────────────────────────

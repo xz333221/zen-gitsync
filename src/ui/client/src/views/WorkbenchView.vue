@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, provide } from 'vue'
 import { $t } from '@/lang/static'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { ArrowDown, ArrowLeft, ArrowRight, Check, Cable as Connection, FileText as Document, Trash as Delete, Copy as CopyDocument, Expand, PanelLeftClose as Fold, RotateCcw as RefreshLeft, Play as VideoPlay, TriangleAlert as Warning } from 'kubai-icons-vue/line'
 import AttachmentZone from '@components/AttachmentZone.vue'
 import { ChatInput, ChatContainer } from 'zen-ai-chat-ui'
@@ -38,6 +38,7 @@ import { useWorkbenchSimpleConversation } from '@/composables/useWorkbenchSimple
 import { buildTaskExecutionText, type TaskExecutionScope } from '@/utils/taskExecutionExport'
 import { copyTextToClipboard } from '@/utils/clipboard'
 import { useWorkbenchExecution } from '@/composables/useWorkbenchExecution'
+import { useWorkbenchTaskEditor } from '@/composables/useWorkbenchTaskEditor'
 import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
 import { TASK_EXECUTOR_OPTIONS, taskExecutorName, isTaskExecutorId, type TaskExecutorId } from '@/utils/taskExecutor'
 import TaskExecutorIcon from '@components/TaskExecutorIcon.vue'
@@ -147,7 +148,8 @@ const editorOpen = ref(false)
  * 还要连带一套必填 / 清场 / 放弃确认的逻辑。
  *
  * 现在点新建 = 立刻建一条空白任务 + 顶起编辑器 + 光标落在标题上，直接打字即可。
- * 空白任务由 isTaskBlank / discardBlankTask 兜住（切走或再点新建时自动丢弃），
+ * 空白任务由 isDiscardableDraft / 编辑器保存层兜住（只有新建且从未填写的草稿
+ * 切走或再点新建时自动丢弃，已有任务清空后保留）。
  * projectPath 用看板当前选中的项目（「全部项目」时是应用当前工作目录）。
  */
 function createTaskFromBoard(payload: { projectPath: string }) {
@@ -164,16 +166,7 @@ function createTaskFromBoard(payload: { projectPath: string }) {
  *      「未命名任务」。这也正是"放弃新建"的语义，省掉一套确认框。
  */
 async function closeEditor() {
-  const blank = selectedTask.value && isTaskBlank(selectedTask.value) ? selectedTask.value : null
-  clearMetaSaveTimers()
-  if (blank) {
-    editorOpen.value = false
-    await discardBlankTask(blank)
-    return
-  }
-  if (selectedTask.value && metaDirty.value) {
-    await flushMetaSave()
-  }
+  await prepareLeaveSelected()
   editorOpen.value = false
 }
 
@@ -269,7 +262,7 @@ const {
 /**
  * 重拉任务列表后，按「当前项目最后一次打开的任务 → 当前项目首条 → 任意首条」重新决定选中项。
  *
- * 只适用于**恢复**语境（首次加载 / 切项目）。写操作后的刷新一律用 refreshTasks()：
+ * 只适用于**恢复**语境（首次加载 / 切项目）：
  * 下面 `remembered.projectPath 必须属于当前项目` 那条护栏，本意是"刷新后别把别的项目的任务
  * 恢复成选中项"，不该在用户正编辑某条跨项目任务时把他手里的任务抢走。
  */
@@ -288,29 +281,6 @@ function applyRestoredSelection() {
     : null
   selectedTaskId.value = desiredId
   captureSnapshot()
-}
-
-/**
- * 写操作成功后刷新任务列表，**保持当前选中的任务不变**。
- *
- * 为什么写操作后不能用 loadTasks()（2026-09-20 修，症状：改一下描述、自动保存后编辑器就空了）：
- *   loadTasks() 每次都会重跑上面的选中项推导，而 rememberedId 记的是"当前项目最后一次打开的任务"
- *   —— 键是当前项目，值却可能是用户从跨项目看板上点开的**别的项目**的任务。
- *   于是推导时撞上 `remembered.projectPath !== cp` 这条护栏，desiredId 直接算成 null：
- *   描述其实已经存好了，空掉的是界面里的选中项（右侧退回"请选择任务"占位）。
- *   编辑器允许打开跨项目任务（执行目录按 task.projectPath 走），所以这不是异常路径。
- *   触发它的入口就是"任务级字段的 1.5s 防抖自动保存"——每次自动保存都会走一遍 persistTask → 刷新。
- *
- * 选中项确实不存在了（被删 / 被后端清理）才退回恢复逻辑。
- */
-async function refreshTasks() {
-  const keepId = selectedTaskId.value
-  await _loadDataTasks()
-  if (keepId && tasks.value.some(t => t.id === keepId)) {
-    captureSnapshot()
-    return
-  }
-  applyRestoredSelection()
 }
 
 async function loadTasks() {
@@ -369,136 +339,25 @@ const foreignRepo = computed<{ name: string; path: string } | null>(() => {
   const name = tp.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || tp
   return { name, path: tp }
 })
-// 当前选中 task 在磁盘上的快照（参与 dirty 比较的字段）。
-// metaSnapshot 只记 task 自身可编辑的 title/desc（提示词快照是只读的，不进 dirty）。
-// - captureSnapshot()  在 loadTasks / persistTask 成功后 / 切换 selectedTaskId 时调用
-// - metaDirty    对比 selectedTask.{title,desc} 与 metaSnapshot
-const metaSnapshot = ref<{
-  title: string
-  desc: string
-}>({ title: '', desc: '' })
-
-function captureSnapshot() {
-  if (selectedTask.value) {
-    metaSnapshot.value = {
-      title: selectedTask.value.title,
-      desc: selectedTask.value.desc
-    }
-  } else {
-    metaSnapshot.value = { title: '', desc: '' }
-  }
-}
-
-// ── 任务级字段（title / desc）自动保存 ────────────────────
-// 改动后 1.5s 防抖自动落盘；切走/关页面前再 flush 一次。
-// 状态机：idle → saving → saved(显示时间) → idle；失败回到 idle + 弹错。
-type MetaSaveState = 'idle' | 'saving' | 'saved' | 'error'
-const metaSaveState = ref<MetaSaveState>('idle')
-const metaSavedAt = ref<number>(0)  // 上次成功落盘的时间戳
-let metaSaveTimer: number | null = null
-
-const metaDirty = computed(() => {
-  if (!selectedTask.value) return false
-  const t = selectedTask.value
-  return metaSnapshot.value.title !== t.title
-    || metaSnapshot.value.desc !== t.desc
-})
-
-function clearMetaSaveTimers() {
-  if (metaSaveTimer !== null) { clearTimeout(metaSaveTimer); metaSaveTimer = null }
-}
-
-// ── 空任务不落盘 ────────────────────────────────────────────────────
-// 「空任务」= 标题和描述都没填(点了新建就直接走人/刷新)。这种任务保留下来
-// 只会在侧边栏留一行空白条目,所以不保存:切走时直接丢弃,首次加载时清理历史遗留。
-// 判定刻意保守——带附件 / 带提示词快照的算不算空由下面逐条把关。
-function isTaskBlank(t: Task | null | undefined): boolean {
-  if (!t) return false
-  if ((t.title || '').trim() || (t.desc || '').trim()) return false
-  if ((t.simpleOverride || '').trim()) return false
-  if (Array.isArray(t.attachments) && t.attachments.length > 0) return false
-  return true
-}
-
-/**
- * 静默丢弃一个空任务:不弹确认、不动选中态(选中项靠 selectedTask 查不到自然变 null),
- * 删除失败也不阻塞后续流程——下次加载时的清理兜底会再收拾它。
- */
-async function discardBlankTask(t: Task) {
-  try {
-    await fetch(`/api/workbench/tasks/${t.id}`, { method: 'DELETE' })
-  } catch { /* 丢弃失败不阻塞:下次加载兜底清理 */ }
-  const i = tasks.value.findIndex(x => x.id === t.id)
-  if (i !== -1) tasks.value.splice(i, 1)
-}
-
-/**
- * 清理历史遗留的空任务(仅首次加载跑一次)。
- * 刻意跳过「当前选中」的空任务:那可能是用户刚点新建、正准备输入的那一个,
- * 由切走时的丢弃逻辑负责,这里删掉会让输入框瞬间消失。
- */
-async function pruneBlankTasks() {
-  const doomed = tasks.value.filter(t => t.id !== selectedTaskId.value && isTaskBlank(t))
-  for (const t of doomed) await discardBlankTask(t)
-}
-
-async function flushMetaSave(): Promise<boolean> {
-  if (!selectedTask.value) return false
-  if (!metaDirty.value) return true
-  metaSaveState.value = 'saving'
-  const ok = await persistTask(false)
-  if (ok) {
-    metaSavedAt.value = Date.now()
-    metaSaveState.value = 'saved'
-    // 4s 后自动回到 idle，避免 UI 长期挂着 "已保存"
-    setTimeout(() => {
-      if (metaSaveState.value === 'saved' && Date.now() - metaSavedAt.value >= 4000) {
-        metaSaveState.value = 'idle'
-      }
-    }, 4000)
-    return true
-  }
-  metaSaveState.value = 'error'
-  // 失败也走 4s 自动归位，避免"保存失败"标签一直挂在标题旁
-  const failedAt = Date.now()
-  setTimeout(() => {
-    if (metaSaveState.value === 'error' && Date.now() - failedAt >= 4000) {
-      metaSaveState.value = 'idle'
-    }
-  }, 4000)
-  return false
-}
-
-// 监听 title/desc 变化 → 1.5s 防抖 → flushMetaSave
-// 任何字段任一变化都重置计时器（写操作高频时合并）
-watch(
-  () => selectedTask.value
-    ? {
-        id: selectedTask.value.id,
-        title: selectedTask.value.title,
-        desc: selectedTask.value.desc
-      }
-    : null,
-  (cur, prev) => {
-    // 首次建立 / 切换 task：prev 为 undefined 或 id 变了 → 不自动保存
-    if (!cur || !prev || cur.id !== prev.id) return
-    if (metaSaveTimer !== null) clearTimeout(metaSaveTimer)
-    metaSaveTimer = window.setTimeout(() => { flushMetaSave() }, 1500)
-  },
-  { deep: true }
-)
-
-// 切换 selectedTaskId 时立刻 flush 当前 task 的未保存改动
-// 避免「改了 desc 立刻点别的任务 → desc 丢失」/「程序式切换(创建/删除后)丢改动」
-watch(selectedTaskId, async (_n, _o) => {
-  clearMetaSaveTimers()
-  // selectTask() 自己会负责 flush；这里作为兜底：捕获那些没经过 selectTask
-  // 直接改 selectedTaskId 的路径(创建后切到新 task、删除当前 task 后切走等)。
-  if (selectedTask.value && metaDirty.value) {
-    await flushMetaSave()
-  }
-  // 新 task 选中时 captureSnapshot() 会在 selectTask() / loadTasks() 内同步调用
-})
+// ── 任务级字段（title / desc）自动保存 + 空白草稿生命周期 ──────────────
+// 保存按任务记录编辑版本：旧响应只确认它提交的版本，不覆盖更新的草稿；
+// 有更新会继续保存直到界面内容与落盘结果一致；失败状态保留到重试或撤销。
+// 自动丢弃只适用于 draft === true 的新建空白草稿，已有任务清空后走保存。
+const {
+  metaSaveState,
+  metaDirty,
+  captureSnapshot,
+  flushMetaSave,
+  ensureTaskSaved,
+  retryMetaSave,
+  revertMetaChanges,
+  clearMetaSaveTimers,
+  isTaskBlank,
+  isDiscardableDraft,
+  pruneBlankTasks,
+  prepareLeaveSelected,
+  deleteTaskExplicit
+} = useWorkbenchTaskEditor({ tasks, selectedTask, selectedTaskId })
 
 // currentProject 加载完后(loadTasks 与 loadCurrentProject 并发,loadTasks 可能先跑完 cp 还为空),
 // 如果当前选中的 task 不属于当前项目,清掉并走 loadTasks 里的恢复逻辑重选。
@@ -520,8 +379,8 @@ function beaconPersist(task: Task) {
   } catch { /* swallow */ }
 }
 function onBeforeUnloadPersist() {
-  // 空任务(标题/描述都没填)不落盘:写进去反而会留下空白条目,交给下次加载时清理
-  if (selectedTask.value && metaDirty.value && !isTaskBlank(selectedTask.value)) {
+  // 新建空白草稿不落盘：写进去反而会留下空白条目，交给下次加载时清理
+  if (selectedTask.value && metaDirty.value && !isDiscardableDraft(selectedTask.value)) {
     beaconPersist(selectedTask.value)
   }
 }
@@ -906,15 +765,8 @@ async function createTaskDirect(projectPath?: string) {
       ElMessage.error(res.error || $t('@WORKBENCH:保存失败'))
       return
     }
-    // 先 flush 当前 task 的未保存改动,避免"点了新建 → 老 task 的标题改动丢"
-    clearMetaSaveTimers()
-    if (selectedTask.value && isTaskBlank(selectedTask.value)) {
-      // 上一个 task 是点新建后什么都没填的空任务:直接丢弃,不落盘(否则点两次
-      // 新建就会攒出两行空白)
-      await discardBlankTask(selectedTask.value)
-    } else if (selectedTask.value && metaDirty.value) {
-      await flushMetaSave()
-    }
+    // 先处理当前 task：只有新建空白草稿才丢弃，其余未保存改动先落盘
+    await prepareLeaveSelected()
     await loadTasks()
     if (res.task?.id) {
       selectedTaskId.value = res.task.id
@@ -931,12 +783,9 @@ async function createTaskDirect(projectPath?: string) {
   }
 }
 async function deleteTask(t: Task) {
-  await ElMessageBox.confirm(
-    $t('@WORKBENCH:删除任务「{title}」？', { title: t.title }),
-    $t('@WORKBENCH:确认'),
-    { type: 'warning' }
-  )
-  await fetch(`/api/workbench/tasks/${t.id}`, { method: 'DELETE' })
+  const ok = await deleteTaskExplicit(t)
+  if (!ok) return
+  tasks.value = tasks.value.filter(x => x.id !== t.id)
   if (selectedTaskId.value === t.id) selectedTaskId.value = null
   loadTasks()
 }
@@ -969,6 +818,7 @@ async function copyTask(t: Task) {
       ElMessage.error(res.error || $t('@WORKBENCH:复制失败'))
       return
     }
+    await prepareLeaveSelected()
     await loadTasks()
     if (res.task?.id) {
       selectedTaskId.value = res.task.id
@@ -981,15 +831,8 @@ async function copyTask(t: Task) {
 }
 async function selectTask(t: Task) {
   if (selectedTaskId.value === t.id) return
-  // 切换前先把当前 task 的未保存 title/desc 落盘
-  clearMetaSaveTimers()
-  const leaving = selectedTask.value
-  if (leaving && isTaskBlank(leaving)) {
-    // 空任务(标题/描述都没填)不落盘:切走即丢弃,不给侧边栏留空白行
-    await discardBlankTask(leaving)
-  } else if (leaving && metaDirty.value) {
-    await flushMetaSave()
-  }
+  // 切换前先把当前 task 处理完：新建空白草稿丢弃，其余未保存 title/desc 落盘
+  await prepareLeaveSelected()
   selectedTaskId.value = t.id
   // 切换后立刻拍快照，避免新 task 误标为 dirty
   captureSnapshot()
@@ -1060,35 +903,18 @@ function applyLocalReorder(
 }
 
 /**
- * 把 selectedTask 整 task 体提交到后端。
- * 成功 → 静默刷新 selectedTaskId 指向的任务（保留 attachments 等后端规范化字段）。
- * 失败 → 弹错误条。
- * @param showSuccess 是否弹「已保存」提示（手动点保存时为 true，隐式保存为 false）
+ * 把当前 selectedTask 整体提交到后端（worktree 开关这类整 task 字段用）。
+ * 成功不再重拉列表 —— 重拉会把用户正在继续输入的新草稿冲回旧值。
  */
 async function persistTask(showSuccess: boolean): Promise<boolean> {
-  if (!selectedTask.value) return false
-  const res = await fetch('/api/workbench/tasks', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(selectedTask.value)
-  }).then(r => r.json())
-  if (res.success) {
-    if (showSuccess) ElMessage.success($t('@WORKBENCH:已保存'))
-    // 刷新必须保留选中项：这条路径由 1.5s 防抖自动保存高频触发，
-    // 一旦在这里重推导选中项，跨项目任务会瞬间被清空（见 refreshTasks 注释）
-    await refreshTasks()
-    return true
-  } else {
-    ElMessage.error(res.error || $t('@WORKBENCH:保存失败'))
-    return false
-  }
+  return await flushMetaSave({ showSuccess, force: true })
 }
 
 // ── 执行（其余执行函数来自 useWorkbenchExecution） ──
 
 onMounted(async () => {
   await Promise.all([loadTasks(), loadCurrentProject(), loadJobs()])
-  // 首次加载清一次历史遗留的空任务(以前点新建没填东西留下的空白行)
+  // 首次加载清理遗留的空白草稿（只认 draft 标记，避免误删已有但被清空的任务）
   await pruneBlankTasks()
   connectSSE()
   window.addEventListener('beforeunload', onBeforeUnloadPersist)
@@ -1097,10 +923,11 @@ onMounted(async () => {
   void toolsStore.fetchExecutorModels()
 })
 onBeforeUnmount(() => {
+  clearMetaSaveTimers()
   disconnectSSE()
   window.removeEventListener('beforeunload', onBeforeUnloadPersist)
   // 卸载时同步 flush 一次（sendBeacon 不支持时也能尽量保住）
-  if (selectedTask.value && metaDirty.value && !isTaskBlank(selectedTask.value)) {
+  if (selectedTask.value && metaDirty.value && !isDiscardableDraft(selectedTask.value)) {
     beaconPersist(selectedTask.value)
   }
 })
@@ -1130,7 +957,7 @@ const {
   jobs, tasks, selectedTask,
   {
     clearJobsByTask,
-    persistTask,
+    ensureTaskSaved,
     uploadAttachment,
     getExecutor: () => selectedTaskExecutor.value
   }
@@ -1435,6 +1262,18 @@ function onEditQueuedChat(taskId: string, queuedId: string) {
               : metaSaveState === 'error' ? $t('@WORKBENCH:保存失败')
               : $t('@WORKBENCH:有未保存的更改')
             }}
+            <template v-if="metaSaveState === 'error'">
+              <button
+                type="button"
+                class="wb-meta-save__action"
+                @click.stop="retryMetaSave"
+              >{{ $t('@WORKBENCH:重试') }}</button>
+              <button
+                type="button"
+                class="wb-meta-save__action"
+                @click.stop="revertMetaChanges"
+              >{{ $t('@WORKBENCH:撤销更改') }}</button>
+            </template>
           </span>
           <!--
             「本轮实际是谁跑的」常驻徽标：对话流左侧那颗执行器头像会随滚动跑掉，而它才是
@@ -3554,6 +3393,25 @@ function onEditQueuedChat(taskId: string, queuedId: string) {
   color: var(--color-danger-dark, #b91c1c);
   border-color: var(--tint-danger-45);
   background: var(--tint-danger-06);
+}
+/* 保存失败后的「重试 / 撤销更改」：无边框文字按钮，沿用状态块底色，不另起描边圆角卡片 */
+.wb-meta-save__action {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  padding: 0 2px;
+  line-height: 1;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.wb-meta-save__action:hover { opacity: 0.72; }
+.wb-meta-save__action:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
 }
 @keyframes wb-meta-pulse {
   0%, 100% { opacity: 0.4; transform: scale(0.85); }

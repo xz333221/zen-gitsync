@@ -132,7 +132,14 @@ export function useWorkbenchData() {
         console.warn('[clearJobsByTask] failed:', res?.error)
         return 0
       }
-      jobs.value = jobs.value.filter(j => j.taskId !== taskId)
+      if (Array.isArray(res.ids)) {
+        // 只移除服务端确实删掉的旧记录：新请求刚起的 pending/running job 从未在 ids 里，
+        // 不能因为"按 taskId 全 filter"把新一轮也抹掉
+        const removed = new Set<string>(res.ids)
+        jobs.value = jobs.value.filter(j => !removed.has(j.id))
+      } else {
+        jobs.value = jobs.value.filter(j => j.taskId !== taskId || j.status === 'running' || j.status === 'pending')
+      }
       return res.removed || 0
     } catch (err) {
       console.warn('[clearJobsByTask] error:', err)
