@@ -52,11 +52,14 @@ const hasAnyChanges = computed(() => {
   return gitStore.fileList.some((file) => !isFilePathLocked(file.path, configStore.lockedFiles));
 });
 
-// 选择模式下是否有可暂存/提交的勾选文件
+// 选择模式下是否有可提交的勾选文件（含只有已暂存内容的文件，不要求还需暂存）
 const hasSelectedToStage = computed(() => {
-  return gitStore.isSelectionMode && gitStore.selectedFiles.size > 0
-    && gitStore.selectedUnstagedPaths.length > 0
-});
+  if (!gitStore.isSelectionMode || gitStore.selectedFiles.size === 0) return false
+  const store: any = gitStore
+  if (typeof store.hasSelectedCommittable === 'boolean') return store.hasSelectedCommittable
+  if (Array.isArray(store.selectedCommitPaths)) return store.selectedCommitPaths.length > 0
+  return gitStore.selectedUnstagedPaths.length > 0
+})
 
 // 计算最终的禁用状态
 const isDisabled = computed(() => {
@@ -91,8 +94,8 @@ const tooltipText = computed(() => {
     if (gitStore.selectedFiles.size === 0) {
       return $t('@2E184:请先勾选要提交的文件');
     }
-    if (gitStore.selectedUnstagedPaths.length === 0) {
-      return $t('@2E184:所选文件无需暂存或被锁定');
+    if (!hasSelectedToStage.value) {
+      return $t('@C298B:所选文件不可提交或已被锁定');
     }
     if (!props.hasUserCommitMessage) {
       return $t('@2E184:请输入提交信息');

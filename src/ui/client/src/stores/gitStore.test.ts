@@ -992,3 +992,210 @@ describe('gitStore.getBranchStatus force 刷新', () => {
     expect(urls).toContain('/api/branch-status?force=true')
   })
 })
+
+// ---------------------------------------------------------------------------
+// 提交范围/内容正确性：结构化文件状态、重命名、按暂存内容提交、失败重试
+// ---------------------------------------------------------------------------
+describe('gitStore 提交范围正确性', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.mocked(ElMessageBox.confirm).mockReset()
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as any)
+    ;(ElMessage as any).mockClear?.()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function stubCommitCorrectnessApi(options: {
+    porcelain?: string
+    commitResults?: boolean[]
+  } = {}) {
+    const calls: { url: string; body?: any }[] = []
+    let commitIndex = 0
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: any) => {
+      const target = String(url)
+      const body = init?.body ? JSON.parse(init.body) : undefined
+      calls.push({ url: target, body })
+      const json = (payload: unknown) => new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+      if (target.startsWith('/api/add-files')) {
+        return json({ success: true, successCount: body?.filePaths?.length ?? 0 })
+      }
+      if (target.startsWith('/api/add-all')) return json({ success: true })
+      if (target.startsWith('/api/status_porcelain')) {
+        return json({ status: options.porcelain ?? '' })
+      }
+      if (target.startsWith('/api/commit')) {
+        const ok = options.commitResults
+          ? (options.commitResults[commitIndex++] ?? true)
+          : true
+        return json(ok ? { success: true } : { success: false, error: 'pre-commit hook rejected' })
+      }
+      if (target.startsWith('/api/log')) return json({ data: [] })
+      if (target.startsWith('/api/branch-status')) {
+        return json({ hasUpstream: true, ahead: 0, behind: 0 })
+      }
+      if (target.startsWith('/api/branches')) return json({ branches: [] })
+      if (target.startsWith('/api/push')) return json({ success: true })
+      return json({})
+    }))
+    return { calls }
+  }
+
+  function setupSelection(selection: string[], files: any[]) {
+    const store = useGitStore()
+    store.isGitRepo = true
+    store.isSelectionMode = true
+    store.selectedFiles = new Set(selection)
+    store.fileList = files
+    store.hasUpstream = true
+    return store
+  }
+
+  test('parseStatusPorcelain: NUL 输出解析出 path/oldPath 与 staged/unstaged 结构化标志', () => {
+    stubCommitCorrectnessApi()
+    const store = useGitStore()
+    store.parseStatusPorcelain(
+      'MM a.txt\0' +
+      'R  new.txt\0old.txt\0' +
+      '?? -draft.txt\0' +
+      ' M spaced name.txt\0'
+    )
+    const byPath = new Map(store.fileList.map(f => [f.path, f]))
+
+    expect(byPath.get('a.txt')).toMatchObject({
+      path: 'a.txt', type: 'added', staged: true, unstaged: true,
+    })
+    expect(byPath.get('new.txt')).toMatchObject({
+      path: 'new.txt', oldPath: 'old.txt', type: 'added', staged: true, unstaged: false,
+    })
+    // 路径字段不含 "old.txt -> new.txt" 之类的拼接串
+    expect(store.fileList.some(f => f.path.includes(' -> '))).toBe(false)
+    expect(byPath.get('-draft.txt')).toMatchObject({
+      path: '-draft.txt', type: 'untracked', staged: false, unstaged: true,
+    })
+    expect(byPath.get('spaced name.txt')).toMatchObject({
+      path: 'spaced name.txt', type: 'modified', staged: false, unstaged: true,
+    })
+  })
+
+  test('部分暂存(MM)只提交暂存内容：默认不重复暂存 MM 文件，b 才走 add-files', async () => {
+    const { calls } = stubCommitCorrectnessApi()
+    const store = setupSelection(['a.txt', 'b.txt'], [
+      { path: 'a.txt', type: 'added', staged: true, unstaged: true, indexStatus: 'M', workTreeStatus: 'M' },
+      { path: 'b.txt', type: 'modified', staged: false, unstaged: true, indexStatus: ' ', workTreeStatus: 'M' },
+    ])
+
+    const ok = await store.stageSelectedAndCommit('staged only', false)
+
+    expect(ok).toBe(true)
+    const addFiles = calls.find(c => c.url.startsWith('/api/add-files'))
+    expect(addFiles?.body.filePaths).toEqual(['b.txt'])
+    const commit = calls.find(c => c.url.startsWith('/api/commit'))
+    expect(commit?.body.paths.slice().sort()).toEqual(['a.txt', 'b.txt'])
+    // 成功后清空选择
+    expect(store.selectedFiles.size).toBe(0)
+  })
+
+  test('重命名按 { path, from } 结构化提交，不再把 "old -> new" 当路径', async () => {
+    const { calls } = stubCommitCorrectnessApi()
+    const store = setupSelection(['new.txt', 'b.txt'], [
+      { path: 'new.txt', oldPath: 'old.txt', type: 'added', staged: true, unstaged: false },
+      { path: 'b.txt', type: 'modified', staged: false, unstaged: true },
+    ])
+
+    const ok = await store.stageSelectedAndCommit('rename', false)
+
+    expect(ok).toBe(true)
+    const addFiles = calls.find(c => c.url.startsWith('/api/add-files'))
+    expect(addFiles?.body.filePaths).toEqual(['b.txt'])
+    const commit = calls.find(c => c.url.startsWith('/api/commit'))
+    expect(commit?.body.paths).toEqual([
+      { path: 'new.txt', from: 'old.txt' },
+      'b.txt',
+    ])
+  })
+
+  test('只选「已暂存」文件也能提交（无需再暂存）', async () => {
+    const { calls } = stubCommitCorrectnessApi()
+    const store = setupSelection(['staged.txt'], [
+      { path: 'staged.txt', type: 'added', staged: true, unstaged: false },
+    ])
+
+    expect(store.selectedUnstagedPaths).toEqual([])
+    expect(store.selectedCommitPaths).toEqual(['staged.txt'])
+    expect(store.hasSelectedCommittable).toBe(true)
+
+    const ok = await store.stageSelectedAndCommit('only staged', false)
+
+    expect(ok).toBe(true)
+    expect(calls.some(c => c.url.startsWith('/api/add-files'))).toBe(false)
+    const commit = calls.find(c => c.url.startsWith('/api/commit'))
+    expect(commit?.body.paths).toEqual(['staged.txt'])
+    expect(store.selectedFiles.size).toBe(0)
+  })
+
+  test('拦截对话框对涉及文件逐一标注 已暂存 / 另有未暂存修改 / 未暂存', async () => {
+    const { calls } = stubCommitCorrectnessApi()
+    const store = setupSelection(['a.txt', 'c.txt'], [
+      { path: 'a.txt', type: 'added', staged: true, unstaged: true },
+      { path: 'c.txt', type: 'modified', staged: false, unstaged: true },
+      { path: 'extra.txt', type: 'added', staged: true, unstaged: true },
+    ])
+
+    await store.stageSelectedAndCommit('msg', false)
+
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    const [content] = vi.mocked(ElMessageBox.confirm).mock.calls[0] as any[]
+    const text = collectVNodeText(content)
+    expect(text).toContain('@C298B:已暂存')
+    expect(text).toContain('@C298B:另有未暂存修改')
+    expect(text).toContain('@C298B:未暂存')
+    expect(text).toContain('@C298B:默认仅提交已暂存内容，未暂存修改将保留在工作区')
+    // 只暂存真正未暂存的 c.txt，a.txt(MM) 不再被重复暂存
+    const addFiles = calls.find(c => c.url.startsWith('/api/add-files'))
+    expect(addFiles?.body.filePaths).toEqual(['c.txt'])
+  })
+
+  test('提交失败保留选择、提示已暂存文件，并可「重试原提交」且不重复暂存', async () => {
+    const { calls } = stubCommitCorrectnessApi({ commitResults: [false, true] })
+    const store = setupSelection(['b.txt'], [
+      { path: 'b.txt', type: 'modified', staged: false, unstaged: true },
+    ])
+
+    const ok = await store.stageSelectedAndCommit('retry me', false)
+    expect(ok).toBe(false)
+    // 失败后选择保留
+    expect(Array.from(store.selectedFiles)).toEqual(['b.txt'])
+    expect(calls.filter(c => c.url.startsWith('/api/add-files')).length).toBe(1)
+    expect(calls.filter(c => c.url.startsWith('/api/commit')).length).toBe(1)
+
+    // 失败提示里说明已暂存文件，并带「重试原提交」按钮
+    const errorCall = (ElMessage as any).mock.calls
+      .map((c: any[]) => c[0])
+      .find((arg: any) => arg && arg.type === 'error')
+    expect(errorCall).toBeTruthy()
+    const errorText = collectVNodeText(errorCall.message)
+    expect(errorText).toContain('@C298B:以下文件已暂存：')
+    expect(errorText).toContain('b.txt')
+    expect(errorText).toContain('@C298B:重试原提交')
+    const retryButton = findVNode(errorCall.message, (n: any) => n.type === 'button')
+    expect(retryButton).toBeTruthy()
+
+    await retryButton.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 20))
+
+    // 重试复用同一提交范围与信息，不重复暂存
+    expect(calls.filter(c => c.url.startsWith('/api/add-files')).length).toBe(1)
+    const commits = calls.filter(c => c.url.startsWith('/api/commit'))
+    expect(commits.length).toBe(2)
+    expect(commits[1].body.paths).toEqual(['b.txt'])
+    expect(commits[1].body.message).toBe('retry me')
+    // 成功后清空选择
+    expect(store.selectedFiles.size).toBe(0)
+  })
+})

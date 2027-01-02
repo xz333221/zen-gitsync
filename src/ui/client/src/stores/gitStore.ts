@@ -22,9 +22,6 @@ import { backendUrl } from '@/utils/backendUrl'
 import { describePushFailure } from '@/utils/pushFailure'
 import { unquoteGitStatusPath } from '@/utils/gitPathUnquote'
 
-// 定义Git操作间隔时间（毫秒）
-const GIT_OPERATION_DELAY = 800
-
 // getBranchStatus 检测到 ahead/behind/upstream 变化时,自动刷新右侧提交历史(log)
 // 的最小间隔(毫秒)。防止 refresh 按钮连点 / 用户连续 commit 时反复触发 fetchLog。
 const AUTO_LOG_REFRESH_INTERVAL_MS = 2000
@@ -82,6 +79,115 @@ export interface InitialCommitScope {
   topDirs: InitialCommitScopeEntry[]
   // 是否需要用户先确认再提交
   suspicious: boolean
+}
+
+// git status 单个文件的完整状态。
+// staged / unstaged 分开表达，避免把「部分暂存(MM)」误当成纯已暂存：
+//   MM → staged=true, unstaged=true（已暂存 + 另有未暂存修改）
+//   M  → staged=true,  unstaged=false（仅已暂存）
+//    M → staged=false, unstaged=true（仅未暂存）
+// 重命名条目额外带 oldPath（旧路径），供提交接口传结构化 { path, from }。
+export interface GitFileStatus {
+  path: string
+  type: string
+  oldPath?: string
+  indexStatus?: string
+  workTreeStatus?: string
+  staged: boolean
+  unstaged: boolean
+}
+
+// POST /api/commit 的 paths 协议：普通路径字符串，或重命名 { path: 新路径, from: 旧路径 }
+export type CommitPathSpec = string | { path: string; from?: string }
+
+function classifyGitFileStatus(code: string, path: string, oldPath?: string): GitFileStatus {
+  const indexStatus = code.charAt(0) || ' '
+  const workTreeStatus = code.charAt(1) || ' '
+  const conflictedCodes = new Set(['UU', 'AA', 'DD', 'AU', 'UA', 'DU', 'UD'])
+  if (conflictedCodes.has(code)) {
+    return { path, type: 'conflicted', indexStatus, workTreeStatus, staged: false, unstaged: false, ...(oldPath ? { oldPath } : {}) }
+  }
+  const isUntracked = code === '??'
+  // intent-to-add(` A`): index 仅注册空 blob，实际内容在工作区，不算已暂存
+  const staged = !isUntracked && indexStatus !== ' ' && indexStatus !== '?' && indexStatus !== '!'
+  const unstaged = isUntracked
+    || (workTreeStatus !== ' ' && workTreeStatus !== '?' && workTreeStatus !== '!')
+  let type = 'other'
+  if (isUntracked) {
+    type = 'untracked'
+  } else if (staged) {
+    type = 'added'
+  } else if (indexStatus === ' ' && workTreeStatus === 'M') {
+    type = 'modified'
+  } else if (indexStatus === ' ' && workTreeStatus === 'D') {
+    type = 'deleted'
+  } else if (indexStatus === ' ' && workTreeStatus === 'A') {
+    type = 'intent-to-add'
+  }
+  return {
+    path,
+    type,
+    indexStatus,
+    workTreeStatus,
+    staged,
+    unstaged,
+    ...(oldPath ? { oldPath } : {}),
+  }
+}
+
+function isStatusFileStaged(file: { type: string; staged?: boolean }): boolean {
+  return typeof file.staged === 'boolean' ? file.staged : file.type === 'added'
+}
+
+function isStatusFileUnstaged(file: { type: string; unstaged?: boolean }): boolean {
+  return typeof file.unstaged === 'boolean'
+    ? file.unstaged
+    : ['modified', 'deleted', 'untracked', 'intent-to-add'].includes(file.type)
+}
+
+// 解析 git status porcelain 输出：
+//   - 优先 NUL 分隔（git status --porcelain -z）：重命名是两条记录（新路径\0旧路径\0），
+//     path / oldPath 各自独立，不靠 " -> " 字符串拼接。
+//   - 兼容旧换行格式（历史单测 / 旧服务端），按行解析。
+function parsePorcelainStatusText(statusText: string): GitFileStatus[] {
+  if (!statusText) return []
+  if (statusText.includes('\0')) {
+    const records = statusText.split('\0')
+    const files: GitFileStatus[] = []
+    for (let i = 0; i < records.length; i++) {
+      const record = records[i]
+      if (!record || record.length < 3) continue
+      const code = record.slice(0, 2)
+      if (code === '!!') continue
+      const path = record.slice(3)
+      let oldPath: string | undefined
+      if (code.charAt(0) === 'R' || code.charAt(0) === 'C') {
+        oldPath = records[++i] || undefined
+      }
+      files.push(classifyGitFileStatus(code, path, oldPath))
+    }
+    return files
+  }
+
+  const files: GitFileStatus[] = []
+  for (const line of statusText.split(/\r?\n/)) {
+    const match = line.match(/^([ MADRCU\?TA!]{2})\s+(.+)$/)
+    if (!match) continue
+    const code = match[1]
+    if (code === '!!') continue
+    const rawPath = match[2]
+    let path = unquoteGitStatusPath(rawPath)
+    let oldPath: string | undefined
+    if ((code.charAt(0) === 'R' || code.charAt(0) === 'C') && rawPath.includes(' -> ')) {
+      const idx = rawPath.indexOf(' -> ')
+      const oldRaw = rawPath.slice(0, idx)
+      const newRaw = rawPath.slice(idx + 4)
+      oldPath = unquoteGitStatusPath(oldRaw)
+      path = unquoteGitStatusPath(newRaw)
+    }
+    files.push(classifyGitFileStatus(code, path, oldPath))
+  }
+  return files
 }
 
 // 找出仓库相对路径中第一个"生成目录"段,返回截止该段的目录前缀。
@@ -193,8 +299,8 @@ export const useGitStore = defineStore('git', () => {
     untracked: []
   })
   // 移除不再使用的statusText，只保留解析后的文件列表
-  // 添加fileList状态用于保存porcelain格式的状态
-  const fileList = ref<{path: string, type: string}[]>([])
+  // 添加fileList状态用于保存porcelain格式的状态（含 staged/unstaged 结构化标志）
+  const fileList = ref<GitFileStatus[]>([])
   const isLoadingLog = ref(false)
   const isLoadingStatus = ref(false)
   // 用户配置(user.name / user.email)**问过服务端一次没有**。只服务一件事：让提交区在
@@ -960,64 +1066,7 @@ export const useGitStore = defineStore('git', () => {
       fileList.value = []
       return
     }
-    
-    const lines = statusText.split('\n')
-    const files: {path: string, type: string}[] = []
-    for (const line of lines) {
-      // 匹配常见的 git status --porcelain 格式
-      // M: 修改, A: 新增, D: 删除, ??: 未跟踪
-      // U: 冲突 (unmerged), UU: 双方都修改, AA: 双方都添加, DD: 双方都删除
-      // AU: 我们添加他们修改, UA: 我们修改他们添加, DU: 我们删除他们修改, UD: 我们修改他们删除
-      const match = line.match(/^([ MADRCU\?]{2})\s+(.+)$/)
-      if (match) {
-        let type = ''
-        const code = match[1]
-        const indexStatus = code.charAt(0)
-        const workTreeStatus = code.charAt(1)
-        
-        // 首先检查冲突文件状态码（优先级最高）
-        if (code === 'UU' || code === 'AA' || code === 'DD' || 
-            code === 'AU' || code === 'UA' || code === 'DU' || code === 'UD') {
-          // 冲突文件（未合并）
-          type = 'conflicted'
-        } else if (indexStatus === 'A') {
-          // 已暂存的新文件
-          type = 'added'
-        } else if (indexStatus === 'M') {
-          // 已暂存的修改文件
-          type = 'added'
-        } else if (indexStatus === 'D') {
-          // 已暂存的删除文件
-          type = 'added'
-        } else if (indexStatus === 'R') {
-          // 已暂存的重命名文件
-          type = 'added'
-        } else if (indexStatus === ' ' && workTreeStatus === 'M') {
-          // 已修改未暂存的文件
-          type = 'modified'
-        } else if (indexStatus === ' ' && workTreeStatus === 'D') {
-          // 已删除未暂存的文件
-          type = 'deleted'
-        } else if (indexStatus === ' ' && workTreeStatus === 'A') {
-          // 意向添加（git add -N）：index 仅注册了空 blob,实际内容在工作区
-          // 此时 git commit 不会把这个文件的内容带上去,会和真 staged 区分开,
-          // 需要在 UI 上明确为"待暂存"状态,而不是混入"已暂存"组。
-          type = 'intent-to-add'
-        } else if (code === '??') {
-          // 未跟踪的文件
-          type = 'untracked'
-        } else {
-          // 其他情况
-          type = 'other'
-        }
-        
-        // porcelain 会对含空格的路径加双引号（core.quotepath=false 也包），
-        // 必须还原，否则后续 stageFile/diff 拿到的路径多一对引号，
-        // git 会报 `pathspec ... did not match any files`
-        files.push({ path: unquoteGitStatusPath(match[2]), type })
-      }
-    }
-    fileList.value = files
+    fileList.value = parsePorcelainStatusText(statusText)
   }
   
   // 获取提交日志
@@ -1371,11 +1420,6 @@ export const useGitStore = defineStore('git', () => {
     }
   }
   
-  // 添加延时函数
-  function delay(ms: number) {
-    return new Promise(resolve => setTimeout(resolve, ms))
-  }
-  
   // 解析"发布分支"要用的远程名：优先上游/origin，其次唯一远程，否则列表第一个。
   // 不硬编码 origin —— 仅配置了非 origin 远程时也能正确发布。
   function resolvePublishRemoteName(preferred?: string): string {
@@ -1450,7 +1494,16 @@ export const useGitStore = defineStore('git', () => {
   async function commitChanges(
     message: string,
     noVerify = false,
-    options: { autoRefresh?: boolean; paths?: string[]; publish?: boolean } = {}
+    options: {
+      autoRefresh?: boolean
+      paths?: CommitPathSpec[]
+      publish?: boolean
+      // 失败时是否显示「重试原提交」入口（选择模式提交；重试复用同一份信息与范围，不重复暂存）
+      allowRetry?: boolean
+      retryPaths?: CommitPathSpec[]
+      // 提交成功后再清空这些选中路径（失败保留选择，重试成功同样清空）
+      clearSelectionOnSuccess?: string[]
+    } = {}
   ) {
     // 检查是否是Git仓库
     if (!isGitRepo.value) {
@@ -1458,7 +1511,7 @@ export const useGitStore = defineStore('git', () => {
       return false
     }
 
-    const { autoRefresh = true, paths, publish = false } = options
+    const { autoRefresh = true, paths, publish = false, allowRetry = false } = options
     
     try {
       isCommiting.value = true
@@ -1480,6 +1533,11 @@ export const useGitStore = defineStore('git', () => {
       
       const result = await response.json()
       if (result.success) {
+        if (Array.isArray(options.clearSelectionOnSuccess) && options.clearSelectionOnSuccess.length > 0) {
+          const next = new Set(selectedFiles.value)
+          for (const p of options.clearSelectionOnSuccess) next.delete(p)
+          selectedFiles.value = next
+        }
         // 如果服务端跳过了锁定文件，在成功提示中附加说明
         const skipped = Array.isArray(result.skippedLockedFiles) ? result.skippedLockedFiles : []
         let successMsg = $t('@C298B:提交成功')
@@ -1549,10 +1607,39 @@ export const useGitStore = defineStore('git', () => {
         if (skipped.length > 0) {
           errorMsg += `（${$t('@C298B:跳过 ')}${skipped.length}${$t('@C298B: 个锁定文件')}）`
         }
-        ElMessage({
-          message: `${$t('@C298B:commitChanges 提交失败: ')}${errorMsg}`,
-          type: "error",
-        });
+        if (allowRetry) {
+          // 失败时选择保留；提示哪些文件已经暂存，并提供「重试原提交」入口，
+          // 直接按同一份提交信息 / 同一文件范围重试提交，不重复暂存。
+          const retryPathList = (options.retryPaths ?? paths ?? []).map((p) =>
+            typeof p === 'string' ? p : (p.from ? `${p.from} -> ${p.path}` : p.path)
+          )
+          let toastInstance: any = null
+          const retry = () => {
+            try { toastInstance?.close?.() } catch (_) { /* ignore */ }
+            void commitChanges(message, noVerify, { ...options, allowRetry: true })
+          }
+          toastInstance = ElMessage({
+            message: h('div', { style: 'display: flex; flex-direction: column; gap: 6px; align-items: flex-start;' }, [
+              h('div', null, `${$t('@C298B:提交失败: ')}${errorMsg}`),
+              ...(retryPathList.length > 0
+                ? [h('div', { style: 'font-size: 12px; opacity: 0.9;' },
+                    `${$t('@C298B:以下文件已暂存：')}${retryPathList.join('、')}`)]
+                : []),
+              h('button', {
+                type: 'button',
+                class: 'el-button el-button--primary el-button--small',
+                onClick: retry
+              }, $t('@C298B:重试原提交'))
+            ]),
+            type: 'error',
+            duration: 8000
+          })
+        } else {
+          ElMessage({
+            message: `${$t('@C298B:commitChanges 提交失败: ')}${errorMsg}`,
+            type: "error",
+          });
+        }
         return false
       }
     } catch (error) {
@@ -1852,10 +1939,7 @@ export const useGitStore = defineStore('git', () => {
     const addResult = await addToStage()
     if (!addResult) return false
 
-    // 等待暂存操作完全完成
-    console.log($t('@C298B:暂存完成，等待Git操作完成...'))
-    await delay(GIT_OPERATION_DELAY)
-
+    // addToStage 已 await 接口与状态刷新，不再需要固定等待
     console.log($t('@C298B:开始提交更改...'))
     const commitResult = await commitChanges(message, noVerify)
     console.log($t('@C298B:暂存并提交操作完成'))
@@ -1870,18 +1954,10 @@ export const useGitStore = defineStore('git', () => {
       const addResult = await addToStage()
       if (!addResult) return false
 
-      // 等待暂存操作完全完成
-      console.log($t('@C298B:暂存完成，等待Git操作完成...'))
-      await delay(GIT_OPERATION_DELAY)
-
-      // 第二步：提交更改
+      // 第二步：提交更改（addToStage 已 await 完成，无需固定等待）
       console.log($t('@C298B:开始提交更改...'))
       const commitResult = await commitChanges(message, noVerify)
       if (!commitResult) return false
-
-      // 等待提交操作完全完成
-      console.log($t('@C298B:提交完成，等待Git操作完成...'))
-      await delay(GIT_OPERATION_DELAY)
 
       // 第三步：推送到远程（pushToRemote会统一刷新所有状态）
       console.log($t('@C298B:开始推送到远程...'))
@@ -1930,77 +2006,119 @@ export const useGitStore = defineStore('git', () => {
 
   // 选择模式提交范围决策：检测暂存区里是否有「所选范围之外」的已暂存文件，
   // 有则先拦截让用户选「仅提交所选」或「包含已暂存」，无则直接返回 scoped。
-  async function resolveSelectedCommitDecision(pathsToStage: string[]): Promise<
-    { mode: 'scoped'; commitPaths: string[] } | { mode: 'all' } | { mode: 'cancel' }
+  // 对话框对涉及文件逐一标注「已暂存」「另有未暂存修改」「未暂存」。
+  async function resolveSelectedCommitDecision(
+    selected: GitFileStatus[],
+    extraStaged: GitFileStatus[]
+  ): Promise<
+    { mode: 'scoped'; commitPaths: CommitPathSpec[] }
+    | { mode: 'all'; stagedPaths: string[] }
+    | { mode: 'cancel' }
   > {
-    const lockedSet = new Set(configStore.lockedFiles.map(f => f.replace(/\\/g, '/')))
-    const normalizedSelected = (p: string) => p.replace(/\\/g, '/')
-    const selectedSet = new Set<string>()
-    // 所选范围 = 所有勾选且未锁定的文件；另兜底把待暂存列表纳入，避免遗漏
-    for (const p of selectedFiles.value) {
-      if (typeof p !== 'string' || !p) continue
-      if (lockedSet.has(normalizedSelected(p))) continue
-      if (!fileList.value.some(f => f.path === p)) continue
-      selectedSet.add(p)
-    }
-    for (const p of pathsToStage) {
-      if (typeof p === 'string' && p) selectedSet.add(p)
-    }
-    const commitPaths = [...selectedSet]
-
-    // 暂存区（type === 'added'）里不在所选范围内的文件；锁定文件由服务端跳过，
-    // 不纳入"额外已暂存"的提示，避免计数与实际会提交的文件数不符。
-    const selectedNormalized = new Set(commitPaths.map(normalizedSelected))
-    const extraStaged = fileList.value
-      .filter(f => f.type === 'added' && !lockedSet.has(normalizedSelected(f.path)))
-      .map(f => f.path)
-      .filter(p => !selectedNormalized.has(normalizedSelected(p)))
+    const commitPaths: CommitPathSpec[] = selected.map((file) => {
+      if (isStatusFileStaged(file) && file.oldPath) {
+        return { path: file.path, from: file.oldPath }
+      }
+      return file.path
+    })
 
     if (extraStaged.length === 0) {
       return { mode: 'scoped', commitPaths }
     }
 
-    const totalCount = commitPaths.length + extraStaged.length
+    const tagStyle = 'margin-left: 6px; font-size: 12px; padding: 1px 6px; border-radius: 3px; background: var(--bg-panel); color: var(--text-secondary);'
+    const rowStyle = 'font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; line-height: 1.6;'
+    const fileName = (file: GitFileStatus) => file.oldPath ? `${file.oldPath} → ${file.path}` : file.path
+    const stateTags = (file: GitFileStatus) => {
+      const tags: any[] = []
+      const staged = isStatusFileStaged(file)
+      const unstaged = isStatusFileUnstaged(file)
+      if (staged) {
+        tags.push(h('span', { style: tagStyle }, $t('@C298B:已暂存')))
+      }
+      if (staged && unstaged) {
+        tags.push(h('span', { style: tagStyle }, $t('@C298B:另有未暂存修改')))
+      } else if (!staged && unstaged) {
+        tags.push(h('span', { style: tagStyle }, $t('@C298B:未暂存')))
+      }
+      return tags
+    }
+    const renderRow = (file: GitFileStatus) => h('li', {
+      key: `${file.oldPath || ''}:${file.path}`,
+      style: rowStyle
+    }, [h('span', null, fileName(file)), ...stateTags(file)])
+
+    const hasUnstagedSelected = selected.some((f) => isStatusFileUnstaged(f))
+    const totalCount = selected.length + extraStaged.length
     const content = h('div', null, [
-      h('div', null, $t('@C298B:以下已暂存文件不在本次所选范围内：')),
+      h('div', null, $t('@C298B:本次所选文件：')),
       h('ul', {
-        style: 'margin: 6px 0; padding-left: 18px; max-height: 180px; overflow-y: auto;'
-      }, extraStaged.map(p => h('li', {
-        key: p,
-        style: 'font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; line-height: 1.5;'
-      }, p)))
+        style: 'margin: 6px 0; padding-left: 18px; max-height: 120px; overflow-y: auto;'
+      }, selected.map(renderRow)),
+      h('div', { style: 'margin-top: 8px;' }, $t('@C298B:以下已暂存文件不在本次所选范围内：')),
+      h('ul', {
+        style: 'margin: 6px 0; padding-left: 18px; max-height: 150px; overflow-y: auto;'
+      }, extraStaged.map(renderRow)),
+      ...(hasUnstagedSelected
+        ? [h('div', { style: 'margin-top: 8px; font-size: 12px; color: var(--text-secondary);' },
+            $t('@C298B:默认仅提交已暂存内容，未暂存修改将保留在工作区'))]
+        : [])
     ])
     try {
       await ElMessageBox.confirm(content, $t('@C298B:提交范围确认'), {
         distinguishCancelAndClose: true,
-        confirmButtonText: $t('@C298B:仅提交所选 {count} 个', { count: commitPaths.length }),
+        confirmButtonText: $t('@C298B:仅提交所选 {count} 个', { count: selected.length }),
         cancelButtonText: $t('@C298B:包含已暂存，共 {count} 个', { count: totalCount }),
         type: 'warning'
       })
       return { mode: 'scoped', commitPaths }
     } catch (action) {
-      if (action === 'cancel') return { mode: 'all' }
+      if (action === 'cancel') {
+        return { mode: 'all', stagedPaths: [...selected.map(f => f.path), ...extraStaged.map(f => f.path)] }
+      }
       return { mode: 'cancel' }
     }
   }
 
-  // 选择模式公共流程：范围决策 → 暂存所选 → 按范围提交（或全量提交）
+  // 选择模式公共流程：范围决策 → 只暂存「未暂存」的所选文件 → 按范围提交（或全量提交）
   async function commitSelectedScope(message: string, noVerify = false) {
-    const paths = selectedUnstagedPaths.value
-    if (paths.length === 0) {
-      ElMessage.warning($t('@C298B:请选择要暂存的文件'))
+    const selectedSnapshot = selectedCommitFiles.value.slice()
+    if (selectedSnapshot.length === 0) {
+      ElMessage.warning($t('@C298B:请选择要提交的文件'))
       return false
     }
-    const decision = await resolveSelectedCommitDecision(paths)
+    const pathsToStage = selectedUnstagedPaths.value.slice()
+    const lockedSet = new Set(configStore.lockedFiles.map(f => f.replace(/\\/g, '/')))
+    const selectedNormalized = new Set(selectedSnapshot.map(f => f.path.replace(/\\/g, '/')))
+    const extraStagedFiles = fileList.value.filter((file) =>
+      isStatusFileStaged(file)
+      && !lockedSet.has(file.path.replace(/\\/g, '/'))
+      && !selectedNormalized.has(file.path.replace(/\\/g, '/'))
+    )
+    const decision = await resolveSelectedCommitDecision(selectedSnapshot, extraStagedFiles)
     if (decision.mode === 'cancel') return false
-    console.log($t('@C298B:开始暂存所选文件并提交...', { n: paths.length }))
-    const stageResult = await stageFiles(paths)
-    if (!stageResult) return false
-    await delay(GIT_OPERATION_DELAY)
-    if (decision.mode === 'all') {
-      return commitChanges(message, noVerify)
+    if (pathsToStage.length > 0) {
+      console.log($t('@C298B:开始暂存所选文件并提交...', { n: pathsToStage.length }))
+      const stageResult = await stageFiles(pathsToStage)
+      if (!stageResult) return false
     }
-    return commitChanges(message, noVerify, { paths: decision.commitPaths })
+    const successSelectionPaths = selectedSnapshot.map(f => f.path)
+    let commitResult: boolean
+    if (decision.mode === 'all') {
+      commitResult = await commitChanges(message, noVerify, {
+        allowRetry: true,
+        retryPaths: decision.stagedPaths,
+        clearSelectionOnSuccess: successSelectionPaths
+      })
+    } else {
+      commitResult = await commitChanges(message, noVerify, {
+        paths: decision.commitPaths,
+        allowRetry: true,
+        retryPaths: decision.commitPaths,
+        clearSelectionOnSuccess: successSelectionPaths
+      })
+    }
+    return commitResult
   }
 
   // 选择模式下：仅暂存并提交已勾选的文件
@@ -2019,7 +2137,6 @@ export const useGitStore = defineStore('git', () => {
     }
     const commitResult = await commitSelectedScope(message, noVerify)
     if (!commitResult) return false
-    await delay(GIT_OPERATION_DELAY)
     return pushToRemote()
   }
 
@@ -3113,6 +3230,36 @@ export const useGitStore = defineStore('git', () => {
   // 是否有"需要被暂存"的勾选文件
   const hasSelectableFiles = computed(() => selectedUnstagedPaths.value.length > 0)
 
+  // 已勾选且可提交的文件（包括只有已暂存内容的文件；锁定/冲突/不存在的排除）
+  const selectedCommitFiles = computed<GitFileStatus[]>(() => {
+    if (!isSelectionMode.value) return []
+    const lockedSet = new Set(configStore.lockedFiles.map(f => f.replace(/\\/g, '/')))
+    const out: GitFileStatus[] = []
+    for (const path of selectedFiles.value) {
+      const normalized = path.replace(/\\/g, '/')
+      if (lockedSet.has(normalized)) continue
+      const file = fileList.value.find(f => f.path === path)
+      if (!file) continue
+      if (file.type === 'conflicted') continue
+      if (!isStatusFileStaged(file) && !isStatusFileUnstaged(file)) continue
+      out.push(file)
+    }
+    return out
+  })
+
+  // 勾选文件的提交范围协议（重命名传 { path, from }，其余传路径字符串）
+  const selectedCommitPaths = computed<CommitPathSpec[]>(() => {
+    return selectedCommitFiles.value.map((file) => {
+      if (isStatusFileStaged(file) && file.oldPath) {
+        return { path: file.path, from: file.oldPath }
+      }
+      return file.path
+    })
+  })
+
+  // 是否有"可提交"的勾选文件（只选已暂存文件也允许提交）
+  const hasSelectedCommittable = computed(() => selectedCommitPaths.value.length > 0)
+
   // 批量暂存指定文件列表（调用 /api/add-files，一次 git add 避免 index.lock）
   async function stageFiles(filePaths: string[]) {
     if (!isGitRepo.value) {
@@ -3140,10 +3287,8 @@ export const useGitStore = defineStore('git', () => {
             ? `${$t('@C298B:已暂存 ')}${count}${$t('@C298B: 个所选文件')}`
             : $t('@C298B:文件已添加到暂存区')
         )
-        // 成功暂存后，从选择集合中移除已暂存的文件，避免重复点击
-        const next = new Set(selectedFiles.value)
-        for (const p of unique) next.delete(p)
-        selectedFiles.value = next
+        // 注意：不在暂存成功后清空勾选 —— 提交失败时用户需要保留原选择直接重试，
+        // 只有 commitSelectedScope 提交成功后才清空。
         await fetchStatusPorcelain()
         return true
       } else {
@@ -3224,7 +3369,10 @@ export const useGitStore = defineStore('git', () => {
     isSelectionMode,
     selectedFiles,
     selectedUnstagedPaths,
+    selectedCommitFiles,
+    selectedCommitPaths,
     hasSelectableFiles,
+    hasSelectedCommittable,
     toggleSelectionMode,
     enterSelectionMode,
     exitSelectionMode,

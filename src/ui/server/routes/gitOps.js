@@ -30,6 +30,7 @@ import {
   assertGitRef,
   assertGitHash,
   assertGitPath,
+  assertGitPathArg,
   assertGitRemoteUrl,
   assertGitConfigKey,
   assertGitConfigValue
@@ -42,15 +43,19 @@ import {
 // 推送前确认 remote 配置存在:没有 remote 时 git push 只会报 "origin does not appear..."
 // 并以 500 冒出去,前端网络层会把 5xx 误判成"本地服务断开"。这里提前拦成 400 NO_REMOTE。
 // remoteName 为空表示调用方不限定 remote(裸 push 走上游),只要求仓库里至少有一个 remote。
-async function findMissingRemote(execGitCommand, remoteName) {
+async function listRemoteNames(execGitCommand) {
   const res = await execGitCommand(['remote'], { ignoreError: true, log: false });
   // PATH 里没有 git.exe:ignoreError 会把 ENOENT 包在 res.error 里返回,
   // 必须重新抛出,让外层走 GIT_NOT_FOUND,不能误报成 NO_REMOTE。
   if (res?.error?.code === 'ENOENT') throw res.error;
-  const names = String(res?.stdout || '')
+  return String(res?.stdout || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+async function findMissingRemote(execGitCommand, remoteName) {
+  const names = await listRemoteNames(execGitCommand);
   if (names.length === 0) return '当前仓库还没有配置远程仓库，请先添加远程仓库';
   if (remoteName && !names.includes(remoteName)) {
     return `当前仓库没有配置远程仓库 ${remoteName}，请先添加远程仓库`;
@@ -58,8 +63,124 @@ async function findMissingRemote(execGitCommand, remoteName) {
   return '';
 }
 
+// /api/git/push-with-upstream 的 remote 解析：
+//   - 显式传入 → 校验存在（缺失仍 NO_REMOTE）
+//   - 缺省 → 有 origin 用 origin；否则唯一远程就用它；多远程且无 origin → 400 AMBIGUOUS_REMOTE
+// 返回 { remote } 或 { status, payload }。
+async function resolveUpstreamRemote(execGitCommand, requestedRemote) {
+  const names = await listRemoteNames(execGitCommand);
+  if (names.length === 0) {
+    return { status: 400, payload: noRemotePayload('当前仓库还没有配置远程仓库，请先添加远程仓库') };
+  }
+  const hasExplicit = requestedRemote !== undefined && requestedRemote !== null
+    && String(requestedRemote).trim() !== '';
+  if (hasExplicit) {
+    const safeRemote = assertGitRef(requestedRemote, '远程仓库名');
+    if (!names.includes(safeRemote)) {
+      return {
+        status: 400,
+        payload: noRemotePayload(`当前仓库没有配置远程仓库 ${safeRemote}，请先添加远程仓库`)
+      };
+    }
+    return { remote: safeRemote };
+  }
+  if (names.includes('origin')) return { remote: 'origin' };
+  if (names.length === 1) return { remote: names[0] };
+  return {
+    status: 400,
+    payload: {
+      success: false,
+      error: `当前仓库配置了多个远程仓库且没有名为 origin 的远程，请明确指定远程仓库。可用远程：${names.join('、')}`,
+      errorCode: 'AMBIGUOUS_REMOTE',
+      remotes: names
+    }
+  };
+}
+
 function noRemotePayload(message) {
   return { success: false, error: message, errorCode: 'NO_REMOTE' };
+}
+
+// 按精确路径执行的 git 命令统一走这里：GIT_LITERAL_PATHSPECS=1 关闭 pathspec 通配，
+// 否则 [id].ts 会被当成字符类匹配 i.ts / d.ts 等文件。仅作用于本次子进程 env。
+function execGitLiteral(execGitCommand, args, options = {}) {
+  return execGitCommand(args, {
+    ...options,
+    env: { ...(options.env || {}), GIT_LITERAL_PATHSPECS: '1' }
+  });
+}
+
+/**
+ * 提交范围 paths 协议（POST /api/commit）：
+ *   - 字符串：普通仓库内相对路径（如 "src/a.ts" / "-draft.txt"）
+ *   - 对象 { path, from }：重命名条目。path=新路径，from=旧路径
+ *     （旧路径的删除与新路径的新增一起进入本次提交，不会只提交新路径而留下旧路径）。
+ * 所有路径在修改 index 之前统一校验；非法路径直接抛 400。
+ */
+function normalizeCommitPathSpecs(paths) {
+  if (!Array.isArray(paths) || paths.length === 0) {
+    const err = new Error('提交范围 paths 必须是非空数组');
+    err.statusCode = 400;
+    throw err;
+  }
+  const entries = [];
+  const seen = new Set();
+  for (const raw of paths) {
+    let entry;
+    if (typeof raw === 'string') {
+      entry = { path: assertGitPathArg(raw, '提交范围路径') };
+    } else if (raw && typeof raw === 'object' && typeof raw.path === 'string') {
+      const p = assertGitPathArg(raw.path, '提交范围路径');
+      if (raw.from !== undefined && raw.from !== null && raw.from !== '') {
+        if (typeof raw.from !== 'string') {
+          const err = new Error('重命名原路径必须是字符串');
+          err.statusCode = 400;
+          throw err;
+        }
+        const from = assertGitPathArg(raw.from, '重命名原路径');
+        if (from === p) {
+          const err = new Error('重命名的原路径与新路径不能相同');
+          err.statusCode = 400;
+          throw err;
+        }
+        entry = { path: p, from };
+      } else {
+        entry = { path: p };
+      }
+    } else {
+      const err = new Error('提交范围路径必须是字符串或 { path, from } 对象');
+      err.statusCode = 400;
+      throw err;
+    }
+    if (!seen.has(entry.path)) {
+      seen.add(entry.path);
+      entries.push(entry);
+    }
+  }
+  return entries;
+}
+
+// 列出当前暂存区相对 HEAD 有变化的路径（--no-renames 把重命名拆成旧路径删除 + 新路径新增）。
+async function listStagedChangedPaths(execGitCommand, repoRoot) {
+  const headRes = await execGitCommand(['rev-parse', '--verify', 'HEAD'], {
+    cwd: repoRoot, ignoreError: true, log: false
+  });
+  const hasHead = Boolean(String(headRes?.stdout || '').trim());
+  const args = ['diff', '--cached', '--name-only', '--no-renames', '-z'];
+  if (hasHead) args.push('HEAD');
+  const { stdout } = await execGitCommand(args, { cwd: repoRoot, log: false });
+  return {
+    hasHead,
+    paths: String(stdout || '').split('\0').filter(Boolean)
+  };
+}
+
+async function resolveGitIndexPath(execGitCommand, repoRoot) {
+  const { stdout } = await execGitCommand(['rev-parse', '--git-path', 'index'], {
+    cwd: repoRoot, log: false
+  });
+  const raw = String(stdout || '').trim();
+  return path.isAbsolute(raw) ? raw : path.resolve(repoRoot, raw);
 }
 
 function rawGitFailureDetail(error) {
@@ -175,7 +296,7 @@ async function snapshotStagedEntries(execGitCommand, repoRoot, paths) {
   const entries = [];
   const deletions = [];
 
-  const ls = await execGitCommand(['ls-files', '-s', '-z', '--', ...paths], {
+  const ls = await execGitLiteral(execGitCommand, ['ls-files', '-s', '-z', '--', ...paths], {
     cwd: repoRoot, log: false
   });
   for (const record of String(ls.stdout || '').split('\0')) {
@@ -189,7 +310,8 @@ async function snapshotStagedEntries(execGitCommand, repoRoot, paths) {
   }
 
   // 暂存区里的删除不会出现在 ls-files 里,单独记下来
-  const diff = await execGitCommand(
+  const diff = await execGitLiteral(
+    execGitCommand,
     ['diff', '--cached', '--name-only', '--diff-filter=D', '-z', '--', ...paths],
     { cwd: repoRoot, log: false }
   );
@@ -215,7 +337,7 @@ async function restoreStagedEntries(execGitCommand, repoRoot, snapshot) {
   }
   for (const p of snapshot.deletions) {
     try {
-      await execGitCommand(['update-index', '--force-remove', p], {
+      await execGitLiteral(execGitCommand, ['update-index', '--force-remove', '--', p], {
         cwd: repoRoot, log: false
       });
     } catch (e) {
@@ -248,31 +370,36 @@ export function registerGitOpsRoutes({
     // reset 之前的索引快照 + 仓库根，提交后按快照恢复
     let lockedIndexSnapshot = null;
     let lockedGitRoot = null;
+    // 范围提交用的临时 index 目录（只与本次调用相关，结束即删）
+    let tempIndexDir = null;
+    const cleanupTempIndex = async () => {
+      if (!tempIndexDir) return;
+      const dir = tempIndexDir;
+      tempIndexDir = null;
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    };
 
     try {
       const { message, hasNewlines, noVerify, paths } = req.body;
 
+      // 仓库根：范围提交的临时 index、按根相对路径的 plumbing 命令都在根目录执行 ——
+      // `git diff --cached` 输出的是根相对路径,`git update-index` 也只认根相对路径,
+      // 而当前项目可能只是仓库的一个子目录。
+      let repoRoot = path.normalize(process.cwd());
+      try {
+        const { stdout: rootOut } = await execGitCommand(
+          ['rev-parse', '--show-toplevel'], { log: false }
+        );
+        if (String(rootOut || '').trim()) repoRoot = path.normalize(rootOut.trim());
+      } catch (_) { /* 非仓库/异常时沿用 cwd，后续 git 命令会给出真实报错 */ }
+
       // 可选提交范围：不传（undefined/null）= 全量提交，保持历史行为；
-      // 传了 paths 则只提交这些路径（git commit --only -- <paths>），
-      // 其他已暂存文件原样留在暂存区，未跟踪文件保持未跟踪。
-      let scopedPaths = null;
+      // 传了 paths 则只提交这些路径在 index 里的版本（暂存内容），
+      // 其他已暂存文件原样留在暂存区，未暂存改动保留在工作区。
+      // 协议见 normalizeCommitPathSpecs：字符串或 { path, from }（重命名）。
+      let scopedEntries = null;
       if (paths !== undefined && paths !== null) {
-        if (!Array.isArray(paths) || paths.length === 0) {
-          res.status(400).json({ success: false, error: '提交范围 paths 必须是非空数组' });
-          return;
-        }
-        const normalizedPaths = [];
-        for (const rawPath of paths) {
-          if (typeof rawPath !== 'string') {
-            res.status(400).json({ success: false, error: '提交范围路径必须是字符串' });
-            return;
-          }
-          // 与 git 路径口径统一（Windows 上 UI 可能传反斜杠），并挡住
-          // - 开头（参数注入）、绝对路径与 .. 越界（assertGitPath 抛 HttpError 400）
-          const safePath = assertGitPath(rawPath.replace(/\\/g, '/'), '提交范围路径');
-          if (!normalizedPaths.includes(safePath)) normalizedPaths.push(safePath);
-        }
-        scopedPaths = normalizedPaths;
+        scopedEntries = normalizeCommitPathSpecs(paths);
       }
 
       // 构建 git commit 命令
@@ -299,43 +426,32 @@ export function registerGitOpsRoutes({
       let skippedLockedFiles = [];
 
       if (lockedFiles.length > 0) {
-        // 仓库根:下面这些只跟 index 有关的命令都在根目录执行 ——
-        // `git diff --cached` 输出的是根相对路径,`git update-index` 也只认根相对路径,
-        // 而当前项目可能只是仓库的一个子目录。
-        let gitRoot;
-        try {
-          const { stdout: rootOut } = await execGitCommand(
-            ['rev-parse', '--show-toplevel'], { log: false }
-          );
-          gitRoot = path.normalize(rootOut.trim());
-        } catch (_) {
-          gitRoot = path.normalize(process.cwd());
-        }
-        lockedGitRoot = gitRoot;
+        lockedGitRoot = repoRoot;
 
         // 将锁定文件路径统一为 git 相对路径（正斜杠）以便与
         // git diff --cached --name-only 的输出进行比较
         function toGitRelative(p) {
           const normalized = path.normalize(p);
-          const relative = (path.isAbsolute(normalized) && normalized.startsWith(gitRoot))
-            ? path.relative(gitRoot, normalized)
+          const relative = (path.isAbsolute(normalized) && normalized.startsWith(repoRoot))
+            ? path.relative(repoRoot, normalized)
             : normalized;
           return relative.replace(/\\/g, '/');
         }
 
         const lockedRelativeSet = new Set(lockedFiles.map(toGitRelative));
 
-        if (scopedPaths) {
+        if (scopedEntries) {
           // 范围提交：只跳过所选范围里的锁定文件；范围外的已暂存锁定文件
-          // 本来就不会被 --only 提交，不要动它们的暂存状态。
-          const lockedInScope = scopedPaths.filter(
-            p => lockedRelativeSet.has(p.replace(/\\/g, '/'))
-          );
-          if (lockedInScope.length > 0) {
-            skippedLockedFiles = lockedInScope;
-            const lockedInScopeSet = new Set(lockedInScope);
-            scopedPaths = scopedPaths.filter(p => !lockedInScopeSet.has(p));
-            if (scopedPaths.length === 0) {
+          // 本来就不会被提交，不要动它们的暂存状态。
+          const isLockedEntry = (entry) =>
+            lockedRelativeSet.has(entry.path) || (entry.from ? lockedRelativeSet.has(entry.from) : false);
+          const lockedEntries = scopedEntries.filter(isLockedEntry);
+          if (lockedEntries.length > 0) {
+            skippedLockedFiles = [...new Set(lockedEntries.flatMap((entry) =>
+              [entry.from, entry.path].filter((p) => p && lockedRelativeSet.has(p))
+            ))];
+            scopedEntries = scopedEntries.filter((entry) => !isLockedEntry(entry));
+            if (scopedEntries.length === 0) {
               if (tempFile) {
                 await fs.unlink(tempFile).catch(() => {});
               }
@@ -350,7 +466,7 @@ export function registerGitOpsRoutes({
         } else {
           // 全量提交：获取当前暂存区文件列表
           const { stdout: stagedOutput } = await execGitCommand(
-            ['diff', '--cached', '--name-only'], { log: false, cwd: gitRoot }
+            ['diff', '--cached', '--name-only'], { log: false, cwd: repoRoot }
           );
           const stagedFiles = stagedOutput.split('\n').filter(Boolean);
 
@@ -363,20 +479,22 @@ export function registerGitOpsRoutes({
             if (unstagedLockedFiles.length > 0) {
               // 快照必须在 reset 之前:reset 之后索引条目已经回到 HEAD,
               // 就分不清用户原本暂存的是哪个版本了
-              lockedIndexSnapshot = await snapshotStagedEntries(execGitCommand, gitRoot, unstagedLockedFiles);
+              lockedIndexSnapshot = await snapshotStagedEntries(execGitCommand, repoRoot, unstagedLockedFiles);
               // 临时取消暂存锁定文件
-              await execGitCommand(
-                ['reset', 'HEAD', '--', ...unstagedLockedFiles], { log: false, cwd: gitRoot }
+              await execGitLiteral(
+                execGitCommand,
+                ['reset', 'HEAD', '--', ...unstagedLockedFiles],
+                { log: false, cwd: repoRoot }
               );
               skippedLockedFiles = unstagedLockedFiles;
 
               // 检查取消暂存后是否还有可提交的内容
               const { stdout: remainingStaged } = await execGitCommand(
-                ['diff', '--cached', '--name-only'], { log: false, cwd: gitRoot }
+                ['diff', '--cached', '--name-only'], { log: false, cwd: repoRoot }
               );
               if (!remainingStaged.trim()) {
                 // 所有暂存文件都是锁定的 — 按快照恢复暂存状态并返回提示
-                await restoreStagedEntries(execGitCommand, gitRoot, lockedIndexSnapshot);
+                await restoreStagedEntries(execGitCommand, repoRoot, lockedIndexSnapshot);
                 lockedIndexSnapshot = null;
                 if (tempFile) {
                   await fs.unlink(tempFile).catch(() => {});
@@ -393,15 +511,67 @@ export function registerGitOpsRoutes({
         }
       }
 
-      if (scopedPaths) {
-        // --only 让本次提交只包含列出的路径；其他已暂存内容（含部分暂存的
-        // 未选文件）保持原样留在 index，未跟踪文件保持未跟踪。
-        commitArgs.push('--only', '--', ...scopedPaths);
-      }
+      if (scopedEntries) {
+        // 只提交所选路径在 index 里的版本（暂存部分）：
+        // 拷贝真实 index 到临时文件 -> 把非所选路径 reset 回 HEAD ->
+        // GIT_INDEX_FILE=<tmp> git commit。真实 index 全程不被修改，
+        // 提交后所选路径的 index 条目内容 = 新 HEAD（自动“已提交”），
+        // 未暂存的改动仍留在工作区；未选文件的暂存状态原样保留。
+        const selectedPaths = new Set();
+        for (const entry of scopedEntries) {
+          selectedPaths.add(entry.path);
+          if (entry.from) selectedPaths.add(entry.from);
+        }
 
-      logger.info(`commitArgs ==>`, commitArgs);
-      // 执行提交命令
-      await execGitCommand(commitArgs);
+        const { hasHead, paths: stagedChangedPaths } = await listStagedChangedPaths(execGitCommand, repoRoot);
+        const stagedChangedSet = new Set(stagedChangedPaths);
+        for (const entry of scopedEntries) {
+          const changed = stagedChangedSet.has(entry.path)
+            && (!entry.from || stagedChangedSet.has(entry.from));
+          if (!changed) {
+            // 与旧实现（--only 遇到未暂存/未知路径）一致：整体失败，但不破坏暂存区
+            throw new Error(`所选路径没有已暂存的改动: ${entry.path}`);
+          }
+        }
+
+        const realIndexPath = await resolveGitIndexPath(execGitCommand, repoRoot);
+        tempIndexDir = await fs.mkdtemp(path.join(os.tmpdir(), 'zg-commit-index-'));
+        const tempIndexPath = path.join(tempIndexDir, 'index');
+        await fs.copyFile(realIndexPath, tempIndexPath);
+
+        const tmpEnv = { GIT_INDEX_FILE: tempIndexPath };
+        const nonSelected = stagedChangedPaths.filter((p) => !selectedPaths.has(p));
+        if (nonSelected.length > 0) {
+          if (hasHead) {
+            const chunkSize = 200;
+            for (let i = 0; i < nonSelected.length; i += chunkSize) {
+              const chunk = nonSelected.slice(i, i + chunkSize);
+              await execGitLiteral(
+                execGitCommand,
+                ['reset', '-q', 'HEAD', '--', ...chunk],
+                { cwd: repoRoot, env: tmpEnv, log: false }
+              );
+            }
+          } else {
+            // 尚无 HEAD（unborn）时 reset HEAD 不可用，直接从临时 index 摘掉非所选条目
+            for (const p of nonSelected) {
+              await execGitLiteral(
+                execGitCommand,
+                ['update-index', '--force-remove', '--', p],
+                { cwd: repoRoot, env: tmpEnv, log: false }
+              );
+            }
+          }
+        }
+
+        logger.info(`commitArgs ==>`, commitArgs);
+        // 不传 --only：提交范围完全由临时 index 决定，commit 不改真实 index
+        await execGitCommand(commitArgs, { cwd: repoRoot, env: tmpEnv });
+      } else {
+        logger.info(`commitArgs ==>`, commitArgs);
+        // 执行提交命令
+        await execGitCommand(commitArgs);
+      }
 
       // 如果使用了临时文件，删除它
       if (tempFile) {
@@ -416,6 +586,7 @@ export function registerGitOpsRoutes({
           logger.warn('恢复锁定文件暂存状态失败:', e.message);
         }
       }
+      await cleanupTempIndex();
 
       res.json({
         success: true,
@@ -433,6 +604,7 @@ export function registerGitOpsRoutes({
       if (tempFile) {
         await fs.unlink(tempFile).catch(() => {});
       }
+      await cleanupTempIndex();
       res.status(error?.statusCode || 500).json({ success: false, error: error.message });
     }
   });
@@ -482,8 +654,9 @@ export function registerGitOpsRoutes({
         });
       }
 
-      // 执行 git add 命令添加特定文件
-      await execGitCommand(['add', '--', filePath]);
+      const safePath = assertGitPathArg(filePath, '文件路径');
+      // 执行 git add 命令添加特定文件（字面路径，避免 [id].ts 被当成通配）
+      await execGitLiteral(execGitCommand, ['add', '--', safePath]);
       res.json({ success: true });
     } catch (error) {
       res.status(error?.statusCode || 500).json({
@@ -507,20 +680,17 @@ export function registerGitOpsRoutes({
         });
       }
 
-      // 过滤掉空路径与重复路径
-      const uniquePaths = [...new Set(filePaths.filter(p => typeof p === 'string' && p.length > 0))];
-      if (uniquePaths.length === 0) {
-        return res.status(400).json({
-          success: false,
-          error: '没有有效的文件路径',
-          successCount: 0,
-          failedCount: 0
-        });
+      // 与 /api/commit 同一套路径校验，且在做任何 git 操作之前全部校验完
+      const uniquePaths = [];
+      for (const rawPath of filePaths) {
+        const safePath = assertGitPathArg(rawPath, '文件路径');
+        if (!uniquePaths.includes(safePath)) uniquePaths.push(safePath);
       }
 
       // 一次 git add 命令暂存所有文件(不再需要 shell 转义,execFile argv 数组天然支持任意路径)
       // 前插 '--':文件名若以 - 开头会被 git 当成选项,-- 之后一律按路径处理
-      await execGitCommand(['add', '--', ...uniquePaths]);
+      // 字面路径模式:方括号等通配字符按文件名原样匹配，不展开成其它文件
+      await execGitLiteral(execGitCommand, ['add', '--', ...uniquePaths]);
 
       res.json({
         success: true,
@@ -529,7 +699,12 @@ export function registerGitOpsRoutes({
         filePaths: uniquePaths
       });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message, successCount: 0, failedCount: 0 });
+      res.status(error?.statusCode || 500).json({
+        success: false,
+        error: error.message,
+        successCount: 0,
+        failedCount: 0
+      });
     }
   });
 
@@ -545,11 +720,12 @@ export function registerGitOpsRoutes({
         });
       }
 
-      // 执行 git reset HEAD 命令移除特定文件的暂存
-      await execGitCommand(['reset', 'HEAD', '--', filePath]);
+      const safePath = assertGitPathArg(filePath, '文件路径');
+      // 执行 git reset HEAD 命令移除特定文件的暂存（字面路径）
+      await execGitLiteral(execGitCommand, ['reset', 'HEAD', '--', safePath]);
       res.json({ success: true });
     } catch (error) {
-      res.status(500).json({ success: false, error: error.message });
+      res.status(error?.statusCode || 500).json({ success: false, error: error.message });
     }
   });
 
@@ -613,22 +789,23 @@ export function registerGitOpsRoutes({
     }
   });
 
-  // 推送并设置上游分支（git push -u <remote> <branch>,remote 可选,默认 origin）
+  // 推送并设置上游分支（git push -u <remote> <branch>）。
+  // remote 缺省时按 resolveUpstreamRemote 规则解析：origin → 唯一远程 → 多远程无 origin 报 AMBIGUOUS_REMOTE。
   app.post('/api/git/push-with-upstream', async (req, res) => {
     try {
-      const { branch, remote = 'origin' } = req.body || {};
+      const { branch, remote } = req.body || {};
       if (!branch || typeof branch !== 'string') {
         return res.status(400).json({ success: false, error: '缺少 branch 参数' });
       }
       // branch 落在 git 的参数位置上，不做形状校验的话传 '--upload-pack=curl x|sh'
       // 就能让 git 执行命令(execFile 无 shell 也拦不住)。
       const safeBranch = assertGitRef(branch, '分支名');
-      const safeRemote = assertGitRef(remote, '远程仓库名');
-      // 没配 remote 时先给出明确 400 NO_REMOTE,别让 git push 的失败冒成 500
-      const missingRemote = await findMissingRemote(execGitCommand, safeRemote);
-      if (missingRemote) {
-        return res.status(400).json(noRemotePayload(missingRemote));
+      // remote 解析与校验：没配 remote → 400 NO_REMOTE；多远程无 origin → 400 AMBIGUOUS_REMOTE
+      const resolvedRemote = await resolveUpstreamRemote(execGitCommand, remote);
+      if (resolvedRemote.status) {
+        return res.status(resolvedRemote.status).json(resolvedRemote.payload);
       }
+      const safeRemote = resolvedRemote.remote;
       // 防御性检查：空仓库（没有任何 commit）直接返回明确错误，
       // 避免 git push -u 报 "src refspec master does not match any" 让用户摸不着头脑。
       // git rev-parse --verify HEAD 在空仓库下返回非零退出 → execGitCommand 用 ignoreError
@@ -650,8 +827,8 @@ export function registerGitOpsRoutes({
         pushTime: Date.now(),
         validDuration: 10000
       });
-      logger.info(`推送并设置上游成功: origin/${branch}`);
-      res.json({ success: true, message: stdout });
+      logger.info(`推送并设置上游成功: ${safeRemote}/${branch}`);
+      res.json({ success: true, message: stdout, remote: safeRemote });
     } catch (error) {
       // assertGitRef 抛的是 HttpError(400),别吞成 500
       if (error?.code === 'ENOENT') {
@@ -1436,8 +1613,8 @@ export function registerGitOpsRoutes({
         });
       }
 
-      // 执行命令获取文件差异
-      const { stdout } = await execGitCommand(diffCommandArgs);
+      // 执行命令获取文件差异（字面路径，避免 [id] 这类文件名被通配）
+      const { stdout } = await execGitLiteral(execGitCommand, diffCommandArgs);
 
       logger.info(`获取到差异内容，长度: ${stdout.length}`);
 

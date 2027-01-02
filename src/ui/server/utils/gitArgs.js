@@ -158,6 +158,31 @@ export function assertGitRemoteUrl(value, label = '远程仓库地址') {
 }
 
 /**
+ * 校验「按精确路径操作」的仓库内相对路径（/api/add-file、/api/add-files、/api/commit paths 共用）。
+ *
+ * 与 assertGitPath 的区别：允许以单个 `-` 开头的合法文件名（如 `-draft.txt`）。
+ * 调用方一律通过 `--` 分隔路径（`git add -- <path>` / `git commit -- <path>`），
+ * `--` 之后的内容不会被 git 当作选项。这里仍拦截：
+ *   - `--` 开头（典型 git 长选项形态；防止调用方漏写 `--` 时参数注入）
+ *   - 空值、控制字符（含 NUL / 换行）
+ *   - 绝对路径 / 盘符 / UNC / `..` 上跳
+ */
+export function assertGitPathArg(value, label = '文件路径') {
+  if (typeof value !== 'string') throw new HttpError(400, `${label}必须是字符串`)
+  // 不 trim：首尾空格也是合法文件名的一部分，必须原样用于精确路径
+  const s = value.replace(/\\/g, '/')
+  if (!s) throw new HttpError(400, `缺少${label}`)
+  if (/[\x00-\x1f\x7f]/.test(s)) throw new HttpError(400, `${label}含有非法字符`)
+  if (s.startsWith('--')) throw new HttpError(400, `${label}不能以 -- 开头`)
+  if (s.startsWith('/') || /^[A-Za-z]:/.test(s) || s.startsWith('//')) {
+    throw new HttpError(400, `${label}必须是仓库内的相对路径`)
+  }
+  if (s.split('/').includes('..')) throw new HttpError(400, `${label}不能包含 ..`)
+  if (s.length > MAX_LEN * 4) throw new HttpError(400, `${label}过长`)
+  return s
+}
+
+/**
  * 校验仓库内的相对路径（用于 pathspec 和 `<rev>:<path>` 这类 spec）。
  * 拒绝绝对路径、盘符路径、UNC 路径与 .. 上跳。
  */

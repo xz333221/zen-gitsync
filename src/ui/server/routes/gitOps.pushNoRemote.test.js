@@ -75,7 +75,74 @@ test('push-with-upstream: 有 origin remote → 正常 push -u origin main', asy
   await app.invoke('POST', '/api/git/push-with-upstream', { body: { branch: 'main' } }, res)
   assert.equal(res.statusCode, 200)
   assert.equal(res.payload.success, true)
+  assert.equal(res.payload.remote, 'origin')
   assert.deepEqual(calls.find((c) => c.args[0] === 'push').args, ['push', '-u', 'origin', 'main'])
+})
+
+test('push-with-upstream: 缺省 remote 且仓库只有 upstream 唯一远程 → 用 upstream', async () => {
+  const { app, calls } = setup(async (args) => {
+    if (args[0] === 'remote') return { stdout: 'upstream\n' }
+    if (args[0] === 'rev-parse') return { stdout: 'abc123\n' }
+    if (args[0] === 'push') return { stdout: 'ok\n' }
+    throw new Error(`unexpected git args: ${args.join(' ')}`)
+  })
+  const res = makeRes()
+  await app.invoke('POST', '/api/git/push-with-upstream', { body: { branch: 'main' } }, res)
+  assert.equal(res.statusCode, 200)
+  assert.equal(res.payload.success, true)
+  assert.equal(res.payload.remote, 'upstream')
+  assert.deepEqual(calls.find((c) => c.args[0] === 'push').args, ['push', '-u', 'upstream', 'main'])
+})
+
+test('push-with-upstream: 多远程且无 origin、未指定 remote → 400 AMBIGUOUS_REMOTE 并列出可用远程', async () => {
+  const { app, calls } = setup(async (args) => {
+    if (args[0] === 'remote') return { stdout: 'backup\nmirror\n' }
+    if (args[0] === 'rev-parse') return { stdout: 'abc123\n' }
+    throw new Error(`unexpected git args: ${args.join(' ')}`)
+  })
+  const res = makeRes()
+  await app.invoke('POST', '/api/git/push-with-upstream', { body: { branch: 'main' } }, res)
+  assert.equal(res.statusCode, 400)
+  assert.equal(res.payload.success, false)
+  assert.equal(res.payload.errorCode, 'AMBIGUOUS_REMOTE')
+  assert.match(res.payload.error, /backup/)
+  assert.match(res.payload.error, /mirror/)
+  assert.deepEqual(res.payload.remotes, ['backup', 'mirror'])
+  assert.equal(calls.some((c) => c.args[0] === 'push'), false)
+})
+
+test('push-with-upstream: 多远程包含 origin → 缺省仍选 origin', async () => {
+  const { app, calls } = setup(async (args) => {
+    if (args[0] === 'remote') return { stdout: 'backup\norigin\n' }
+    if (args[0] === 'rev-parse') return { stdout: 'abc123\n' }
+    if (args[0] === 'push') return { stdout: 'ok\n' }
+    throw new Error(`unexpected git args: ${args.join(' ')}`)
+  })
+  const res = makeRes()
+  await app.invoke('POST', '/api/git/push-with-upstream', { body: { branch: 'main' } }, res)
+  assert.equal(res.statusCode, 200)
+  assert.equal(res.payload.remote, 'origin')
+  assert.deepEqual(calls.find((c) => c.args[0] === 'push').args, ['push', '-u', 'origin', 'main'])
+})
+
+test('push-with-upstream: 显式 remote 照常校验并使用指定远程', async () => {
+  const { app, calls } = setup(async (args) => {
+    if (args[0] === 'remote') return { stdout: 'backup\nmirror\n' }
+    if (args[0] === 'rev-parse') return { stdout: 'abc123\n' }
+    if (args[0] === 'push') return { stdout: 'ok\n' }
+    throw new Error(`unexpected git args: ${args.join(' ')}`)
+  })
+  const res = makeRes()
+  await app.invoke('POST', '/api/git/push-with-upstream', { body: { branch: 'main', remote: 'backup' } }, res)
+  assert.equal(res.statusCode, 200)
+  assert.equal(res.payload.remote, 'backup')
+  assert.deepEqual(calls.find((c) => c.args[0] === 'push').args, ['push', '-u', 'backup', 'main'])
+
+  const missing = makeRes()
+  await app.invoke('POST', '/api/git/push-with-upstream', { body: { branch: 'main', remote: 'nope' } }, missing)
+  assert.equal(missing.statusCode, 400)
+  assert.equal(missing.payload.errorCode, 'NO_REMOTE')
+  assert.match(missing.payload.error, /nope/)
 })
 
 test('push-with-upstream: PATH 没有 git → 仍是 500 GIT_NOT_FOUND(不被 NO_REMOTE 吞掉)', async () => {

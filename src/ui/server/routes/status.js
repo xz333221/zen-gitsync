@@ -33,7 +33,9 @@ export function registerStatusRoutes({
 
   app.get('/api/status_porcelain', asyncRoute(async (req, res) => {
       try {
-        const { stdout } = await execGitCommand(['status', '--porcelain', '--untracked-files=all']);
+        // -z: NUL 分隔且不做路径转义；重命名条目输出两条记录（新路径\0旧路径\0），
+        // 前端据此拿到独立的 path / oldPath，不再靠 " -> " 拼字符串。
+        const { stdout } = await execGitCommand(['status', '--porcelain=v1', '-z', '--untracked-files=all']);
         // 检测是否处于 MERGING 状态（MERGE_HEAD 存在）
         let isMergeInProgress = false;
         let mergeMessage = '';
