@@ -14,7 +14,7 @@
   ~ limitations under the License.
   -->
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch, provide } from 'vue'
 import { $t } from '@/lang/static'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowDown, ArrowLeft, ArrowRight, Check, Cable as Connection, FileText as Document, Trash as Delete, Copy as CopyDocument, Expand, PanelLeftClose as Fold, RotateCcw as RefreshLeft, Play as VideoPlay, TriangleAlert as Warning } from 'kubai-icons-vue/line'
@@ -227,8 +227,20 @@ async function openTaskFromBoard(payload: { taskId: string; projectPath: string 
 }
 
 /**
+ * 定位请求信号：provide 给看板（穿过中间的 WorkbenchBoard，不改它的 props）。
+ *
+ * 为什么除了 boardOpenedTaskId 之外还要这一路：那个 prop 表达的是"最后点开的是哪条"，
+ * 同一张可见卡连续点两次定位时值不变，看板那边只看 prop 的 watch 不会触发第二次。
+ * 这里每次点击发一条带递增 nonce 的请求，看板收到新序号就重新滚动 + 短暂高亮。
+ */
+const WORKBENCH_LOCATE_KEY = 'wb:locate-request'
+const locateRequest = ref<{ taskId: string; nonce: number } | null>(null)
+provide(WORKBENCH_LOCATE_KEY, locateRequest)
+let locateNonce = 0
+
+/**
  * 右栏报告卡上的「定位」（2026-10-14 评审轮）：只在看板上把那张卡标记出来
- * （is-opened + 滚进可见区，见 WorkbenchKanban 的 watch），**不弹编辑器** ——
+ * （is-opened + 滚进可见区，见 WorkbenchKanban 的 runLocate），**不弹编辑器** ——
  * 弹窗是"点卡片"的语义（openTaskFromBoard），定位只是"让我看见它在哪"。
  *
  * 任务不在当前视图时（多半在别的项目下）明说：按钮点了没反应比这更糟。
@@ -241,6 +253,8 @@ function locateTaskFromBoard(taskId: string) {
     return
   }
   boardOpenedTaskId.value = taskId
+  locateNonce += 1
+  locateRequest.value = { taskId, nonce: locateNonce }
 }
 
 // ── 数据层（状态 + 加载 + CRUD） ─────────────────────────────────────────────

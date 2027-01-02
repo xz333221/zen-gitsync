@@ -2549,6 +2549,8 @@ export default {
   '@WORKBENCH:读取编排状态失败': '读取编排状态失败',
   '@WORKBENCH:刚刚': '刚刚',
   '@WORKBENCH:昨天 {time}': '昨天 {time}',
+  '@WORKBENCH:任务被当前筛选隐藏': '任务被当前筛选隐藏',
+  '@WORKBENCH:清除筛选并定位': '清除筛选并定位',
   '@WORKBENCH:搜索 {q}': '搜索 {q}',
   '@WORKBENCH:清空搜索': '清空搜索',
   '@WORKBENCH:匹配 {n} / {total}': '匹配 {n} / {total}',

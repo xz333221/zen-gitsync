@@ -65,7 +65,7 @@
   都不再响应 hover，而点一下（拿到焦点）又能让它冒出来」，见 .kb-card__actions 那段。
 -->
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue'
 import { $t } from '@/lang/static'
 import TaskExecutorIcon from '@/components/TaskExecutorIcon.vue'
 import WorkbenchTaskMoveMenu from './WorkbenchTaskMoveMenu.vue'
@@ -248,24 +248,104 @@ onMounted(() => {
 })
 
 /**
- * 上层把某张卡设成"点开的"（is-opened）时，把它滚进可见区。
+ * 定位请求（上层 WorkbenchView provide 的响应式信号）：{ taskId, nonce }。
  *
- * 用场：右栏报告卡上的「定位」按钮 —— 报告讲的任务就在看板上，但右栏看不见它在
- * 哪一列哪一行（2026-10-14 评审轮）。点卡片走的是"弹编辑器"（open-task），
- * 那次点击本来就让卡在视内；这里补的是"只标记、不弹窗"的定位路剩下的那步。
- *
- * 只在值**变化**时触发（watch 默认不 immediate）：首帧带着恢复出来的
- * openedTaskId 时不该把页面弹走。找不到元素就安静退出 —— 任务可能不在当前
- * 项目视图（那种情况上层先拦，见 WorkbenchView 的 locateTaskFromBoard），
- * 也可能是「已完成」列更早的 30 条之外、DOM 里还没有它。
+ * 为什么不能只靠 props.openedTaskId 的变化触发：同一张卡连续点两次「定位」，
+ * openedTaskId 的值没变，watch 不会跑第二次，用户会觉得按钮坏了。
+ * 所以上层每次点击都递增 nonce，这里按 nonce 触发；没注入时（单测 / 旧挂法）
+ * 退回到监听 openedTaskId 的变化，保持原有行为。
  */
-watch(() => props.openedTaskId, (id) => {
+const WORKBENCH_LOCATE_KEY = 'wb:locate-request'
+const locateRequest = inject<Ref<{ taskId: string; nonce: number } | null> | null>(WORKBENCH_LOCATE_KEY, null)
+
+const kbRoot = ref<HTMLElement | null>(null)
+const LOCATE_FLASH_MS = 900
+const locateHiddenId = ref<string | null>(null)
+const locateFlashId = ref<string | null>(null)
+let locateFlashTimer: ReturnType<typeof setTimeout> | null = null
+let locateSeq = 0
+
+function clearLocateFlash() {
+  if (locateFlashTimer !== null) { clearTimeout(locateFlashTimer); locateFlashTimer = null }
+  locateFlashId.value = null
+}
+
+/**
+ * 执行一次定位：先确认目标在数据里、没被搜索过滤；已完成列目标在分页之外时先展开；
+ * 等 DOM 落地后再滚动到视口中间，并短暂高亮。
+ *
+ * 连续定位同一张可见卡：先摘掉高亮类，等一帧再加回，保证每次点击都能重新触发高亮。
+ * 目标被当前搜索过滤掉时不再静默退出 —— 挂起 locateHiddenId，模板里给紧凑提示行，
+ * 由「清除筛选并定位」清掉搜索后再走同一套滚动逻辑。
+ */
+async function runLocate(taskId: string): Promise<void> {
+  if (!props.tasks.some(t => t.id === taskId)) {
+    // 不在当前看板数据里（多半被外层项目筛选挡掉，由上层给提示），这里不假装定位成功
+    locateHiddenId.value = null
+    clearLocateFlash()
+    return
+  }
+  if (!filtered.value.some(t => t.id === taskId)) {
+    locateHiddenId.value = taskId
+    clearLocateFlash()
+    return
+  }
+  locateHiddenId.value = null
+  // 已完成列默认只铺最近 DONE_PAGE 条：目标在被折叠的更早记录里时先展开到包含它
+  if (props.view === 'kanban') {
+    const target = filtered.value.find(t => t.id === taskId)!
+    if (target.column === 'done') {
+      const doneList = filtered.value.filter(t => t.column === 'done').sort(byDoneAtDesc)
+      const idx = doneList.findIndex(t => t.id === taskId)
+      if (idx >= doneLimit.value) {
+        doneLimit.value = Math.ceil((idx + 1) / DONE_PAGE) * DONE_PAGE
+      }
+    }
+  }
+  const seq = ++locateSeq
+  clearLocateFlash()
+  await nextTick()
+  if (seq !== locateSeq) return
+  const selector = props.view === 'kanban'
+    ? `.kb-card[data-task-id="${taskId}"]`
+    : `.kb-table__row[data-task-id="${taskId}"]`
+  const el = kbRoot.value?.querySelector<HTMLElement>(selector)
+  if (!el) return
+  el.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  locateFlashId.value = taskId
+  locateFlashTimer = setTimeout(() => {
+    if (locateSeq === seq) clearLocateFlash()
+  }, LOCATE_FLASH_MS)
+}
+
+/** 提示行上的「清除筛选并定位」：清掉搜索（v-model:search）后重新定位同一张卡 */
+async function clearFilterAndLocate() {
+  const id = locateHiddenId.value
   if (!id) return
-  nextTick(() => {
-    document.querySelector(`.kb-card[data-task-id="${id}"]`)
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  })
+  emit('update:search', '')
+  await nextTick()
+  await runLocate(id)
+}
+
+// 用户自己清掉搜索后，之前"被筛选隐藏"的定位提示不该继续挂着
+watch(() => props.search, () => {
+  if (locateHiddenId.value && filtered.value.some(t => t.id === locateHiddenId.value)) {
+    locateHiddenId.value = null
+  }
 })
+
+if (locateRequest) {
+  watch(() => locateRequest.value?.nonce, () => {
+    const req = locateRequest.value
+    if (req) void runLocate(req.taskId)
+  })
+} else {
+  watch(() => props.openedTaskId, (id) => {
+    if (id) void runLocate(id)
+  })
+}
+
+onBeforeUnmount(clearLocateFlash)
 
 /**
  * 「已完成」列要回答的是"我刚干完的是什么"，所以按**完成时间**倒序，最新完成的在最上边。
@@ -591,7 +671,15 @@ function coverTitle(img: BoardImage): string {
 </script>
 
 <template>
-  <div class="kb">
+  <div ref="kbRoot" class="kb">
+    <!-- 定位落空时的紧凑提示行（不用边框+圆角卡片）：目标被当前搜索隐藏时，
+         说清原因并给一个「清除筛选并定位」的出口，而不是点了没反应 -->
+    <div v-if="locateHiddenId" class="kb-locate-hint" role="status">
+      <span class="kb-locate-hint__text">{{ $t('@WORKBENCH:任务被当前筛选隐藏') }}</span>
+      <button type="button" class="kb-locate-hint__btn" @click="clearFilterAndLocate">
+        {{ $t('@WORKBENCH:清除筛选并定位') }}
+      </button>
+    </div>
     <!-- 看板视图。
          空列的宽度由 columnsStyle 给 0fr、由 .kb-col.is-collapsed 负责裁掉内容，
          轨道宽度本身走 .kb__columns 的 transition（is-animated 挡住首屏那次抖动）。 -->
@@ -630,6 +718,7 @@ function coverTitle(img: BoardImage): string {
               'has-error': hasError(t),
               'is-opened': t.id === openedTaskId,
               'is-cancelled': isCancelledTodo(t),
+              'is-locate-flash': t.id === locateFlashId,
             }"
             :data-task-id="t.id"
             :aria-current="t.id === openedTaskId ? 'true' : undefined"
@@ -1060,6 +1149,8 @@ function coverTitle(img: BoardImage): string {
             v-for="t in listRows"
             :key="t.id"
             class="kb-table__row"
+            :class="{ 'is-locate-flash': t.id === locateFlashId }"
+            :data-task-id="t.id"
             tabindex="0"
             @click="emit('open-task', t)"
             @keydown.enter.prevent="emit('open-task', t)"
@@ -1208,6 +1299,30 @@ function coverTitle(img: BoardImage): string {
   min-height: 0;
   min-width: 0;
 }
+
+/* ── 定位提示行：紧凑一行，不加边框/圆角卡片 ─────────────────────── */
+.kb-locate-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  background: var(--role-active-wash);
+}
+.kb-locate-hint__btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.kb-locate-hint__btn:hover { color: var(--text-primary); }
+.kb-locate-hint__btn:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
 
 /* ── 看板列 ─────────────────────────────────────────── */
 .kb__columns {
@@ -1434,6 +1549,11 @@ function coverTitle(img: BoardImage): string {
      由阴影加深 + 1px 位移表达可点。 */
   box-shadow: var(--shadow-card-lift);
   transform: translateY(-1px);
+}
+/* 定位命中时的短暂高亮（约 0.9s 自动消退）：底色 + 柔光环，不画边框 */
+.kb-card.is-locate-flash {
+  background: var(--role-active-wash);
+  box-shadow: 0 0 0 2px var(--role-active-edge), var(--shadow-card-lift);
 }
 /* 已取消的待处理卡：整体弱化（0.72），hover / 键盘聚焦时恢复满不透明以便阅读 */
 .kb-card.is-cancelled { opacity: 0.72; }
@@ -2225,6 +2345,7 @@ function coverTitle(img: BoardImage): string {
   transition: background var(--transition-fast) var(--ease-custom);
 }
 .kb-table__row:hover { background: var(--bg-container-hover); }
+.kb-table__row.is-locate-flash { background: var(--role-active-wash); }
 .kb-table__td {
   padding: 8px 10px;
   border-bottom: 1px solid var(--border-color);

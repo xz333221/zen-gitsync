@@ -2551,6 +2551,8 @@ export default {
   '@WORKBENCH:读取编排状态失败': 'Failed to load orchestrator state',
   '@WORKBENCH:刚刚': 'Just now',
   '@WORKBENCH:昨天 {time}': 'Yesterday {time}',
+  '@WORKBENCH:任务被当前筛选隐藏': 'Task is hidden by the current filter',
+  '@WORKBENCH:清除筛选并定位': 'Clear filter and locate',
   '@WORKBENCH:搜索 {q}': 'Search {q}',
   '@WORKBENCH:清空搜索': 'Clear search',
   '@WORKBENCH:匹配 {n} / {total}': 'Matches {n} / {total}',
