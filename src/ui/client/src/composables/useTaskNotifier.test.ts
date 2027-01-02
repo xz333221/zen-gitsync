@@ -553,6 +553,35 @@ describe('useTaskNotifier 未读完成角标', () => {
   })
 })
 
+describe('useTaskNotifier hasLiveJob（通知授权入口的观察源）', () => {
+  it('任务从无到有跑起来 → true；全部结束后 → false', () => {
+    const notifier = useTaskNotifier()
+    notifier.start()
+    expect(notifier.hasLiveJob.value).toBe(false)
+    ui.emit('wb', { event: 'job:update', payload: runningJob('j1') })
+    expect(notifier.hasLiveJob.value).toBe(true)
+    ui.emit('wb', { event: 'job:update', payload: { id: 'j1', title: 't / t', status: 'running' } })
+    expect(notifier.hasLiveJob.value).toBe(true)
+    ui.emit('wb', { event: 'job:update', payload: { id: 'j1', title: 't / t', status: 'done' } })
+    expect(notifier.hasLiveJob.value).toBe(false)
+    notifier.stop()
+  })
+
+  it('多条任务只要还有一条在跑就保持 true；stop 后归 false', () => {
+    const notifier = useTaskNotifier()
+    notifier.start()
+    ui.emit('wb', { event: 'job:update', payload: runningJob('a') })
+    ui.emit('wb', { event: 'job:update', payload: runningJob('b') })
+    ui.emit('wb', { event: 'job:update', payload: { id: 'a', title: 'A / A', status: 'done' } })
+    expect(notifier.hasLiveJob.value).toBe(true)
+    ui.emit('wb', { event: 'job:update', payload: { id: 'b', title: 'B / B', status: 'cancelled' } })
+    expect(notifier.hasLiveJob.value).toBe(false)
+    ui.emit('wb', { event: 'job:update', payload: runningJob('c') })
+    notifier.stop()
+    expect(notifier.hasLiveJob.value).toBe(false)
+  })
+})
+
 describe('useTaskNotifier 订阅生命周期', () => {
   it('多个实例各订阅一次，互不影响（共享同一条 socket 连接）', () => {
     const a = useTaskNotifier()
