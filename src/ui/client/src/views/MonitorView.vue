@@ -23,8 +23,47 @@ import type { PortEntry } from '@/stores/monitorStore'
 
 const store = useMonitorStore()
 
-// 端口搜索
+// 端口搜索（同时匹配进程名 / PID / 端口 / 站点域名 / 项目名，大小写不敏感）
 const portSearch = ref('')
+
+// 仅看项目相关（2026-12-31）：端口表默认 118 行、大半是 svchost / 系统 UDP 5353 这类
+// 噪声。默认只显示「非系统进程 + 非系统服务端口 + 非 mDNS/LLMNR 这类发现类 UDP 组播」，
+// 能识别出站点的端口（site / project 由服务端从本机 nginx 配置补）无论进程是什么都留下；
+// 切到「全部」才把系统级条目放出来（纯前端过滤，不再多发一次接口请求）。
+const onlyProjectPorts = ref(true)
+
+// 系统关键进程（与 isProtectedProcess 共用同一份名单：既不可终止，也默认不展示）
+const SYSTEM_PIDS = new Set([0, 1, 4])
+const SYSTEM_PROCESS_NAMES = new Set([
+  'system', 'idle', 'registry', 'memory compression', 'secure system',
+  'smss.exe', 'csrss.exe', 'wininit.exe', 'winlogon.exe', 'services.exe',
+  'lsass.exe', 'svchost.exe', 'fontdrvhost.exe', 'dwm.exe',
+])
+// 系统服务常驻的固定端口：这些进程名可能不是 system 系（如 spoolsv.exe），
+// 但同样是"机器自带、跟项目无关"的监听，默认折叠。只收公认的系统服务端口，不收
+// 3000/8080 这类开发者常用口。
+const SYSTEM_PORTS = new Set([
+  135, 137, 138, 139, 445, 5040, 5357, 7680, 9993, // Windows RPC / SMB / WSD / 投递优化 / ZeroTier
+  1900, 3702, 5353, 5355, // SSDP / WS-Discovery / mDNS / LLMNR：发现类 UDP 组播，每个网卡每组播地址都会冒一行
+])
+
+function isSystemProcess(port: PortEntry): boolean {
+  if (SYSTEM_PIDS.has(Number(port.pid))) return true
+  const name = (port.processName || '').trim().toLowerCase()
+  if (!name) return false
+  return SYSTEM_PROCESS_NAMES.has(name) || SYSTEM_PROCESS_NAMES.has(name.replace(/\.exe$/, ''))
+}
+
+/** 是否「项目相关」：认得出站点/项目的、或占着非系统端口的监听、或服务类进程的非系统口 */
+function isProjectRelated(port: PortEntry): boolean {
+  if (port.site || port.project) return true
+  if (isSystemProcess(port)) return false
+  if (SYSTEM_PORTS.has(Number(port.localPort))) return false
+  // 未识别进程名且是高位动态端口（>= 49152）的 UDP：基本是系统/后台软件内部通信用，默认折叠
+  const name = (port.processName || '').trim().toLowerCase()
+  if (!name && String(port.protocol).toUpperCase().startsWith('UDP') && Number(port.localPort) >= 49152) return false
+  return true
+}
 
 // 端口排序：默认按端口升序
 const sortField = ref<'port' | 'pid' | 'process'>('port')
@@ -41,6 +80,10 @@ function toggleSort(field: 'port' | 'pid' | 'process') {
 
 const filteredPorts = computed<PortEntry[]>(() => {
   let list = store.ports.slice()
+  // 先按「仅看项目相关 / 全部」过滤，再做关键词搜索；搜索时仍只在当前范围里找
+  if (onlyProjectPorts.value) {
+    list = list.filter(isProjectRelated)
+  }
   const q = portSearch.value.trim().toLowerCase()
   if (q) {
     list = list.filter((p) => {
@@ -50,7 +93,9 @@ const filteredPorts = computed<PortEntry[]>(() => {
         (p.processName || '').toLowerCase().includes(q) ||
         (p.localAddress || '').toLowerCase().includes(q) ||
         (p.protocol || '').toLowerCase().includes(q) ||
-        (p.state || '').toLowerCase().includes(q)
+        (p.state || '').toLowerCase().includes(q) ||
+        (p.site || '').toLowerCase().includes(q) ||
+        (p.project || '').toLowerCase().includes(q)
       )
     })
   }
@@ -127,19 +172,10 @@ const killingPids = ref<Set<string | number>>(new Set())
 /* 系统关键进程：整表 76 行如果每行都给一颗「终止」，一半是系统进程 ——
    既是一片红噪声，也是真会把机器按死的按钮。
    只能靠 pid + 进程名判（后端 /api/monitor/ports 不返回所属账户）。
-   名单只收「杀了会导致会话崩溃/系统重启」的，不收 explorer.exe 这类可自愈的。 */
-const SYSTEM_PIDS = new Set([0, 1, 4])
-const SYSTEM_PROCESS_NAMES = new Set([
-  'system', 'idle', 'registry', 'memory compression', 'secure system',
-  'smss.exe', 'csrss.exe', 'wininit.exe', 'winlogon.exe', 'services.exe',
-  'lsass.exe', 'svchost.exe', 'fontdrvhost.exe', 'dwm.exe',
-])
-
+   名单只收「杀了会导致会话崩溃/系统重启」的，不收 explorer.exe 这类可自愈的。
+   名单与上面的 isSystemProcess 共用（默认过滤也按它折叠）。 */
 function isProtectedProcess(port: PortEntry): boolean {
-  if (SYSTEM_PIDS.has(Number(port.pid))) return true
-  const name = (port.processName || '').trim().toLowerCase()
-  if (!name) return false
-  return SYSTEM_PROCESS_NAMES.has(name) || SYSTEM_PROCESS_NAMES.has(name.replace(/\.exe$/, ''))
+  return isSystemProcess(port)
 }
 
 async function handleKill(port: PortEntry) {
@@ -417,18 +453,42 @@ onBeforeUnmount(() => {
     <!-- 端口列表 -->
     <div class="monitor-ports" v-if="store.overview">
       <div class="ports-header">
-        <span class="ports-title">{{ $t('@MONITOR:端口占用列表') }}</span>
-        <el-input
-          v-model="portSearch"
-          :placeholder="$t('@MONITOR:搜索端口 / PID / 进程名')"
-          size="small"
-          clearable
-          class="ports-search"
-        >
-          <template #prefix>
-            <el-icon><Search /></el-icon>
-          </template>
-        </el-input>
+        <span class="ports-title">
+          {{ $t('@MONITOR:端口占用列表') }}
+          <span class="ports-count" :title="onlyProjectPorts ? $t('@MONITOR:已隐藏系统占用') : ''">
+            {{ filteredPorts.length }} / {{ store.ports.length }}
+          </span>
+        </span>
+        <div class="ports-tools">
+          <!-- 仅看项目相关 / 全部（2026-12-31）：默认折叠系统级条目，纯前端过滤，不再请求接口 -->
+          <div class="ports-scope" role="group" :aria-label="$t('@MONITOR:端口显示范围')">
+            <button
+              type="button"
+              class="ports-scope__btn"
+              :class="{ 'is-active': onlyProjectPorts }"
+              :aria-pressed="onlyProjectPorts"
+              @click="onlyProjectPorts = true"
+            >{{ $t('@MONITOR:仅看项目相关') }}</button>
+            <button
+              type="button"
+              class="ports-scope__btn"
+              :class="{ 'is-active': !onlyProjectPorts }"
+              :aria-pressed="!onlyProjectPorts"
+              @click="onlyProjectPorts = false"
+            >{{ $t('@MONITOR:全部') }}</button>
+          </div>
+          <el-input
+            v-model="portSearch"
+            :placeholder="$t('@MONITOR:搜索端口 / PID / 进程名 / 站点')"
+            size="small"
+            clearable
+            class="ports-search"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+          </el-input>
+        </div>
       </div>
 
       <div class="ports-table-wrap">
@@ -466,7 +526,15 @@ onBeforeUnmount(() => {
                 </span>
               </td>
               <td class="col-pid">{{ p.pid }}</td>
-              <td class="col-process" :title="p.processName">{{ p.processName || $t('@MONITOR:未知') }}</td>
+              <!-- 进程列：认得出的端口（服务端从本机 nginx 配置补的 site / project）在进程名下方
+                   挂一行小字标出站点与项目；认不出就只显示进程名，不臆造 -->
+              <td class="col-process" :title="[p.processName, p.site, p.project].filter(Boolean).join(' · ')">
+                <span class="proc-name">{{ p.processName || $t('@MONITOR:未知') }}</span>
+                <span v-if="p.site || p.project" class="proc-site">
+                  <span v-if="p.project" class="proc-site__project">{{ p.project }}</span>
+                  <span v-if="p.site" class="proc-site__domain">{{ p.site }}</span>
+                </span>
+              </td>
               <td class="col-action">
                 <span
                   v-if="isProtectedProcess(p)"
@@ -488,7 +556,14 @@ onBeforeUnmount(() => {
             </tr>
             <tr v-if="filteredPorts.length === 0">
               <td colspan="7" class="ports-empty">
-                {{ portSearch ? $t('@MONITOR:无匹配结果') : $t('@MONITOR:暂无端口占用') }}
+                <template v-if="portSearch">{{ $t('@MONITOR:无匹配结果') }}</template>
+                <template v-else-if="onlyProjectPorts && store.ports.length > 0">
+                  {{ $t('@MONITOR:没有项目相关的端口') }}
+                  <button type="button" class="ports-empty__link" @click="onlyProjectPorts = false">
+                    {{ $t('@MONITOR:查看全部') }}
+                  </button>
+                </template>
+                <template v-else>{{ $t('@MONITOR:暂无端口占用') }}</template>
               </td>
             </tr>
           </tbody>
@@ -547,6 +622,20 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+/* 2026-12-31 a11y：工具栏里的小号 el-button（刷新 / 立即报告等）实测 24px 高 →
+   命中区纵向扩到 --hit-target-min（28px）。统一在这里兜住，不逐颗改。 */
+.toolbar-actions .el-button {
+  position: relative;
+}
+.toolbar-actions .el-button::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 
 .toolbar-label {
@@ -764,6 +853,70 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
 }
 
+.ports-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 当前显示条数 / 总条数：过滤生效时一眼看出"被折叠了多少" */
+.ports-count {
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-meta);
+}
+
+.ports-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* 范围切换：分段按钮（无描边药丸），选中档用主色浅底 + 主色字 */
+.ports-scope {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-base);
+}
+
+.ports-scope__btn {
+  position: relative;
+  min-height: var(--hit-target);
+  padding: 0 10px;
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  color: var(--text-secondary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-base);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--transition-fast) ease, color var(--transition-fast) ease;
+}
+
+.ports-scope__btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-container-hover);
+}
+
+.ports-scope__btn.is-active {
+  color: var(--color-primary-dark);
+  background: var(--tint-primary-12);
+  font-weight: 600;
+}
+
+.ports-scope__btn:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
 .ports-search {
   width: 260px;
 }
@@ -861,6 +1014,7 @@ onBeforeUnmount(() => {
    现在默认中性（meta 色、无底色），只有手真的伸过去（hover / focus）才转红；
    系统进程那一列干脆不给按钮，写一个不可点的「系统」。 */
 .kill-btn.el-button {
+  position: relative;
   height: 24px;
   min-width: 40px;
   padding: 0 6px;
@@ -869,6 +1023,16 @@ onBeforeUnmount(() => {
   background: transparent;
 }
 
+/* 2026-12-31 a11y：24px 高终止按钮 → 命中区纵向扩到 --hit-target-min（28px），视觉不变 */
+.kill-btn.el-button::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
+}
 .kill-btn.el-button:hover,
 .kill-btn.el-button:focus-visible {
   color: var(--color-danger-dark);
@@ -966,6 +1130,68 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-mid);
 }
 
+/* 空态里「查看全部」的文字链接：可点目标也按 --hit-target 给够高度 */
+.ports-empty__link {
+  position: relative;
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0;
+  font-size: inherit;
+  font-family: inherit;
+  color: var(--color-primary-dark);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ports-empty__link::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
+}
+
+.ports-empty__link:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+}
+
+/* 进程列：进程名 + 站点/项目小字（2026-12-31） */
+.col-process .proc-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.col-process .proc-site {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 1px;
+  font-size: var(--font-size-xs);
+  color: var(--text-meta);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.col-process .proc-site__project {
+  flex: 0 0 auto;
+  color: var(--color-primary-dark);
+  font-weight: 600;
+}
+
+.col-process .proc-site__domain {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ── 响应式 ─────────────────────────────────────────────────────────── */
 @media (max-width: 1200px) {
   .monitor-cards,
@@ -985,6 +1211,10 @@ onBeforeUnmount(() => {
   }
   .ports-search {
     width: 160px;
+  }
+  .ports-header {
+    flex-wrap: wrap;
+    gap: 8px;
   }
   /* 单列时磁盘卡已经很窄，用量行不再悬挂缩进，省下 42px */
   .disk-usage {

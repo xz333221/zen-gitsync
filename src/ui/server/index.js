@@ -610,7 +610,8 @@ async function startUIServer(noOpen = false, savePort = false, options = {}) {
   });
 
   // 系统监控：CPU / 内存 / 端口占用 + kill 进程
-  registerMonitorRoutes({ app });
+  // 传 configManager 是为了端口表能顺带标出「这个端口属于哪个项目」（见 utils/localSiteMap.js）
+  registerMonitorRoutes({ app, configManager });
 
   // 思维导图：.mindmap.json 文件的列/读/写/建/删/重命名
   registerMindmapRoutes({ app });

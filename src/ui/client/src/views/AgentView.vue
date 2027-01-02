@@ -1737,6 +1737,7 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
 }
 
 .agent-page-back {
+  position: relative;
   width: 24px;
   height: 24px;
   flex-shrink: 0;
@@ -1754,6 +1755,17 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   &:hover {
     background: var(--bg-hover);
     color: var(--text-secondary);
+  }
+
+  /* 2026-12-31 a11y：24px 返回按钮 → 命中区扩到 --hit-target-min（28px） */
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--hit-target));
+    height: max(100%, var(--hit-target));
+    transform: translate(-50%, -50%);
   }
 }
 
@@ -2045,6 +2057,8 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   right: -6px;
   width: 18px;
   height: 18px;
+  /* 2026-12-31 a11y：18px 移除按钮 → 命中区用 ::after 扩到 28px（视觉仍是小圆点，
+     悬在卡片右上角，外扩后会盖住卡片右上角一小块，仍点得到卡片其他部分） */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2064,5 +2078,34 @@ html[data-theme="dark"] .agent-view :deep(.acu-conv-icon--custom[title="OpenCode
   &:active {
     transform: scale(1.02);
   }
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--hit-target));
+    height: max(100%, var(--hit-target));
+    transform: translate(-50%, -50%);
+  }
+}
+
+/* 2026-12-31 a11y：会话列表行内操作（库 zen-ai-chat-ui 渲染的 23px 小按钮）用 :deep 扩命中区。
+   库的按钮带 scoped data-v 属性，样式仍可命中；只加 ::after 不改视觉。 */
+:deep(.acu-conv-action),
+:deep(.acu-conv-more),
+:deep(.acu-input-chip) {
+  position: relative;
+}
+:deep(.acu-conv-action)::after,
+:deep(.acu-conv-more)::after,
+:deep(.acu-input-chip)::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 </style>

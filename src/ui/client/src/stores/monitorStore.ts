@@ -72,6 +72,10 @@ export interface PortEntry {
   state: string
   pid: number | string
   processName: string
+  /** 2026-12-31：服务端按本机 nginx sites/*.conf 补的站点主域名（认不出就没有该字段） */
+  site?: string
+  /** 2026-12-31：站点 root 落在某个项目目录下时的项目名（认不出就没有该字段） */
+  project?: string
 }
 
 const DEFAULT_REFRESH_INTERVAL = 3000

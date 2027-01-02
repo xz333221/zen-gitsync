@@ -27,6 +27,7 @@ import os from 'os'
 import { statfs } from 'fs/promises'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
+import { getSiteMap, enrichPortsWithSites } from '../utils/localSiteMap.js'
 
 const execFileP = promisify(execFile)
 
@@ -407,7 +408,26 @@ let _portsCache = null
 let _portsCacheTime = 0
 const PORTS_CACHE_TTL_MS = 5000
 
-export function registerMonitorRoutes({ app }) {
+export function registerMonitorRoutes({ app, configManager } = {}) {
+  // 给端口条目补 site / project（2026-12-31）：站点从本机 nginx sites/*.conf 现读，
+  // 项目名按项目目录 basename 对站点的 root。只在端口路由做，**不动 listPorts 的
+  // 返回形状** —— aiContext 快照等其他调用方照旧拿到原数组。
+  // 读项目目录失败 / 没有 configManager（老调用点、单测）就只标站点不标项目。
+  async function withSites(ports) {
+    try {
+      const siteMap = await getSiteMap()
+      if (!siteMap || siteMap.size === 0) return ports
+      let dirs = []
+      if (configManager && typeof configManager.getRecentDirectories === 'function') {
+        dirs = (await configManager.getRecentDirectories().catch(() => [])) || []
+      }
+      return enrichPortsWithSites(ports, siteMap, dirs)
+    } catch (e) {
+      logger.warn(`[monitor] 补充站点信息失败: ${e?.message || e}`)
+      return ports
+    }
+  }
+
   // 系统概览：CPU + 内存 + 磁盘 + 系统信息
   app.get(
     '/api/monitor/system',
@@ -426,7 +446,7 @@ export function registerMonitorRoutes({ app }) {
       if (!all && _portsCache && (now - _portsCacheTime) < PORTS_CACHE_TTL_MS) {
         return res.json({ success: true, data: _portsCache, cached: true })
       }
-      const ports = await listPorts({ all })
+      const ports = await withSites(await listPorts({ all }))
       if (!all) {
         _portsCache = ports
         _portsCacheTime = now

@@ -2610,6 +2610,14 @@ export default {
   '@MONITOR:暂无磁盘数据': 'No disk data',
   '@MONITOR:系统进程，不可终止': 'System process, cannot be killed',
   '@MONITOR:系统': 'System',
+  // 2026-12-31 port table decluttering: hide OS-level ports by default + local site/project labels
+  '@MONITOR:仅看项目相关': 'Project-related only',
+  '@MONITOR:全部': 'All',
+  '@MONITOR:端口显示范围': 'Port scope',
+  '@MONITOR:已隐藏系统占用': 'System ports are hidden; switch to "All" to show them',
+  '@MONITOR:搜索端口 / PID / 进程名 / 站点': 'Search port / PID / process / site',
+  '@MONITOR:没有项目相关的端口': 'No project-related ports',
+  '@MONITOR:查看全部': 'Show all',
   // @MONITOR: file end
 
   // @MINDMAP: file path: views/MindmapView.vue

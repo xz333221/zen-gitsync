@@ -2609,6 +2609,14 @@ export default {
   '@MONITOR:暂无磁盘数据': '暂无磁盘数据',
   '@MONITOR:系统进程，不可终止': '系统进程，不可终止',
   '@MONITOR:系统': '系统',
+  // 2026-12-31 端口表降噪：默认折叠系统级端口 + 本机站点/项目识别
+  '@MONITOR:仅看项目相关': '仅看项目相关',
+  '@MONITOR:全部': '全部',
+  '@MONITOR:端口显示范围': '端口显示范围',
+  '@MONITOR:已隐藏系统占用': '已隐藏系统占用，切到「全部」可查看',
+  '@MONITOR:搜索端口 / PID / 进程名 / 站点': '搜索端口 / PID / 进程名 / 站点',
+  '@MONITOR:没有项目相关的端口': '没有项目相关的端口',
+  '@MONITOR:查看全部': '查看全部',
   // @MONITOR: file end
 
   // @MINDMAP: file path: views/MindmapView.vue
