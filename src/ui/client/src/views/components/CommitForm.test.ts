@@ -1,6 +1,8 @@
 // CommitForm.vue 单元测试。
 // 覆盖:AI generate(成功 + 5 个错误码)、handleEnterKey 早退分支、模板填字段、watcher pendingMergeMessage。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { nextTick } from 'vue'
+import { flushPromises } from '@vue/test-utils'
 
 // 全屏遮罩的调用要能在测试里断言 —— mock 工厂在 import 期就执行，
 // 直接引用普通 const 会撞 TDZ，所以走 vi.hoisted
@@ -51,6 +53,96 @@ function mountCommitForm() {
   return _lastWrapper
 }
 
+// ========== 真实联动链（GitActionButtons → QuickActionsDropdown → QuickPushButton） ==========
+// 回车快捷键必须走真实按钮引擎的 canTriggerQuickPush，不能用基坑 stub 测。
+const tooltipStub = {
+  props: ['content'],
+  template: '<div class="tt" :data-content="content"><slot /></div>',
+}
+const progressStub = {
+  template: '<div class="progress-stub" />',
+  methods: { reset() {}, setPulling() {}, handleProgress() {} },
+}
+const dropdownStub: any = {
+  emits: ['command'],
+  provide() {
+    return { __ddEmit: (cmd: unknown) => this.$emit('command', cmd) }
+  },
+  template: '<div class="dd-stub"><slot /><div class="dd-menu-stub"><slot name="dropdown" /></div></div>',
+}
+const dropdownMenuStub = { template: '<div class="ddm-stub"><slot /></div>' }
+const dropdownItemStub: any = {
+  props: { disabled: Boolean, command: [String, Number, Object] },
+  inject: ['__ddEmit'],
+  emits: ['click'],
+  methods: {
+    onClick(this: any) {
+      if (this.disabled) return
+      this.$emit('click')
+      this.__ddEmit(this.command)
+    },
+  },
+  template: '<div class="ddi-stub" :data-disabled="disabled" @click="onClick"><slot /></div>',
+}
+
+async function mountCommitFormReal() {
+  if (_lastWrapper) { try { _lastWrapper.unmount() } catch {} }
+  _lastWrapper = mountWithSetup(CommitForm, {
+    global: { stubs: {
+      TemplateManager: true,
+      GitCommandPreview: true,
+      GlobalLoading: true,
+      SuccessModal: true,
+      IconButton: true,
+      ElTooltip: tooltipStub,
+      PushProgressModal: progressStub,
+      ElDropdown: dropdownStub,
+      ElDropdownMenu: dropdownMenuStub,
+      ElDropdownItem: dropdownItemStub,
+      QuickCommitButton: true,
+      StageButton: true,
+      CommitButton: true,
+      PushButton: true,
+      AiQuickPushButton: true,
+    } },
+  })
+  // 等引擎 ref 绑定后的父级重渲染（canTriggerQuickPush 才不是初始兜底值）
+  await nextTick()
+  await nextTick()
+  return _lastWrapper
+}
+
+function pressEnter(
+  target: Element,
+  opts: {
+    shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean;
+    isComposing?: boolean; keyCode?: number; repeat?: boolean; key?: string
+  } = {}
+) {
+  const { isComposing, keyCode, key = 'Enter', ...rest } = opts
+  const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...rest })
+  if (keyCode !== undefined) Object.defineProperty(ev, 'keyCode', { value: keyCode })
+  if (isComposing !== undefined) Object.defineProperty(ev, 'isComposing', { value: isComposing })
+  target.dispatchEvent(ev)
+  return ev
+}
+
+async function mountEnterForm(setup?: () => void) {
+  mockConfigStore.isStandardCommit = false
+  mockConfigStore.autoQuickPushOnEnter = true
+  setup?.()
+  const w = await mountCommitFormReal()
+  const vm: any = w.vm
+  vm.commitMessage = 'feat: x'
+  // 等 props.hasUserCommitMessage 传到 QuickPushButton
+  await nextTick()
+  return w
+}
+
+function commitInput(w: any) {
+  return w.find('textarea').exists() ? w.find('textarea') : w.find('input')
+}
+
 describe('CommitForm.vue', () => {
   beforeEach(() => {
     mockGitStore.isGitRepo = true
@@ -62,7 +154,19 @@ describe('CommitForm.vue', () => {
     mockGitStore.isPushing = false
     mockGitStore.isAddingFiles = false
     mockGitStore.hasUpstream = true
+    mockGitStore.branchAhead = 0
+    mockGitStore.selectedUnstagedPaths = []
     mockGitStore.pendingMergeMessage = ''
+    mockGitStore.addAndCommit = vi.fn().mockResolvedValue(true)
+    mockGitStore.addCommitAndPush = vi.fn().mockResolvedValue(true)
+    mockGitStore.stageSelectedAndCommit = vi.fn().mockResolvedValue(true)
+    mockGitStore.stageSelectedAndCommitAndPush = vi.fn().mockResolvedValue(true)
+    mockGitStore.pushToRemoteWithProgress = vi.fn().mockResolvedValue(true)
+    mockGitStore.gitPull = vi.fn().mockResolvedValue({ success: true })
+    mockGitStore.fetchStatus = vi.fn().mockResolvedValue(undefined)
+    mockGitStore.getBranchStatus = vi.fn().mockResolvedValue(undefined)
+    mockConfigStore.lockedFiles = []
+    mockConfigStore.pullBeforePush = false
     mockConfigStore.isStandardCommit = true
     mockConfigStore.skipHooks = false
     mockConfigStore.descriptionTemplates = []
@@ -181,35 +285,139 @@ describe('CommitForm.vue', () => {
     expect(vm.commitMessage).toBe('feat: x')
   })
 
-  // ========== handleEnterKey 早退分支 ==========
+  // ========== handleEnterKey：与点击共用执行前检查 ==========
 
-  test('CF-12: handleEnterKey 空 commitMessage → 不调 triggerQuickPush', async () => {
-    mockConfigStore.autoQuickPushOnEnter = true
-    const w = mountCommitForm()
-    const vm: any = w.vm
-    vm.commitMessage = ''
-    await vm.handleEnterKey({ shiftKey: false } as KeyboardEvent)
-    // 不抛错 + gitActionButtonsRef 是 null,无调用
-    expect(true).toBe(true)
+  test('CF-12: 选择模式已选 0 个 → Enter 不触发任何提交/推送（禁止回退全量）', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set()
+    mockGitStore.selectedUnstagedPaths = []
+    const w = await mountEnterForm()
+    expect(w.find('.one-push-button').attributes('disabled')).toBeDefined()
+    const input = commitInput(w)
+    expect(input.exists()).toBe(true)
+    pressEnter(input.element)
+    await flushPromises()
+    expect(mockGitStore.stageSelectedAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.addCommitAndPush).not.toHaveBeenCalled()
+    expect(mockGitStore.stageSelectedAndCommitAndPush).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
   })
 
-  test('CF-13: handleEnterKey hasUpstream=false → 不调 triggerQuickPush', async () => {
-    mockGitStore.hasUpstream = false
-    mockConfigStore.autoQuickPushOnEnter = true
-    const w = mountCommitForm()
-    const vm: any = w.vm
-    vm.commitMessage = 'test'
-    await vm.handleEnterKey({ shiftKey: false } as KeyboardEvent)
-    expect(true).toBe(true)
+  test('CF-13: 选择模式所选文件全被锁定 → Enter 同样停在按钮层，不回退全量', async () => {
+    mockGitStore.fileList = [{ path: 'locked.ts', type: 'modified' }]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set(['locked.ts'])
+    mockGitStore.selectedUnstagedPaths = []
+    const w = await mountEnterForm()
+    expect(w.find('.one-push-button').attributes('disabled')).toBeDefined()
+    pressEnter(commitInput(w).element)
+    await flushPromises()
+    expect(mockGitStore.stageSelectedAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.addCommitAndPush).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
   })
 
-  test('CF-14: handleEnterKey Shift+Enter → skip auto-push', async () => {
-    mockConfigStore.autoQuickPushOnEnter = true
-    const w = mountCommitForm()
-    const vm: any = w.vm
-    vm.commitMessage = 'test'
-    await vm.handleEnterKey({ shiftKey: true } as KeyboardEvent)
-    expect(true).toBe(true)
+  test('CF-14: 选择模式有可暂存勾选 → Enter 只走暂存所选并提交，不碰全量提交', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    mockGitStore.isSelectionMode = true
+    mockGitStore.selectedFiles = new Set(['a.ts'])
+    mockGitStore.selectedUnstagedPaths = ['a.ts']
+    const w = await mountEnterForm()
+    expect(w.find('.one-push-button').attributes('disabled')).toBeUndefined()
+    pressEnter(commitInput(w).element)
+    await flushPromises()
+    expect(mockGitStore.stageSelectedAndCommit).toHaveBeenCalledTimes(1)
+    expect(mockGitStore.stageSelectedAndCommit).toHaveBeenCalledWith('feat: x', false)
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.addCommitAndPush).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([
+    ['isComposing=true', { isComposing: true }],
+    ['keyCode=229', { keyCode: 229 }],
+  ])('CF-31: 输入法组字中（%s）按 Enter → 不触发', async (_label, opts) => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    const w = await mountEnterForm()
+    pressEnter(commitInput(w).element, opts)
+    await flushPromises()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
+  })
+
+  test('CF-32: 普通模式按 Enter → 触发一次全量暂存提交 + 推送', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    const w = await mountEnterForm()
+    const ev = pressEnter(commitInput(w).element)
+    await flushPromises()
+    expect(ev.defaultPrevented).toBe(true)
+    expect(mockGitStore.addAndCommit).toHaveBeenCalledTimes(1)
+    expect(mockGitStore.addAndCommit).toHaveBeenCalledWith('feat: x', false)
+    expect(mockGitStore.stageSelectedAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.addCommitAndPush).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).toHaveBeenCalledTimes(1)
+  })
+
+  test('CF-33: Shift+Enter → 不触发（保留换行）', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    const w = await mountEnterForm()
+    pressEnter(commitInput(w).element, { shiftKey: true })
+    await flushPromises()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
+  })
+
+  test('CF-34: 长按重复（repeat）→ 不重复触发', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    const w = await mountEnterForm()
+    pressEnter(commitInput(w).element, { repeat: true })
+    await flushPromises()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    ['isAddingFiles', 'isAddingFiles'],
+    ['isCommiting', 'isCommiting'],
+    ['isPushing', 'isPushing'],
+  ])('CF-35: 操作进行中（%s）按 Enter → 不触发', async (_label, flag) => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    const w = await mountEnterForm(() => { mockGitStore[flag] = true })
+    pressEnter(commitInput(w).element)
+    await flushPromises()
+    expect(mockGitStore.addAndCommit).not.toHaveBeenCalled()
+    expect(mockGitStore.pushToRemoteWithProgress).not.toHaveBeenCalled()
+  })
+
+  test('CF-36: Ctrl+Enter 作为额外显式快捷键 → 触发一次', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    const w = await mountEnterForm()
+    const ev = pressEnter(commitInput(w).element, { ctrlKey: true })
+    await flushPromises()
+    expect(ev.defaultPrevented).toBe(true)
+    expect(mockGitStore.addAndCommit).toHaveBeenCalledTimes(1)
+    expect(mockGitStore.addAndCommit).toHaveBeenCalledWith('feat: x', false)
+    expect(mockGitStore.pushToRemoteWithProgress).toHaveBeenCalledTimes(1)
+  })
+
+  test('CF-37: Enter 与点击走同一套前置检查（普通模式结果一致）', async () => {
+    mockGitStore.fileList = [{ path: 'a.ts', type: 'modified' }]
+    const w = await mountEnterForm()
+    // 点击真实按钮引擎
+    await w.find('.one-push-button').trigger('click')
+    await flushPromises()
+    expect(mockGitStore.addAndCommit).toHaveBeenCalledTimes(1)
+    expect(mockGitStore.pushToRemoteWithProgress).toHaveBeenCalledTimes(1)
+    // 推送成功后表单字段被清空，重新填入再按 Enter（次数累加）
+    ;(w.vm as any).commitMessage = 'feat: x'
+    await nextTick()
+    pressEnter(commitInput(w).element)
+    await flushPromises()
+    expect(mockGitStore.addAndCommit).toHaveBeenCalledTimes(2)
+    expect(mockGitStore.pushToRemoteWithProgress).toHaveBeenCalledTimes(2)
   })
 
   // ========== watcher ==========
