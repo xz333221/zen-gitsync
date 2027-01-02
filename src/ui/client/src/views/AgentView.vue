@@ -35,6 +35,7 @@ import { useGitStore } from '@/stores/gitStore'
 import { useWorkspaceFocusStore } from '@/stores/workspaceFocus'
 import { useChatModelOverrideStore } from '@/stores/chatModelOverride'
 import { useToolsStore } from '@/stores/toolsStore'
+import { useAgentActivityStore } from '@/stores/agentActivity'
 import { useAgentChat, AGENT_UPLOAD_ACCEPT } from '@/composables/useAgentChat'
 import { useSessionDrafts } from '@/composables/useSessionDrafts'
 import {
@@ -727,8 +728,23 @@ const sourceFilterOptions = computed(() =>
   SESSION_SOURCE_OPTIONS.map(o => ({ value: o.value, label: $t(o.labelKey) }))
 )
 const sourceFilteredSessions = computed(() => filterSessionsBySource(sessions.value, sessionSourceFilter.value))
+// 「只看生成中」：由左栏「生成中」按钮或点 ActivityBar 上的角标数字打开（复审 A5）；
+// 与服务端 isGenerating 或本窗口正在流式任一命中即可，与会话列表「正在生成中」文案同口径。
+const onlyRunningFilter = ref(false)
+const agentActivityStore = useAgentActivityStore()
+const visibleSessions = computed(() =>
+  onlyRunningFilter.value
+    ? sourceFilteredSessions.value.filter(s => s.isGenerating || isSessionGenerating(s.sessionId))
+    : sourceFilteredSessions.value
+)
+watch(() => agentActivityStore.runningFilterRequests, () => {
+  onlyRunningFilter.value = true
+  sessionSourceFilter.value = 'all'
+  activeTab.value = 'chat'
+  setConvListCollapsed(false)
+})
 const conversationItems = computed(() =>
-  buildConversationItems(sourceFilteredSessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value, peerAvatars, localAgentAvatar.value)
+  buildConversationItems(visibleSessions.value, isSessionGenerating, sessionSearch.value, fileSpaces.value, peerAvatars, localAgentAvatar.value)
 )
 const conversationLabels = agentConversationLabels()
 
@@ -1390,6 +1406,14 @@ defineExpose({
         :aria-pressed="sessionSourceFilter === opt.value"
         @click="sessionSourceFilter = opt.value"
       >{{ opt.label }}</button>
+      <button
+        type="button"
+        class="agent-source-filter__btn"
+        :class="{ active: onlyRunningFilter }"
+        :aria-pressed="onlyRunningFilter"
+        :title="$t('@AGENT:只显示正在生成的会话')"
+        @click="onlyRunningFilter = !onlyRunningFilter"
+      >{{ $t('@AGENT:生成中') }}</button>
     </div>
     <!-- 会话列表：UI 与交互都在组件库的 ConversationList 里（含收起 / 展开）。
          搜索框的正文检索靠冒泡到上面 aside 的 @input —— 见 onConversationSearchInput -->
@@ -1495,6 +1519,14 @@ defineExpose({
                 :aria-pressed="sessionSourceFilter === opt.value"
                 @click="sessionSourceFilter = opt.value"
               >{{ opt.label }}</button>
+              <button
+                type="button"
+                class="agent-source-filter__btn"
+                :class="{ active: onlyRunningFilter }"
+                :aria-pressed="onlyRunningFilter"
+                :title="$t('@AGENT:只显示正在生成的会话')"
+                @click="onlyRunningFilter = !onlyRunningFilter"
+              >{{ $t('@AGENT:生成中') }}</button>
             </div>
             <ConversationList
               class="agent-conversations"

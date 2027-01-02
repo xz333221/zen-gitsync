@@ -697,7 +697,14 @@ export function useAgentChat() {
 
   // 当前激活的会话 key
   const currentSessionId = ref<string | null>(null)
-  const sessionLoading = ref(false)
+  // 详情加载中标记按会话记（键 = sessionId）：A 的详情慢、B 已加载完时，互不影响；
+  // B 加载很慢时点回正在生成的 A，A 不在加载中 → 立即露出对话与输入框（复审 A3）。
+  const sessionLoadingById = reactive<Record<string, boolean>>({})
+  const sessionLoading = computed(() =>
+    currentSessionId.value ? Boolean(sessionLoadingById[currentSessionId.value]) : false
+  )
+  /** 同一 sessionId 多次 loadSession 时的请求序号，丢弃旧请求晚到的响应 */
+  const sessionDetailLoadSeq = new Map<string, number>()
 
   // 会话列表请求计数（防止乱序响应覆盖）；各会话 SSE 用 run.nonce 各自独立
   let sessionsRequestNonce = 0
@@ -936,18 +943,24 @@ export function useAgentChat() {
    * 界面拿它出两处可见提示：对话区一条常驻提示条 + 底部模型片 / footer 显示实际在用的模型
    * （2026-12-30 用户报：只在右下角弹一下就消失的 ElMessage 根本看不出模型被换了）。
    */
-  const modelSwitchNotice = ref<ModelSwitchNotice | null>(null)
+  const DRAFT_NOTICE_KEY = '__draft__'
+  const modelSwitchNoticeByKey = reactive<Record<string, ModelSwitchNotice | null>>({})
+  const engineModelByKey = reactive<Record<string, string>>({})
+  const currentNoticeKey = computed(() => currentSessionId.value || DRAFT_NOTICE_KEY)
+  // 对外仍是「可读写 ref 形状」的 computed（AgentView 里 `modelSwitchNotice = null` 关闭提示照旧可用），
+  // 但读写都落在**当前会话**那一格：后台 A 的自动换模型只写 A 的格子，前台 B 的提示条纹丝不动（复审 A3）。
+  const modelSwitchNotice = computed<ModelSwitchNotice | null>({
+    get: () => modelSwitchNoticeByKey[currentNoticeKey.value] ?? null,
+    set: (v) => { modelSwitchNoticeByKey[currentNoticeKey.value] = v }
+  })
 
-  /** 当前会话落盘的外部引擎模型（hub 模型名）；新会话 / g ai 会话为空串 */
-  const currentEngineModel = ref('')
-  watch(
-    () => {
-      const meta = sessions.value.find(s => s.sessionId === currentSessionId.value)
-      return meta?.engineModel || ''
-    },
-    (v) => { if (v) currentEngineModel.value = v },
-    { immediate: true }
-  )
+  /** 当前会话落盘的外部引擎模型（hub 模型名）；新会话 / g ai 会话为空串（按当前会话派生，切走不残留） */
+  const currentEngineModel = computed<string>(() => {
+    const id = currentSessionId.value
+    if (!id) return ''
+    const meta = sessions.value.find(s => s.sessionId === id)
+    return meta?.engineModel || engineModelByKey[id] || ''
+  })
 
   /**
    * 引擎是否已被锁死（不能在当前会话里改）。
@@ -1193,6 +1206,7 @@ export function useAgentChat() {
     const isHub = isHubRole()
     const cwd = configStore.currentDirectory || ''
     if (!isHub && !cwd) {
+      agentActivity.setServerBusy(`inst-${instanceId}`, [])
       sessions.value = []
       sessionsLoading.value = false
       // 没有当前项目就没有列表，检索态也得跟着作废（否则会停在「检索中」的骨架上）
@@ -1221,6 +1235,7 @@ export function useAgentChat() {
       }
       const server = Array.isArray(res.sessions) ? res.sessions : []
       sessions.value = mergeGeneratingSessions(server)
+      agentActivity.setServerBusy(`inst-${instanceId}`, server.filter((s: any) => s?.isGenerating).map((s: any) => s.sessionId))
       restorePinnedSessions()
       refreshSessionSearchAfterListLoad()
     } catch (err: any) {
@@ -1455,6 +1470,9 @@ export function useAgentChat() {
     pendingPersistIds.delete(sessionId)
     pinnedSessions.delete(sessionId)
     runs.delete(sessionId)
+    delete modelSwitchNoticeByKey[sessionId]
+    delete engineModelByKey[sessionId]
+    delete sessionLoadingById[sessionId]
     sessions.value = sessions.value.filter(s => s.sessionId !== sessionId)
     if (currentSessionId.value === sessionId) currentSessionId.value = null
   }
@@ -1464,16 +1482,20 @@ export function useAgentChat() {
     // 该会话正在后台流式：直接挂载它的实时缓冲，别用磁盘(尚未落盘)内容覆盖
     const existing = runs.get(sessionId)
     if (existing?.isStreaming) {
+      delete sessionLoadingById[sessionId]
       currentSessionId.value = sessionId
       return
     }
-    sessionLoading.value = true
+    const loadSeq = (sessionDetailLoadSeq.get(sessionId) || 0) + 1
+    sessionDetailLoadSeq.set(sessionId, loadSeq)
+    sessionLoadingById[sessionId] = true
     currentSessionId.value = sessionId
-    // 切到另一条会话：上一条会话的「模型已自动切换」提示不该带过来
-    modelSwitchNotice.value = null
+    // 模型切换提示按会话各自保存：切到 B 只显示 B 的，切回 A 仍是 A 的，互不串台。
     try {
       const resp = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}`)
       const res = await resp.json()
+      // 这条会话后来又被发起了更新的加载 → 本次旧响应直接丢弃，不碰任何状态
+      if (sessionDetailLoadSeq.get(sessionId) !== loadSeq) return
       if (!res.success) {
         // 404 = 这条只活在左栏。典型成因：新会话第一轮还没跑完后端就重启了 ——
         // 旧版写盘只发生在轮次结束，文件从没生成，而前端"点过停止"会把它记进
@@ -1486,7 +1508,11 @@ export function useAgentChat() {
       }
       const run = ensureRun(sessionId)
       run.sessionId = sessionId
-      run.messages = convertSessionToMessages(res.session, { mergeTimeline: configStore.aiMergeTurnTimeline })
+      // 等待响应期间本会话已经在本地开跑了（比如点了立即发送/队列接棒）→ 绝不用磁盘旧快照
+      // 盖掉正在流式的缓冲，只补充标题与模型信息（复审 A3「已在本地生成的会话应立即恢复」）。
+      if (!run.isStreaming) {
+        run.messages = convertSessionToMessages(res.session, { mergeTimeline: configStore.aiMergeTurnTimeline })
+      }
       if (res.session?.title) run.title = res.session.title
       // 服务端可能是刚被另一个入口改了 fileSpace：以详情为准同步列表项
       if (typeof res.session?.fileSpace === 'string') {
@@ -1494,7 +1520,7 @@ export function useAgentChat() {
         if (meta) meta.fileSpace = res.session.fileSpace
       }
       if (typeof res.session?.engineModel === 'string') {
-        currentEngineModel.value = res.session.engineModel
+        engineModelByKey[sessionId] = res.session.engineModel
         const meta = sessions.value.find(s => s.sessionId === sessionId)
         if (meta) meta.engineModel = res.session.engineModel
       }
@@ -1503,9 +1529,14 @@ export function useAgentChat() {
       // 服务端列表里没有这条（跨项目 / 列表还没刷新）→ 补进左栏，别出现"打开了却不在列表里"
       rememberOpenedSession(res.session)
     } catch (err: any) {
+      if (sessionDetailLoadSeq.get(sessionId) !== loadSeq) return
       ElMessage.error($t('@AGENT:加载会话失败') + ': ' + (err?.message || err))
     } finally {
-      sessionLoading.value = false
+      // 只清本 sessionId 的加载标记：晚回来的 A 响应不会把还在加载的 B 标成「已加载完」，
+      // 也不会去动当前前台会话的 loading（复审 A3）。
+      if (sessionDetailLoadSeq.get(sessionId) === loadSeq) {
+        delete sessionLoadingById[sessionId]
+      }
     }
   }
 
@@ -1532,6 +1563,9 @@ export function useAgentChat() {
         try { run.abortController.abort() } catch {}
       }
       runs.delete(sessionId)
+      delete modelSwitchNoticeByKey[sessionId]
+      delete engineModelByKey[sessionId]
+      delete sessionLoadingById[sessionId]
       sessions.value = sessions.value.filter(s => s.sessionId !== sessionId)
       // 补进列表的那条也要一起忘掉，否则下一次刷新（定时任务跑完就会触发一次）把它又接回来
       pinnedSessions.delete(sessionId)
@@ -1574,8 +1608,7 @@ export function useAgentChat() {
   function newSession() {
     currentSessionId.value = null
     draftFileSpace.value = ''
-    currentEngineModel.value = ''
-    modelSwitchNotice.value = null
+    modelSwitchNoticeByKey[DRAFT_NOTICE_KEY] = null
   }
 
   // ── 发送消息（SSE 流式，按会话隔离，可后台并行） ────────
@@ -1662,6 +1695,7 @@ export function useAgentChat() {
     run.abortController = new AbortController()
     const myController = run.abortController
     run.pendingQuestion = null
+    agentActivity.setAwaitingAnswer(run.sessionId || run.key, false)
     run.answeringQuestion = false
 
     // 乐观推入 user 消息（图片显示缩略图，非图片显示文件名 chip）
@@ -1719,7 +1753,7 @@ export function useAgentChat() {
     // 令牌 = 实例 + 目标会话 + 本会话第几轮：三者都带上才不会与另一实例 / 另一轮撞号；
     // runStream 的 finally 里销号，重复销号幂等，被下一轮顶掉时也只减自己那一个。
     const turnToken = `${instanceId}:${runKey}:${myNonce}`
-    agentActivity.begin(turnToken)
+    agentActivity.begin(turnToken, run.sessionId || run.key)
 
     await runStream(run, myNonce, myController, assistantMsg, turnToken, {
       sessionId: run.sessionId || '',
@@ -1854,6 +1888,7 @@ export function useAgentChat() {
               if (evt.sessionId) {
                 const realId = String(evt.sessionId)
                 streamSessionId = realId
+                agentActivity.bindSession(turnToken, realId)
                 // 新会话：把 run 从本地临时 key 迁移到服务端真实 sessionId，
                 // 这样后台继续跑的同时左栏/切换都能按真实 id 找到它
                 if (run.sessionId !== realId) {
@@ -1941,7 +1976,8 @@ export function useAgentChat() {
                 toModel: String(evt.toModel || ''),
                 reason: String(evt.reason || '').slice(0, 240)
               }
-              modelSwitchNotice.value = notice
+              // 写进**这条流所属会话**的格子：后台会话 A 触发自动换模型时，前台 B 的提示条不变（复审 A3）
+              modelSwitchNoticeByKey[run.sessionId || run.key] = notice
               ElMessage.warning($t('@AGENT:模型 {from} 调用失败，已自动切换到 {to}', {
                 from: notice.from,
                 to: notice.to
@@ -2072,6 +2108,7 @@ export function useAgentChat() {
                 // 后台进程还活着 → 不是 done。绿勾会让人以为 dev server 已经跑完了
                 tc.status = evt.status === 'background' ? 'background' : 'done'
                 if (tc.name === 'ask_user') run.pendingQuestion = null
+ agentActivity.setAwaitingAnswer(run.sessionId || run.key, false)
               }
               // 后台任务刚结束(自己退出 / 被 kill)：把对应那张"运行中"的卡收尾。
               // 靠结果里的 bg_N 匹配 —— run_command 的结果里写着 id，标识够用且不用扩协议。
@@ -2093,6 +2130,7 @@ export function useAgentChat() {
               }
               // 响一声：这一轮挂起等回答，用户可能正看着别的窗口
               // （后台会话的问题同样要响 —— "它问话了"这件事与会话在不在前台无关）
+              agentActivity.setAwaitingAnswer(run.sessionId || run.key, true)
               announceAgentQuestion()
               break
 
@@ -2201,6 +2239,7 @@ export function useAgentChat() {
       if (myNonce === run.nonce) {
         run.isStreaming = false
         run.pendingQuestion = null
+        agentActivity.setAwaitingAnswer(run.sessionId || run.key, false)
         run.answeringQuestion = false
         run.abortController = null
         // 提示音 / 系统通知 / toast 的分流见 utils/agentTurnNotify。
@@ -2321,13 +2360,14 @@ export function useAgentChat() {
     run.abortController = new AbortController()
     const myController = run.abortController
     run.pendingQuestion = null
+    agentActivity.setAwaitingAnswer(run.sessionId || run.key, false)
     run.answeringQuestion = false
     run.isStreaming = true
     // 续跑同样从请求发出时起算静默（与 sendMessage 同一条口径）
     run.lastEventAt = Date.now()
 
     const turnToken = `${instanceId}:${run.key}:${myNonce}`
-    agentActivity.begin(turnToken)
+    agentActivity.begin(turnToken, run.sessionId || run.key)
     await runStream(run, myNonce, myController, target, turnToken, {
       sessionId: run.sessionId || '',
       // 服务端看到 resume 就不再压 user 消息，直接接着现有尾巴跑
@@ -2375,6 +2415,7 @@ export function useAgentChat() {
       // 面板让位：留档由库从消息流里的 ask_user 工具调用还原（问题在 arguments、
       // 答案在 result），那块跟着对话滚；宿主这一侧不留状态
       run.pendingQuestion = null
+      agentActivity.setAwaitingAnswer(run.sessionId || run.key, false)
       return true
     } catch (err: any) {
       ElMessage.error(err?.message || $t('@AGENT:回答提交失败'))

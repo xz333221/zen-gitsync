@@ -1927,6 +1927,148 @@ describe('复审回归：队列暂停与归属隔离（A1/A2）、删除保留�
   })
 })
 
+describe('复审回归 A3：模型提示与加载状态按会话隔离', () => {
+  let chatStreams: SseStream[]
+  let holdA = false
+  let holdB = false
+  let releaseA: (() => void) | null = null
+  let releaseB: (() => void) | null = null
+
+  beforeEach(() => {
+    chatStreams = []
+    holdA = false
+    holdB = false
+    releaseA = null
+    releaseB = null
+    notice.calls = []
+    setActivePinia(createPinia())
+    const store = useConfigStore()
+    store.setCurrentDirectory('C:/proj')
+    vi.stubGlobal('FileReader', FakeFileReader)
+
+    const metaA = { ...sessionMeta('A', '会话 A'), engineModel: '' }
+    const metaB = { ...sessionMeta('B', '会话 B'), engineModel: 'model-b' }
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.startsWith('/api/agent/sessions?')) {
+        return json({ success: true, sessions: [metaA, metaB] })
+      }
+      if (url === '/api/agent/sessions/A') {
+        if (holdA) await new Promise<void>(res => { releaseA = res })
+        return json({ success: true, session: { ...metaA, engineModel: 'model-a', version: 1, messages: [] } })
+      }
+      if (url === '/api/agent/sessions/B') {
+        if (holdB) await new Promise<void>(res => { releaseB = res })
+        return json({ success: true, session: { ...metaB, engineModel: 'model-b', version: 1, messages: [] } })
+      }
+      if (url === '/api/agent/chat') {
+        const s = makeSseStream()
+        chatStreams.push(s)
+        return new Response(s.stream as unknown as BodyInit, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        })
+      }
+      return json({ success: true })
+    }))
+  })
+
+  test('延迟的 A 详情晚于 B 返回：当前选中仍是 B，模型仍是 B 的 model-b，不被 A 的 model-a 覆盖', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    holdA = true
+    const loadA = chat.loadSession('A')
+    await flush()
+    expect(chat.sessionLoading.value).toBe(true)
+
+    // 切到 B 并先完成 B 的加载
+    await chat.loadSession('B')
+    expect(chat.currentSessionId.value).toBe('B')
+    expect(chat.sessionLoading.value).toBe(false)
+    expect(chat.currentEngineModel.value).toBe('model-b')
+
+    // A 的慢响应这才回来：不得改前台 B 的模型，也不得再动 B 的 loading
+    holdA = false
+    releaseA?.()
+    await loadA
+    await flush()
+
+    expect(chat.currentSessionId.value).toBe('B')
+    expect(chat.currentEngineModel.value).toBe('model-b')
+    expect(chat.sessionLoading.value).toBe(false)
+  })
+
+  test('后台会话 A 发出 model_switched：前台 B 的提示条不被写入；切回 A 能看到 A 自己的提示', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const p = chat.sendMessage('跑 A')
+    await flush()
+    const stream = chatStreams[0]
+    stream.send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    stream.send({ type: 'content', delta: 'working' })
+    await flush()
+
+    // A 还在后台流式时切到 B
+    await chat.loadSession('B')
+    stream.send({ type: 'model_switched', from: '主模型', to: '备用模型', fromModel: 'm1', toModel: 'm2', reason: '429' })
+    await flush()
+    await flush()
+
+    expect(chat.currentSessionId.value).toBe('B')
+    expect(chat.modelSwitchNotice.value).toBe(null)
+    // 底部当前引擎模型也不显示 A 换过去的外部模型
+    expect(chat.currentEngineModel.value).toBe('model-b')
+
+    // 切回 A：A 自己的切换提示还在
+    await chat.loadSession('A')
+    expect(chat.modelSwitchNotice.value?.to).toBe('备用模型')
+
+    stream.send({ type: 'done', content: 'done' })
+    stream.close()
+    await p
+  })
+
+  test('B 加载很慢时切回正在生成的 A：立即挂载 A 的实时缓冲，加载页不再遮挡', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const p = chat.sendMessage('A 正在生成')
+    await flush()
+    const stream = chatStreams[0]
+    stream.send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    stream.send({ type: 'content', delta: 'A 的内容' })
+    await flush()
+
+    // 切去 B（挂起详情请求）→ sessionLoading 在 B 下为真
+    holdB = true
+    const loadB = chat.loadSession('B')
+    await flush()
+    expect(chat.currentSessionId.value).toBe('B')
+    expect(chat.sessionLoading.value).toBe(true)
+
+    // 立即点回正在生成的 A：A 在本地有实时缓冲，不应进入加载态
+    await chat.loadSession('A')
+    expect(chat.currentSessionId.value).toBe('A')
+    expect(chat.sessionLoading.value).toBe(false)
+    expect(chat.messages.value.some(m => m.content.includes('A 的内容'))).toBe(true)
+
+    // B 的请求最后才结束：不得把 A 的 loading 打开或把缓冲换掉
+    releaseB?.()
+    await loadB
+    await flush()
+    expect(chat.currentSessionId.value).toBe('A')
+    expect(chat.sessionLoading.value).toBe(false)
+    expect(chat.messages.value.some(m => m.content.includes('A 的内容'))).toBe(true)
+
+    stream.send({ type: 'done', content: '完成' })
+    stream.close()
+    await p
+  })
+})
+
 // ── displayMessages：正文本机图片改写（2026-10-12）───────────────────────
 //
 // 模型"展示一张图"最自然的写法是在正文里贴一条本机路径（`![说明](c:\ws\a.png)`），

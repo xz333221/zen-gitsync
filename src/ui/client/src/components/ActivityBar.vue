@@ -122,7 +122,31 @@ const editorDirtyBadge = computed(() => {
   return n > 99 ? '99+' : String(n)
 })
 
-const agentRunningBadge = computed(() => (agentStatus.runningCount > 99 ? '99+' : String(agentStatus.runningCount)))
+// 角标数字 = 本地生成中会话 ∪ 服务端报告生成中会话的去重并集（与左栏「正在生成中」条数一致，复审 A5）；
+// 不再只数本窗口令牌，避免「本窗口 1 条 + 后台 1 条 → 角标只显示 1」。
+const agentRunningBadge = computed(() => (
+  agentStatus.mergedRunningCount > 99 ? '99+' : String(agentStatus.mergedRunningCount)
+))
+const agentRunningBreakdownText = computed(() => $t('@ACTBAR:{n} 个会话生成中（本窗口 {local} 个，后台 {bg} 个）', {
+  n: agentStatus.runningBreakdown.total,
+  local: agentStatus.runningBreakdown.local,
+  bg: agentStatus.runningBreakdown.background
+}))
+const agentAwaitingText = computed(() => $t('@ACTBAR:{m} 个会话等待回答', { m: agentStatus.awaitingCount }))
+const agentRunningTooltip = computed(() => {
+  const parts: string[] = []
+  if (agentStatus.mergedHasRunning) parts.push(agentRunningBreakdownText.value)
+  if (agentStatus.awaitingCount > 0) parts.push(agentAwaitingText.value)
+  if (parts.length) return `${$t('@ACTBAR:智能体')} · ${parts.join('；')}`
+  return $t('@ACTBAR:智能体')
+})
+const agentButtonAria = computed(() => agentStatus.mergedHasRunning || agentStatus.awaitingCount > 0
+  ? agentRunningTooltip.value
+  : $t('@ACTBAR:智能体'))
+function onAgentBadgeClick() {
+  agentStatus.requestRunningFilter()
+  select('agent')
+}
 
 // 工作台未读完成数（2026-12-31）：任务在别的视图里跑完、用户还没点进工作台看过。
 // 与 runningCount 分开：running 走服务端活跃快照（绿，右上），这是客户端事件累加的
@@ -271,7 +295,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
          避免同一份会话在页面上出现两套互不同步的 AgentView。 -->
     <el-tooltip
       v-if="showPublicTabs"
-      :content="agentStatus.hasRunning ? `${$t('@ACTBAR:智能体')} · ${agentStatus.runningCount} ${$t('@ACTBAR:个对话正在生成')}` : $t('@ACTBAR:智能体')"
+      :content="agentRunningTooltip"
       placement="right"
       :show-after="300"
     >
@@ -279,7 +303,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
         class="activity-btn activity-btn--agent"
         :class="{ active: props.activeView === 'agent' }"
         @click="select('agent')"
-        :aria-label="agentStatus.hasRunning ? `${$t('@ACTBAR:智能体')} · ${agentStatus.runningCount} ${$t('@ACTBAR:个对话正在生成')}` : $t('@ACTBAR:智能体')"
+        :aria-label="agentButtonAria"
         :aria-pressed="props.activeView === 'agent'"
       >
         <!-- 智能体：机器人头（天线 / 耳朵 / 眼睛）+ 右上角的 AI 星 -->
@@ -295,11 +319,18 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
           <path d="M26.4 4.2l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" style="fill: var(--ic-3)" />
         </svg>
         <span
-          v-if="agentStatus.hasRunning"
-          class="agent-running-badge"
-          :title="`${agentStatus.runningCount} ${$t('@ACTBAR:个对话正在生成')}`"
+          v-if="agentStatus.mergedHasRunning"
+          class="agent-running-badge agent-running-badge--clickable"
+          :title="agentRunningTooltip"
           aria-hidden="true"
+          @click.stop="onAgentBadgeClick"
         >{{ agentRunningBadge }}</span>
+        <span
+          v-if="agentStatus.awaitingCount > 0"
+          class="agent-awaiting-dot"
+          :title="agentAwaitingText"
+          aria-hidden="true"
+        ></span>
       </button>
     </el-tooltip>
 
@@ -622,6 +653,24 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   box-shadow: 0 0 0 2px var(--bg-container);
   pointer-events: none;
   animation: wb-badge-in var(--transition-base) var(--ease-spring);
+  z-index: 1;
+}
+/* 角标数字可点：点了跳智能体页并只看生成中的会话（复审 A5） */
+.agent-running-badge--clickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* 等待用户回答（ask_user）单独标记：右下小圆点，不与右上「生成中」数字混在一起 */
+.agent-awaiting-dot {
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-warning, #e6a23c);
+  box-shadow: 0 0 0 2px var(--bg-container);
+  pointer-events: none;
   z-index: 1;
 }
 
