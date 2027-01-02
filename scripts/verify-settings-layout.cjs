@@ -104,6 +104,37 @@ function readLayout(page) {
 
 async function main() {
   fs.mkdirSync(SHOT_DIR, { recursive: true })
+
+  // ── S0 静态结构断言（读源码，不需要 dev server）────────────────────
+  // 设置中心改版后，左侧导航新增「任务与派发」，执行器 / 派发设置 / 工作台提示词
+  // 都集中在它下面；AI 模型配置只保留模型配置 + AI 服务。
+  const dialogPath = path.resolve(__dirname, '../src/ui/client/src/components/GitGlobalSettingsDialog.vue')
+  const dialogSrc = fs.readFileSync(dialogPath, 'utf8')
+  const aiPanelStart = dialogSrc.indexOf(`v-show="activeTab === 'ai-models'"`)
+  const tasksPanelStart = dialogSrc.indexOf(`v-show="activeTab === 'tasks'"`)
+  const gitPanelStart = dialogSrc.indexOf(`v-show="activeTab === 'git'"`, aiPanelStart)
+  const tasksPanel = tasksPanelStart >= 0 && aiPanelStart > tasksPanelStart
+    ? dialogSrc.slice(tasksPanelStart, aiPanelStart)
+    : ''
+  const aiPanel = aiPanelStart >= 0 && gitPanelStart > aiPanelStart
+    ? dialogSrc.slice(aiPanelStart, gitPanelStart)
+    : ''
+  check('S1 设置左侧导航新增「任务与派发」一级 tab',
+    dialogSrc.includes('@42BB9:任务与派发') && dialogSrc.includes("activeTab === 'tasks'"))
+  check('S2 「任务与派发」挂载派发设置与工作台提示词',
+    tasksPanel.includes('<DispatchSettings') && tasksPanel.includes('@42BB9:预设提示词'))
+  check('S3 「AI 模型配置」下不再包含派发设置 / 工作台提示词',
+    aiPanel.length > 0 && !/DispatchSettings|@42BB9:派发设置|@42BB9:工作台提示词|@42BB9:预设提示词/.test(aiPanel))
+  check('S4 任务执行器下拉绑定真实 active 选择（不再写 tempTaskExecutor）',
+    !dialogSrc.includes('tempTaskExecutor')
+    && dialogSrc.includes('useTaskExecutorSelection')
+    && dialogSrc.includes(':model-value="activeExecutor"')
+    && dialogSrc.includes('onChooseExecutor'))
+  check('S5 未保存状态由纯函数汇总并显示在 footer',
+    dialogSrc.includes('hasUnsavedSettingsChanges')
+    && dialogSrc.includes('hasUnsavedFormChanges')
+    && dialogSrc.includes('@42BB9:有未保存的修改'))
+
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
   const page = await (await browser.newContext({ viewport: { width: 1600, height: 950 } })).newPage()
   page.on('console', (m) => { if (m.type() === 'error') consoleErrors.push(m.text()) })

@@ -15,12 +15,12 @@
   -->
 <template>
   <CommonDialog
-    v-model="visible"
+    :model-value="visible"
     :title="$t('@42BB9:设置')"
     size="large"
     :destroy-on-close="true"
     custom-class="user-settings-dialog"
-    @update:model-value="handleVisibleChange"
+    @update:model-value="handleDialogVisibleChange"
   >
     <div
       class="user-settings-content"
@@ -36,6 +36,13 @@
           @click="activeTab = 'general'"
         >
           <span>{{ $t('@42BB9:通用设置') }}</span>
+        </div>
+        <div
+          class="tab-item"
+          :class="{ active: activeTab === 'tasks' }"
+          @click="onClickTasksTab"
+        >
+          <span>{{ $t('@42BB9:任务与派发') }}</span>
         </div>
         <div
           class="tab-item"
@@ -95,6 +102,7 @@
               </div>
             </div>
           </div>
+          <p class="settings-lifetime-note">{{ $t('@42BB9:标注「实时生效」或开关类选项按原逻辑生效，其余表单修改需点击底部「保存」后生效') }}</p>
 
           <div class="settings-section">
             <div class="section-title">
@@ -178,119 +186,6 @@
                   <span class="setting-hint-block startup-port-hint">
                     {{ $t('@42BB9:范围 1024-65535，起始端口不能大于结束端口') }}
                   </span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- 任务执行：工作台任务默认用哪个本地 CLI 执行 -->
-          <div class="settings-section">
-            <div class="section-title">
-              <span>{{ $t('@42BB9:任务执行') }}</span>
-            </div>
-            <div class="settings-grid">
-              <div class="setting-row">
-                <label class="setting-label">{{ $t('@42BB9:任务执行器') }}</label>
-                <div class="project-toggle">
-                  <!-- fit-input-width=false：下拉宽度跟着**内容**走。默认跟输入框等宽，
-                       而这个选项里要同时放「产品名 + 模型名」，等宽会把模型名截成
-                       `opencode-go/space-bunny-…`（实测），等于白显示 -->
-                  <el-select
-                    v-model="tempTaskExecutor"
-                    class="modern-input"
-                    size="default"
-                    :fit-input-width="false"
-                  >
-                    <el-option
-                      v-for="opt in TASK_EXECUTOR_OPTIONS"
-                      :key="opt.id"
-                      :label="opt.name"
-                      :value="opt.id"
-                      :disabled="!toolsStore.isToolAvailable(opt.id)"
-                    >
-                      <span class="executor-option">
-                        <TaskExecutorIcon :executor="opt.id" class="executor-option__icon" />
-                        {{ opt.name }}
-                        <span
-                          v-if="toolsStore.executorModelText(opt.id)"
-                          class="executor-option__model"
-                          :title="optionExecutorModelTitle(opt.id)"
-                        >{{ toolsStore.executorModelText(opt.id) }}</span>
-                        <span v-if="!toolsStore.isToolAvailable(opt.id)" class="executor-option__missing">{{ $t('@42BB9:未安装') }}</span>
-                      </span>
-                    </el-option>
-                  </el-select>
-                  <span class="setting-hint-block">{{ $t('@42BB9:工作台执行任务时使用的本地 CLI；模型跟随各自 CLI 的自身配置') }}</span>
-                  <!-- 当前模型：把"模型跟随各自 CLI 的自身配置"这句话落到实处 -->
-                  <span
-                    v-if="selectedExecutorModelText"
-                    class="setting-hint-block executor-model-line"
-                    :title="$t('@42BB9:当前模型：{model}', { model: selectedExecutorModelLineTitle })"
-                  >
-                    {{ $t('@42BB9:当前模型：{model}', { model: selectedExecutorModelText }) }}
-                    <span v-if="selectedExecutorModelDetail" class="executor-model-line__detail">（{{ selectedExecutorModelDetail }}）</span>
-                  </span>
-                </div>
-              </div>
-
-              <!-- Worktree 隔离全局总开关：关掉后所有任务直接在项目目录执行，
-                   任务上的三态隔离开关（工作台执行栏那个按钮）随之隐藏。
-                   默认开 —— 隔离是默认姿势，开关是给"我就是不想用 worktree"的人留的出口。 -->
-              <div class="setting-row">
-                <label class="setting-label">{{ $t('@42BB9:WorkTree 隔离') }}</label>
-                <div class="project-toggle">
-                  <el-switch v-model="tempWorktreeIsolation" size="small" />
-                  <span class="setting-hint-block">{{ $t('@42BB9:任务执行时进独立工作树,合并与否由你决定;关闭后所有任务直接在项目目录执行') }}</span>
-                </div>
-              </div>
-
-              <!-- 任务 / 对话执行结束提示：跑完一个任务或一轮对话时给个动静。
-                   三个通道**平级且互相独立**（页面提示 / 浏览器通知 / 提示音），默认三个都开。
-                   浏览器通知要申请系统通知权限，但申请时机不是"一开 GUI 就弹"——那正是
-                   2026-10-05 被投诉的形态。权限走首次用户手势申请一次（App.vue 的
-                   armNotifyPermissionPrompt），拒绝过的不再打扰，这里如实标注。 -->
-              <div class="setting-row">
-                <label class="setting-label">{{ $t('@42BB9:任务与对话完成提示') }}</label>
-                <div class="project-toggle notify-channels">
-                  <div class="notify-channel">
-                    <div class="notify-channel__head">
-                      <el-switch v-model="tempNotifyPageOnTaskDone" size="small" />
-                      <span class="notify-channel__label">{{ $t('@42BB9:页面提示') }}</span>
-                    </div>
-                    <span class="setting-hint-block notify-hint">
-                      {{ $t('@42BB9:任务或对话结束时在页面内弹一条提示') }}
-                    </span>
-                  </div>
-
-                  <div class="notify-channel">
-                    <div class="notify-channel__head">
-                      <el-switch
-                        v-model="tempNotifyBrowserOnTaskDone"
-                        size="small"
-                        @change="onBrowserNotifyToggleChange"
-                      />
-                      <span class="notify-channel__label">{{ $t('@42BB9:浏览器通知') }}</span>
-                    </div>
-                    <span class="setting-hint-block notify-hint">
-                      {{ $t('@42BB9:页面在后台或别的窗口时发系统通知；首次使用时会向浏览器申请通知权限') }}
-                    </span>
-                    <span v-if="notifyPermissionState === 'denied'" class="setting-hint-block notify-hint notify-hint--warn">
-                      {{ $t('@42BB9:浏览器已拒绝通知权限，系统通知发不出去（可在浏览器地址栏的站点设置里恢复）') }}
-                    </span>
-                    <span v-else-if="notifyPermissionState === 'unsupported'" class="setting-hint-block notify-hint notify-hint--warn">
-                      {{ $t('@42BB9:当前环境不支持系统通知') }}
-                    </span>
-                  </div>
-
-                  <div class="notify-channel">
-                    <div class="notify-channel__head">
-                      <el-switch v-model="tempNotifySoundOnTaskDone" size="small" />
-                      <span class="notify-channel__label">{{ $t('@42BB9:提示音') }}</span>
-                    </div>
-                    <span class="setting-hint-block notify-hint">
-                      {{ $t('@42BB9:任务或对话跑完、出错各响一声（主动停止不响）') }}
-                    </span>
-                  </div>
                 </div>
               </div>
             </div>
@@ -533,6 +428,305 @@
           </div>
         </div>
 
+        <!-- 任务与派发面板：真实手动执行器选择 + 自动派发优先级 + 工作台提示词 -->
+        <div v-show="activeTab === 'tasks'" class="settings-panel">
+          <div class="info-section">
+            <div class="info-card">
+              <div class="info-content">
+                <p class="info-title">{{ $t('@42BB9:任务与派发') }}</p>
+                <p class="info-desc">{{ $t('@42BB9:集中管理任务执行器、派发优先级与工作台提示词') }}</p>
+              </div>
+            </div>
+          </div>
+          <p class="settings-lifetime-note">
+            {{ $t('@42BB9:标注「实时生效」或开关类选项按原逻辑生效，其余表单修改需点击底部「保存」后生效') }}
+          </p>
+
+          <div class="settings-subtabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              class="settings-subtab"
+              :class="{ active: tasksSubTab === 'execution' }"
+              :aria-selected="tasksSubTab === 'execution'"
+              @click="tasksSubTab = 'execution'"
+            >{{ $t('@42BB9:任务执行') }}</button>
+            <button
+              type="button"
+              role="tab"
+              class="settings-subtab"
+              :class="{ active: tasksSubTab === 'dispatch' }"
+              :aria-selected="tasksSubTab === 'dispatch'"
+              @click="tasksSubTab = 'dispatch'"
+            >{{ $t('@42BB9:派发设置') }}</button>
+            <button
+              type="button"
+              role="tab"
+              class="settings-subtab"
+              :class="{ active: tasksSubTab === 'prompts' }"
+              :aria-selected="tasksSubTab === 'prompts'"
+              @click="tasksSubTab = 'prompts'"
+            >{{ $t('@42BB9:工作台提示词') }}</button>
+          </div>
+
+          <div v-show="tasksSubTab === 'execution'" class="tasks-subpanel">
+            <div class="settings-section">
+              <div class="section-title">
+                <span>{{ $t('@42BB9:任务执行') }}</span>
+              </div>
+              <div class="settings-grid">
+                <div class="setting-row">
+                  <label class="setting-label">{{ $t('@42BB9:任务执行器') }}</label>
+                  <div class="project-toggle">
+                    <!-- fit-input-width=false：下拉宽度跟着**内容**走，模型名不被截断 -->
+                    <el-select
+                      :model-value="activeExecutor"
+                      class="modern-input"
+                      size="default"
+                      :fit-input-width="false"
+                      @update:model-value="onChooseExecutor"
+                    >
+                      <el-option
+                        v-for="opt in TASK_EXECUTOR_OPTIONS"
+                        :key="opt.id"
+                        :label="opt.name"
+                        :value="opt.id"
+                        :disabled="!availability[opt.id]"
+                      >
+                        <span class="executor-option">
+                          <TaskExecutorIcon :executor="opt.id" class="executor-option__icon" />
+                          {{ opt.name }}
+                          <span
+                            v-if="executorModelSuffix(opt.id)"
+                            class="executor-option__model"
+                            :title="executorModelSuffix(opt.id) ? executorModelTitle(opt.id) : ''"
+                          >{{ executorModelSuffix(opt.id) }}</span>
+                          <span v-if="!availability[opt.id]" class="executor-option__missing">{{ $t('@42BB9:未安装') }}</span>
+                        </span>
+                      </el-option>
+                    </el-select>
+                    <span class="setting-hint-block executor-manual-hint">{{ $t('@42BB9:工作台手动执行任务时使用此执行器（即时保存）') }}</span>
+                    <div v-if="hasPriority" class="dispatch-priority-status">
+                      <span class="dispatch-priority-status__text">
+                        {{ $t('@42BB9:g ai 自动派发按优先级执行：{chain}（当前生效：{name}）', { chain: priorityChain, name: dispatchTargetName }) }}
+                      </span>
+                      <button
+                        type="button"
+                        class="dispatch-priority-link"
+                        @click="goToDispatchSettings"
+                      >{{ $t('@42BB9:修改派发优先级') }}</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Worktree 隔离全局总开关 -->
+                <div class="setting-row">
+                  <label class="setting-label">{{ $t('@42BB9:WorkTree 隔离') }}</label>
+                  <div class="project-toggle">
+                    <el-switch v-model="tempWorktreeIsolation" size="small" />
+                    <span class="setting-hint-block">{{ $t('@42BB9:任务执行时进独立工作树,合并与否由你决定;关闭后所有任务直接在项目目录执行') }}</span>
+                  </div>
+                </div>
+
+                <!-- 任务 / 对话执行结束提示 -->
+                <div class="setting-row">
+                  <label class="setting-label">{{ $t('@42BB9:任务与对话完成提示') }}</label>
+                  <div class="project-toggle notify-channels">
+                    <div class="notify-channel">
+                      <div class="notify-channel__head">
+                        <el-switch v-model="tempNotifyPageOnTaskDone" size="small" />
+                        <span class="notify-channel__label">{{ $t('@42BB9:页面提示') }}</span>
+                      </div>
+                      <span class="setting-hint-block notify-hint">
+                        {{ $t('@42BB9:任务或对话结束时在页面内弹一条提示') }}
+                      </span>
+                    </div>
+
+                    <div class="notify-channel">
+                      <div class="notify-channel__head">
+                        <el-switch
+                          v-model="tempNotifyBrowserOnTaskDone"
+                          size="small"
+                          @change="onBrowserNotifyToggleChange"
+                        />
+                        <span class="notify-channel__label">{{ $t('@42BB9:浏览器通知') }}</span>
+                      </div>
+                      <span class="setting-hint-block notify-hint">
+                        {{ $t('@42BB9:页面在后台或别的窗口时发系统通知；首次使用时会向浏览器申请通知权限') }}
+                      </span>
+                      <span v-if="notifyPermissionState === 'denied'" class="setting-hint-block notify-hint notify-hint--warn">
+                        {{ $t('@42BB9:浏览器已拒绝通知权限，系统通知发不出去（可在浏览器地址栏的站点设置里恢复）') }}
+                      </span>
+                      <span v-else-if="notifyPermissionState === 'unsupported'" class="setting-hint-block notify-hint notify-hint--warn">
+                        {{ $t('@42BB9:当前环境不支持系统通知') }}
+                      </span>
+                    </div>
+
+                    <div class="notify-channel">
+                      <div class="notify-channel__head">
+                        <el-switch v-model="tempNotifySoundOnTaskDone" size="small" />
+                        <span class="notify-channel__label">{{ $t('@42BB9:提示音') }}</span>
+                      </div>
+                      <span class="setting-hint-block notify-hint">
+                        {{ $t('@42BB9:任务或对话跑完、出错各响一声（主动停止不响）') }}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div
+            v-show="tasksSubTab === 'dispatch'"
+            ref="dispatchPanelRef"
+            class="tasks-subpanel tasks-subpanel--dispatch"
+            tabindex="-1"
+          >
+            <DispatchSettings />
+          </div>
+
+          <div v-show="tasksSubTab === 'prompts'" class="tasks-subpanel tasks-subpanel--prompts">
+            <!-- 预设提示词（智能体视图欢迎页的快捷卡片，按板块分开配，全局配置、跨项目共享） -->
+            <div class="settings-section">
+              <div class="section-title model-section-title">
+                <span>{{ $t('@42BB9:预设提示词') }}</span>
+                <button
+                  v-if="presetModeDraft === 'default'"
+                  type="button"
+                  class="add-model-btn"
+                  :disabled="presetDraft.length >= PRESET_MAX"
+                  @click="addPreset"
+                >+ {{ $t('@42BB9:添加一条') }}</button>
+              </div>
+              <!-- 提示词来源：默认（手工/内置预设）或 Agent 按最近对话生成（每条带文件空间） -->
+              <div class="preset-modes" role="group" :aria-label="$t('@42BB9:提示词来源')">
+                <button
+                  type="button"
+                  class="preset-mode"
+                  :class="{ active: presetModeDraft === 'default' }"
+                  :aria-pressed="presetModeDraft === 'default'"
+                  @click="presetModeDraft = 'default'"
+                >{{ $t('@42BB9:默认提示词') }}</button>
+                <button
+                  type="button"
+                  class="preset-mode"
+                  :class="{ active: presetModeDraft === 'ai' }"
+                  :aria-pressed="presetModeDraft === 'ai'"
+                  @click="presetModeDraft = 'ai'"
+                >{{ $t('@42BB9:Agent 生成') }}</button>
+              </div>
+              <p class="preset-hint">
+                <template v-if="presetModeDraft === 'ai'">
+                  {{ $t('@42BB9:Agent 生成：进入欢迎页时读取最近对话与项目清单，请模型生成带文件空间的快捷建议（哪个项目做什么）。没有可用模型或失败时自动退回默认提示词') }}
+                </template>
+                <template v-else>
+                  {{ $t('@42BB9:智能体欢迎页的快捷卡片，按板块分开配。「通用」是所有板块的兜底；单独给某个板块配一套后，只在该板块生效') }}
+                </template>
+              </p>
+
+              <p v-if="presetModeDraft === 'ai'" class="preset-hint">
+                {{ $t('@42BB9:下面的预设提示词会保留但暂不在欢迎页展示；切回「默认提示词」即可继续使用') }}
+              </p>
+
+              <template v-if="presetModeDraft === 'default'">
+              <!-- 作用域切换：通用 + 各板块。有自定义的板块带一枚小圆点（不然得逐个点开才知道配过没） -->
+              <div class="preset-scopes" role="tablist" :aria-label="$t('@42BB9:选择要配置的板块')">
+                <button
+                  v-for="scope in AGENT_PRESET_SCOPES"
+                  :key="scope.id || 'common'"
+                  type="button"
+                  role="tab"
+                  class="preset-scope"
+                  :class="{ active: presetScope === scope.id }"
+                  :aria-selected="presetScope === scope.id"
+                  :title="savedPresetsFor(scope.id).length > 0 ? $t('@42BB9:已单独配置') : ''"
+                  @click="presetScope = scope.id"
+                >
+                  <span>{{ scopeLabel(scope.id) }}</span>
+                  <span v-if="savedPresetsFor(scope.id).length > 0" class="preset-scope-dot" aria-hidden="true" />
+                </button>
+              </div>
+
+              <p class="preset-scope-note">
+                <template v-if="presetScope === ''">
+                  {{ $t('@42BB9:「通用」是所有板块的兜底 —— 某个板块没单独配置时用它') }}
+                </template>
+                <template v-else-if="presetScopeIsCustom">
+                  {{ $t('@42BB9:「{scope}」用的是你单独配的那套，只在这个板块生效', { scope: scopeLabel(presetScope) }) }}
+                </template>
+                <template v-else>
+                  {{ $t('@42BB9:「{scope}」还没单独配置，下面是内置文案 —— 改完保存就会成为它的自定义', { scope: scopeLabel(presetScope) }) }}
+                </template>
+              </p>
+
+              <div v-if="presetDraft.length === 0" class="preset-empty">
+                {{ $t('@42BB9:已删光所有预设 —— 点「恢复默认」用回内置版本，或「添加一条」自己写') }}
+              </div>
+
+              <div class="preset-list">
+                <div v-for="(item, idx) in presetDraft" :key="item.id" class="preset-card">
+                  <div class="preset-card-head">
+                    <span class="preset-card-index">{{ String(idx + 1).padStart(2, '0') }}</span>
+                    <el-input
+                      v-model="item.label"
+                      :maxlength="60"
+                      class="preset-card-label"
+                      :placeholder="$t('@42BB9:标题，例如：查看项目结构')"
+                    />
+                    <div class="preset-card-acts">
+                      <button
+                        type="button"
+                        class="preset-act-btn"
+                        :disabled="idx === 0"
+                        :title="$t('@42BB9:上移')"
+                        :aria-label="$t('@42BB9:上移')"
+                        @click="movePreset(idx, -1)"
+                      >
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15" /></svg>
+                      </button>
+                      <button
+                        type="button"
+                        class="preset-act-btn"
+                        :disabled="idx === presetDraft.length - 1"
+                        :title="$t('@42BB9:下移')"
+                        :aria-label="$t('@42BB9:下移')"
+                        @click="movePreset(idx, 1)"
+                      >
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+                      </button>
+                      <button
+                        type="button"
+                        class="preset-act-btn preset-act-btn--danger"
+                        :title="$t('@42BB9:删除')"
+                        :aria-label="$t('@42BB9:删除')"
+                        @click="removePreset(idx)"
+                      >
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <el-input
+                    v-model="item.prompt"
+                    type="textarea"
+                    :rows="2"
+                    :maxlength="4000"
+                    :placeholder="$t('@42BB9:点击卡片发送给 g ai 的内容')"
+                  />
+                </div>
+              </div>
+
+              <div class="preset-foot">
+                <span class="preset-count">{{ presetDraft.length }} / {{ PRESET_MAX }}</span>
+                <button type="button" class="model-btn" @click="handleResetPresets">
+                  {{ presetScope === '' ? $t('@42BB9:恢复通用默认') : $t('@42BB9:恢复本板块默认') }}
+                </button>
+              </div>
+              </template>
+            </div>
+          </div>
+        </div>
+
         <!-- AI 模型配置面板 -->
         <div v-show="activeTab === 'ai-models'" class="settings-panel">
           <div class="info-section">
@@ -544,9 +738,30 @@
             </div>
           </div>
 
+          <div class="settings-subtabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              class="settings-subtab"
+              :class="{ active: aiModelsSubTab === 'models' }"
+              :aria-selected="aiModelsSubTab === 'models'"
+              @click="aiModelsSubTab = 'models'"
+            >{{ $t('@42BB9:模型配置') }}</button>
+            <button
+              type="button"
+              role="tab"
+              class="settings-subtab"
+              :class="{ active: aiModelsSubTab === 'services' }"
+              :aria-selected="aiModelsSubTab === 'services'"
+              @click="aiModelsSubTab = 'services'"
+            >{{ $t('@42BB9:AI 服务') }}</button>
+          </div>
+
+          <div v-show="aiModelsSubTab === 'models'" class="ai-models-subpanel">
           <div class="settings-section">
             <div class="section-title model-section-title">
               <span>{{ $t('@42BB9:已配置模型') }}</span>
+              <span class="model-list-drag-hint">{{ $t('@42BB9:拖动调整顺序') }}</span>
             </div>
 
             <!-- 已保存模型列表：直接用 ai-model-form 包的 SavedModelList（与 demo 同一套 UI）——
@@ -727,6 +942,9 @@
             </p>
           </div>
 
+          </div>
+
+          <div v-show="aiModelsSubTab === 'services'" class="ai-models-subpanel">
           <!-- 智能体运行时（全局设置，CLI `g ai` 与 Web 智能体共用） -->
           <div class="settings-section">
             <div class="section-title model-section-title">
@@ -883,142 +1101,6 @@
             </div>
           </div>
 
-          <!-- 预设提示词（智能体视图欢迎页的快捷卡片，按板块分开配，全局配置、跨项目共享） -->
-          <div class="settings-section">
-            <div class="section-title model-section-title">
-              <span>{{ $t('@42BB9:预设提示词') }}</span>
-              <button
-                v-if="presetModeDraft === 'default'"
-                type="button"
-                class="add-model-btn"
-                :disabled="presetDraft.length >= PRESET_MAX"
-                @click="addPreset"
-              >+ {{ $t('@42BB9:添加一条') }}</button>
-            </div>
-            <!-- 提示词来源：默认（手工/内置预设）或 Agent 按最近对话生成（每条带文件空间） -->
-            <div class="preset-modes" role="group" :aria-label="$t('@42BB9:提示词来源')">
-              <button
-                type="button"
-                class="preset-mode"
-                :class="{ active: presetModeDraft === 'default' }"
-                :aria-pressed="presetModeDraft === 'default'"
-                @click="presetModeDraft = 'default'"
-              >{{ $t('@42BB9:默认提示词') }}</button>
-              <button
-                type="button"
-                class="preset-mode"
-                :class="{ active: presetModeDraft === 'ai' }"
-                :aria-pressed="presetModeDraft === 'ai'"
-                @click="presetModeDraft = 'ai'"
-              >{{ $t('@42BB9:Agent 生成') }}</button>
-            </div>
-            <p class="preset-hint">
-              <template v-if="presetModeDraft === 'ai'">
-                {{ $t('@42BB9:Agent 生成：进入欢迎页时读取最近对话与项目清单，请模型生成带文件空间的快捷建议（哪个项目做什么）。没有可用模型或失败时自动退回默认提示词') }}
-              </template>
-              <template v-else>
-                {{ $t('@42BB9:智能体欢迎页的快捷卡片，按板块分开配。「通用」是所有板块的兜底；单独给某个板块配一套后，只在该板块生效') }}
-              </template>
-            </p>
-
-            <p v-if="presetModeDraft === 'ai'" class="preset-hint">
-              {{ $t('@42BB9:下面的预设提示词会保留但暂不在欢迎页展示；切回「默认提示词」即可继续使用') }}
-            </p>
-
-            <template v-if="presetModeDraft === 'default'">
-            <!-- 作用域切换：通用 + 各板块。有自定义的板块带一枚小圆点（不然得逐个点开才知道配过没） -->
-            <div class="preset-scopes" role="tablist" :aria-label="$t('@42BB9:选择要配置的板块')">
-              <button
-                v-for="scope in AGENT_PRESET_SCOPES"
-                :key="scope.id || 'common'"
-                type="button"
-                role="tab"
-                class="preset-scope"
-                :class="{ active: presetScope === scope.id }"
-                :aria-selected="presetScope === scope.id"
-                :title="savedPresetsFor(scope.id).length > 0 ? $t('@42BB9:已单独配置') : ''"
-                @click="presetScope = scope.id"
-              >
-                <span>{{ scopeLabel(scope.id) }}</span>
-                <span v-if="savedPresetsFor(scope.id).length > 0" class="preset-scope-dot" aria-hidden="true" />
-              </button>
-            </div>
-
-            <p class="preset-scope-note">
-              <template v-if="presetScope === ''">
-                {{ $t('@42BB9:「通用」是所有板块的兜底 —— 某个板块没单独配置时用它') }}
-              </template>
-              <template v-else-if="presetScopeIsCustom">
-                {{ $t('@42BB9:「{scope}」用的是你单独配的那套，只在这个板块生效', { scope: scopeLabel(presetScope) }) }}
-              </template>
-              <template v-else>
-                {{ $t('@42BB9:「{scope}」还没单独配置，下面是内置文案 —— 改完保存就会成为它的自定义', { scope: scopeLabel(presetScope) }) }}
-              </template>
-            </p>
-
-            <div v-if="presetDraft.length === 0" class="preset-empty">
-              {{ $t('@42BB9:已删光所有预设 —— 点「恢复默认」用回内置版本，或「添加一条」自己写') }}
-            </div>
-
-            <div class="preset-list">
-              <div v-for="(item, idx) in presetDraft" :key="item.id" class="preset-card">
-                <div class="preset-card-head">
-                  <span class="preset-card-index">{{ String(idx + 1).padStart(2, '0') }}</span>
-                  <el-input
-                    v-model="item.label"
-                    :maxlength="60"
-                    class="preset-card-label"
-                    :placeholder="$t('@42BB9:标题，例如：查看项目结构')"
-                  />
-                  <div class="preset-card-acts">
-                    <button
-                      type="button"
-                      class="preset-act-btn"
-                      :disabled="idx === 0"
-                      :title="$t('@42BB9:上移')"
-                      :aria-label="$t('@42BB9:上移')"
-                      @click="movePreset(idx, -1)"
-                    >
-                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15" /></svg>
-                    </button>
-                    <button
-                      type="button"
-                      class="preset-act-btn"
-                      :disabled="idx === presetDraft.length - 1"
-                      :title="$t('@42BB9:下移')"
-                      :aria-label="$t('@42BB9:下移')"
-                      @click="movePreset(idx, 1)"
-                    >
-                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
-                    </button>
-                    <button
-                      type="button"
-                      class="preset-act-btn preset-act-btn--danger"
-                      :title="$t('@42BB9:删除')"
-                      :aria-label="$t('@42BB9:删除')"
-                      @click="removePreset(idx)"
-                    >
-                      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
-                    </button>
-                  </div>
-                </div>
-                <el-input
-                  v-model="item.prompt"
-                  type="textarea"
-                  :rows="2"
-                  :maxlength="4000"
-                  :placeholder="$t('@42BB9:点击卡片发送给 g ai 的内容')"
-                />
-              </div>
-            </div>
-
-            <div class="preset-foot">
-              <span class="preset-count">{{ presetDraft.length }} / {{ PRESET_MAX }}</span>
-              <button type="button" class="model-btn" @click="handleResetPresets">
-                {{ presetScope === '' ? $t('@42BB9:恢复通用默认') : $t('@42BB9:恢复本板块默认') }}
-              </button>
-            </div>
-            </template>
           </div>
         </div>
 
@@ -1032,6 +1114,7 @@
               </div>
             </div>
           </div>
+          <p class="settings-lifetime-note">{{ $t('@42BB9:标注「实时生效」或开关类选项按原逻辑生效，其余表单修改需点击底部「保存」后生效') }}</p>
           <el-form class="user-form" label-width="auto" :model="{ tempUserName, tempUserEmail }">
             <div class="basic-info-section">
               <div class="basic-info-grid">
@@ -1183,6 +1266,7 @@
               </div>
             </div>
           </div>
+          <p class="settings-lifetime-note">{{ $t('@42BB9:标注「实时生效」或开关类选项按原逻辑生效，其余表单修改需点击底部「保存」后生效') }}</p>
           <div class="config-json-editor-wrap">
             <el-input
               v-model="configEditorText"
@@ -1210,6 +1294,7 @@
               </div>
             </div>
           </div>
+          <p class="settings-lifetime-note">{{ $t('@42BB9:标注「实时生效」或开关类选项按原逻辑生效，其余表单修改需点击底部「保存」后生效') }}</p>
           <div class="settings-section">
             <div class="section-title">
               <span>{{ $t('@42BB9:文件编辑') }}</span>
@@ -1264,9 +1349,12 @@
       <div class="user-settings-footer">
         <div></div>
         <div class="footer-actions">
-          <button type="button" class="dialog-cancel-btn" @click="visible = false" :disabled="isLoading">
+          <button type="button" class="dialog-cancel-btn" @click="closeDialogImmediately" :disabled="isLoading">
             {{ hasChanges ? $t('@42BB9:取消') : $t('@42BB9:关闭') }}
           </button>
+          <span v-if="hasUnsavedFormChanges && hasChanges" class="footer-unsaved-hint">
+            {{ $t('@42BB9:有未保存的修改') }}
+          </span>
           <button v-if="hasChanges" type="button" class="dialog-confirm-btn" @click="handleSave" :disabled="isLoading">
             <el-icon><Check /></el-icon>
             <span>{{ activeTab === 'config' ? $t('@42BB9:保存配置') : $t('@42BB9:保存设置') }}</span>
@@ -1280,7 +1368,7 @@
 <script setup lang="ts">
 import { $t } from '@/lang/static'
 import { ref, watch, computed, nextTick, onBeforeUnmount } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Info as InfoFilled } from 'kubai-icons-vue/line'
 import { createPreview, type PreviewInstance } from 'flowdash-md-preview'
 import CommonDialog from './CommonDialog.vue'
@@ -1290,7 +1378,10 @@ import ColorThemePicker from './ColorThemePicker.vue'
 import type { ColorTheme } from '@/utils/colorTheme'
 import { useConfigStore } from '@/stores/configStore'
 import { useToolsStore, type ToolId } from '@/stores/toolsStore'
-import { TASK_EXECUTOR_OPTIONS, type TaskExecutorId } from '@/utils/taskExecutor'
+import { TASK_EXECUTOR_OPTIONS, taskExecutorName, type TaskExecutorId } from '@/utils/taskExecutor'
+import { useTaskExecutorSelection } from '@/composables/useTaskExecutorSelection'
+import DispatchSettings from './DispatchSettings.vue'
+import { hasUnsavedSettingsChanges, type SettingsDirtySnapshot } from './settingsDirty'
 import { AGENT_PRESET_SCOPES, builtinPresetsForScope, newAgentPresetId, type AgentPresetPrompt, type AgentPresetsByView } from '@/utils/agentPresets'
 import { DARK_TILE_ICON_IDS, TOOL_DISPLAY_NAMES } from '@/composables/useDirectoryOpenActions'
 import {
@@ -1319,6 +1410,47 @@ const gitStore = useGitStore()
 const localeStore = useLocaleStore()
 const configStore = useConfigStore()
 const toolsStore = useToolsStore()
+const {
+  active: activeExecutor,
+  availability,
+  choose: chooseExecutor,
+  priority: dispatchPriority,
+  hasPriority,
+  dispatchTarget,
+  executorModelText,
+  executorModelTitle,
+} = useTaskExecutorSelection()
+const dispatchPanelRef = ref<HTMLElement | null>(null)
+const tasksSubTab = ref<'execution' | 'dispatch' | 'prompts'>('execution')
+const aiModelsSubTab = ref<'models' | 'services'>('models')
+const priorityChain = computed(() => dispatchPriority.value.map(id => taskExecutorName(id)).join(' → '))
+const dispatchTargetName = computed(() => taskExecutorName(dispatchTarget.value))
+
+/** 空串/未探测到（含历史「未在配置中指定」占位）不渲染模型名后缀 */
+function executorModelSuffix(id: TaskExecutorId): string {
+  const text = executorModelText(id)
+  return text === $t('@42BB9:未在配置中指定') ? '' : text
+}
+
+function onChooseExecutor(id: unknown) {
+  const matched = TASK_EXECUTOR_OPTIONS.find(opt => opt.id === id)
+  if (matched) chooseExecutor(matched.id)
+}
+
+function onClickTasksTab() {
+  if (activeTab.value !== 'tasks') tasksSubTab.value = 'execution'
+  activeTab.value = 'tasks'
+}
+
+async function goToDispatchSettings() {
+  activeTab.value = 'tasks'
+  tasksSubTab.value = 'dispatch'
+  await nextTick()
+  const panel = dispatchPanelRef.value
+  if (!panel) return
+  panel.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  panel.focus({ preventScroll: true })
+}
 
 /** 顶栏工具图标的勾选项（顺序 = 顶栏渲染顺序；claude 在顶栏是单独带右键菜单渲染的） */
 const HEADER_TOOL_IDS: ToolId[] = ['vscode', 'claude', 'codex', 'opencode', 'codebuddy', 'pi', 'codearts', 'qoder', 'mcode', 'kimi', 'zcode', 'dsh']
@@ -1365,7 +1497,7 @@ async function onMarkdownThemeChange(value: string) {
   await configStore.setMarkdownTheme(value)
 }
 
-export type SettingsTab = 'general' | 'ai-models' | 'git' | 'commit' | 'config' | 'editor' | 'memory'
+export type SettingsTab = 'general' | 'tasks' | 'ai-models' | 'git' | 'commit' | 'config' | 'editor' | 'memory'
 
 const props = defineProps<{
   modelValue: boolean
@@ -1385,35 +1517,10 @@ const activeTab = ref<SettingsTab>('general')
 const tempColorTheme = ref<ColorTheme>(configStore.ui.colorTheme)
 const tempTheme = ref<'light' | 'dark' | 'auto'>('light')
 const tempLocale = ref<SupportLocale>('zh-CN')
-// 任务执行器（全局默认值；工作台执行按钮旁的临时切换不归这里管）
-const tempTaskExecutor = ref<TaskExecutorId>('claude')
 // 启动端口策略（全局草稿，随「保存设置」保存；下次启动 g ui 生效）
 const tempStartupPortMode = ref<'sequential' | 'random'>('sequential')
 const tempStartupPortMin = ref(4000)
 const tempStartupPortMax = ref(6000)
-
-// 选中执行器**当前配置的模型**（跟随 tempTaskExecutor：切换下拉立即看到对应的模型）。
-// 空串 = 还没探测到 —— 那种情况整块不渲染，不能先说"未在配置中指定"（理由见 toolsStore）。
-// 这份数据是这页最要紧的一处展示：模型跟随各 CLI 的配置文件、
-// 不传 --model，在这个弹窗外别处都看不到。
-const selectedExecutorModelText = computed(() => toolsStore.executorModelText(tempTaskExecutor.value))
-const selectedExecutorModelDetail = computed(() => toolsStore.executorModelDetail(tempTaskExecutor.value))
-/**
- * 那行 hint 的完整文案（模型 + 括号里的别名/服务商）。
- * 给 `:title` 用：正文允许换行、通常能全显，但窗口极窄时仍会被挤到超出容器，
- * 悬停能看到完整值 —— 这是兜底，不是主要手段。
- */
-const selectedExecutorModelLineTitle = computed(() =>
-  [
-    selectedExecutorModelText.value,
-    selectedExecutorModelDetail.value ? `（${selectedExecutorModelDetail.value}）` : '',
-  ].filter(Boolean).join(' ')
-)
-
-/** 下拉选项右侧的模型名 + 次要信息，拼成该选项的 title */
-function optionExecutorModelTitle(id: TaskExecutorId): string {
-  return [toolsStore.executorModelText(id), toolsStore.executorModelDetail(id)].filter(Boolean).join(' · ')
-}
 
 // 任务/对话结束提示的三个通道开关（全局）。**平级且互相独立** —— 三者之间没有从属
 // 关系，各存各的键（notifyPageOnTaskDone / notifyBrowserOnTaskDone / notifySoundOnTaskDone），
@@ -1917,32 +2024,107 @@ function handleAiDiffSummaryEnabledChange(value: string | number | boolean) {
   void configStore.setAiDiffSummaryEnabled(value === true)
 }
 
+const dirtyBaselineVersion = ref(0)
+
+const generalDirty = computed(() =>
+  tempColorTheme.value !== initColorTheme ||
+  tempTheme.value !== initTheme ||
+  tempLocale.value !== initLocale ||
+  tempStartupPortMode.value !== initStartupPortMode ||
+  tempStartupPortMin.value !== initStartupPortMin ||
+  tempStartupPortMax.value !== initStartupPortMax
+)
+
+const tasksDirty = computed(() =>
+  tempWorktreeIsolation.value !== initWorktreeIsolation ||
+  tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone ||
+  tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone ||
+  tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone ||
+  presetDirty.value
+)
+
+const gitDirty = computed(() =>
+  tempUserName.value !== initUserName ||
+  tempUserEmail.value !== initUserEmail ||
+  cfgAutoSetupRemote.value !== initAutoSetupRemote ||
+  cfgPullRebase.value !== initPullRebase ||
+  cfgFetchPrune.value !== initFetchPrune ||
+  cfgCoreAutoCrlf.value !== initCoreAutoCrlf ||
+  (cfgInitDefaultBranch.value || '').trim() !== initInitDefaultBranch
+)
+
+const editorDirty = computed(() =>
+  tempEditorAutoSave.value !== configStore.ui.editorAutoSave ||
+  tempFileTreeAutoRefresh.value !== configStore.ui.fileTreeAutoRefresh
+)
+
 const hasChanges = computed(() => {
   if (activeTab.value === 'config') return true
-  if (activeTab.value === 'general') {
-    return tempColorTheme.value !== initColorTheme || tempTheme.value !== initTheme || tempLocale.value !== initLocale || tempTaskExecutor.value !== initTaskExecutor || tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone || tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone || tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone || tempStartupPortMode.value !== initStartupPortMode || tempStartupPortMin.value !== initStartupPortMin || tempStartupPortMax.value !== initStartupPortMax
-  }
-  if (activeTab.value === 'git') {
-    return (
-      tempUserName.value !== initUserName ||
-      tempUserEmail.value !== initUserEmail ||
-      cfgAutoSetupRemote.value !== initAutoSetupRemote ||
-      cfgPullRebase.value !== initPullRebase ||
-      cfgFetchPrune.value !== initFetchPrune ||
-      cfgCoreAutoCrlf.value !== initCoreAutoCrlf ||
-      (cfgInitDefaultBranch.value || '').trim() !== initInitDefaultBranch
-    )
-  }
-  if (activeTab.value === 'editor') {
-    return tempEditorAutoSave.value !== configStore.ui.editorAutoSave ||
-      tempFileTreeAutoRefresh.value !== configStore.ui.fileTreeAutoRefresh
-  }
-  // AI 模型 tab：工具轮次 / token 上限是即时保存的（不参与），只有预设提示词
-  // 是草稿模式 —— 有未保存改动时才让 footer 出现「保存设置」。
-  if (activeTab.value === 'ai-models') {
-    return presetDirty.value
-  }
+  if (activeTab.value === 'general') return generalDirty.value
+  if (activeTab.value === 'tasks') return tasksDirty.value
+  if (activeTab.value === 'git') return gitDirty.value
+  if (activeTab.value === 'editor') return editorDirty.value
   return false
+})
+
+/** 当前弹窗表单草稿（只汇总需要点底部「保存」才落盘的项；即时保存的控件不进这里） */
+function currentSettingsSnapshot(): SettingsDirtySnapshot {
+  return {
+    theme: tempTheme.value,
+    colorTheme: String(tempColorTheme.value),
+    locale: tempLocale.value,
+    startupPortMode: tempStartupPortMode.value,
+    startupPortMin: tempStartupPortMin.value,
+    startupPortMax: tempStartupPortMax.value,
+    worktreeIsolation: tempWorktreeIsolation.value,
+    notifyPageOnTaskDone: tempNotifyPageOnTaskDone.value,
+    notifyBrowserOnTaskDone: tempNotifyBrowserOnTaskDone.value,
+    notifySoundOnTaskDone: tempNotifySoundOnTaskDone.value,
+    userName: tempUserName.value,
+    userEmail: tempUserEmail.value,
+    autoSetupRemote: cfgAutoSetupRemote.value,
+    pullRebase: cfgPullRebase.value,
+    fetchPrune: cfgFetchPrune.value,
+    coreAutoCrlf: cfgCoreAutoCrlf.value,
+    initDefaultBranch: (cfgInitDefaultBranch.value || '').trim(),
+    editorAutoSave: tempEditorAutoSave.value,
+    fileTreeAutoRefresh: tempFileTreeAutoRefresh.value,
+  }
+}
+
+/** 打开弹窗 / 保存成功时的基线 */
+function baselineSettingsSnapshot(): SettingsDirtySnapshot {
+  return {
+    theme: initTheme,
+    colorTheme: String(initColorTheme),
+    locale: initLocale,
+    startupPortMode: initStartupPortMode,
+    startupPortMin: initStartupPortMin,
+    startupPortMax: initStartupPortMax,
+    worktreeIsolation: initWorktreeIsolation,
+    notifyPageOnTaskDone: initNotifyPageOnTaskDone,
+    notifyBrowserOnTaskDone: initNotifyBrowserOnTaskDone,
+    notifySoundOnTaskDone: initNotifySoundOnTaskDone,
+    userName: initUserName,
+    userEmail: initUserEmail,
+    autoSetupRemote: initAutoSetupRemote,
+    pullRebase: initPullRebase,
+    fetchPrune: initFetchPrune,
+    coreAutoCrlf: initCoreAutoCrlf,
+    initDefaultBranch: initInitDefaultBranch,
+    editorAutoSave: configStore.ui.editorAutoSave,
+    fileTreeAutoRefresh: configStore.ui.fileTreeAutoRefresh,
+  }
+}
+
+const hasUnsavedFormChanges = computed(() => {
+  // 基线是普通 let 变量，靠版本号把「保存后基线更新」这件事通知给 computed
+  void dirtyBaselineVersion.value
+  return hasUnsavedSettingsChanges(
+    currentSettingsSnapshot(),
+    baselineSettingsSnapshot(),
+    presetDirty.value || configEditorDirty.value
+  )
 })
 
 // Git 设置
@@ -1951,7 +2133,9 @@ const tempUserEmail = ref('')
 
 // 配置编辑器
 const configEditorText = ref('')
+const configEditorInitialText = ref('')
 const configEditorSaving = ref(false)
+const configEditorDirty = computed(() => configEditorText.value !== configEditorInitialText.value)
 
 // 常用全局 Git 配置
 const cfgAutoSetupRemote = ref(false)
@@ -1976,7 +2160,6 @@ let initInitDefaultBranch = 'main'
 let initColorTheme = tempColorTheme.value
 let initTheme: 'light' | 'dark' | 'auto' = 'light'
 let initLocale: SupportLocale = 'zh-CN'
-let initTaskExecutor: TaskExecutorId = 'claude'
 let initStartupPortMode: 'sequential' | 'random' = 'sequential'
 let initStartupPortMin = 4000
 let initStartupPortMax = 6000
@@ -2005,12 +2188,12 @@ watch(() => props.modelValue, async (val) => {
     tempUserName.value = gitStore.userName
     tempUserEmail.value = gitStore.userEmail
     configEditorText.value = '' // 延迟加载，点击 tab 时才加载
+    configEditorInitialText.value = ''
 
     // 加载通用设置
     tempTheme.value = configStore.theme
     tempColorTheme.value = configStore.ui.colorTheme
     tempLocale.value = configStore.locale
-    tempTaskExecutor.value = configStore.taskExecutor
     tempStartupPortMode.value = configStore.startupPortMode
     tempStartupPortMin.value = configStore.startupPortMin
     tempStartupPortMax.value = configStore.startupPortMax
@@ -2040,6 +2223,8 @@ watch(() => props.modelValue, async (val) => {
     } else {
       activeTab.value = 'general'
     }
+    tasksSubTab.value = 'execution'
+    aiModelsSubTab.value = 'models'
 
     try {
       isLoading.value = true
@@ -2059,7 +2244,6 @@ watch(() => props.modelValue, async (val) => {
     initColorTheme = tempColorTheme.value
     initTheme = tempTheme.value
     initLocale = tempLocale.value
-    initTaskExecutor = tempTaskExecutor.value
     initStartupPortMode = tempStartupPortMode.value
     initStartupPortMin = tempStartupPortMin.value
     initStartupPortMax = tempStartupPortMax.value
@@ -2067,6 +2251,7 @@ watch(() => props.modelValue, async (val) => {
     initNotifyBrowserOnTaskDone = tempNotifyBrowserOnTaskDone.value
     initNotifySoundOnTaskDone = tempNotifySoundOnTaskDone.value
     initWorktreeIsolation = tempWorktreeIsolation.value
+    dirtyBaselineVersion.value += 1
   }
 }, { immediate: true })
 
@@ -2190,8 +2375,38 @@ watch(visible, async (val) => {
 
 onBeforeUnmount(destroyMdThemePreview)
 
-function handleVisibleChange(val: boolean) {
-  emit('update:modelValue', val)
+function closeDialogImmediately() {
+  visible.value = false
+  emit('update:modelValue', false)
+}
+
+async function requestCloseDialog() {
+  if (!visible.value) return
+  if (hasUnsavedFormChanges.value) {
+    try {
+      await ElMessageBox.confirm(
+        $t('@42BB9:有未保存的修改，确定放弃吗？'),
+        $t('@42BB9:提示'),
+        {
+          confirmButtonText: $t('@42BB9:放弃修改'),
+          cancelButtonText: $t('@42BB9:继续编辑'),
+          type: 'warning',
+        }
+      )
+    } catch {
+      return
+    }
+  }
+  closeDialogImmediately()
+}
+
+function handleDialogVisibleChange(val: boolean) {
+  if (val) {
+    visible.value = true
+    emit('update:modelValue', true)
+    return
+  }
+  void requestCloseDialog()
 }
 
 // 读取单个全局配置
@@ -2270,6 +2485,7 @@ async function saveGlobalGitConfigs() {
     initFetchPrune = cfgFetchPrune.value
     initCoreAutoCrlf = cfgCoreAutoCrlf.value
     initInitDefaultBranch = trimmed || initInitDefaultBranch
+    dirtyBaselineVersion.value += 1
     return true
   } catch (e) {
     ElMessage.error((e as Error).message)
@@ -2279,7 +2495,7 @@ async function saveGlobalGitConfigs() {
 
 // 保存通用设置
 async function saveGeneralSettings() {
-  const settings: { colorTheme?: ColorTheme, theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, taskExecutor?: TaskExecutorId, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean, startupPortMode?: 'sequential' | 'random', startupPortMin?: number, startupPortMax?: number } = {}
+  const settings: { colorTheme?: ColorTheme, theme?: 'light' | 'dark' | 'auto', locale?: SupportLocale, notifyPageOnTaskDone?: boolean, notifyBrowserOnTaskDone?: boolean, notifySoundOnTaskDone?: boolean, worktreeIsolation?: boolean, startupPortMode?: 'sequential' | 'random', startupPortMin?: number, startupPortMax?: number } = {}
 
   // 启动端口校验放在最前：范围非法时整次通用设置保存中止（避免只保存了主题/语言却悄悄丢了端口修改）
   const draftPortMin = Number(tempStartupPortMin.value)
@@ -2297,38 +2513,23 @@ async function saveGeneralSettings() {
   if (tempColorTheme.value !== initColorTheme) settings.colorTheme = tempColorTheme.value
 
   // 保存语言设置（如果与初始值不同）
-  if (tempLocale.value !== initLocale) {
-    settings.locale = tempLocale.value
-    localeStore.changeLocale(tempLocale.value)
-    initLocale = tempLocale.value
-  }
+  if (tempLocale.value !== initLocale) settings.locale = tempLocale.value
 
-  // 保存任务执行器默认值（如果与初始值不同）
-  if (tempTaskExecutor.value !== initTaskExecutor) {
-    settings.taskExecutor = tempTaskExecutor.value
-    initTaskExecutor = tempTaskExecutor.value
-  }
-
-  // 保存三个提示通道开关（各自与初始值比较，只把变了的那个发出去 ——
-  // 三个键互相独立，多带一个就等于替用户把他没碰的开关也重写一遍）
+  // 保存三个提示通道开关（各自与初始值比较，只把变了的那个发出去）
   if (tempNotifyPageOnTaskDone.value !== initNotifyPageOnTaskDone) {
     settings.notifyPageOnTaskDone = tempNotifyPageOnTaskDone.value
-    initNotifyPageOnTaskDone = tempNotifyPageOnTaskDone.value
   }
   if (tempNotifyBrowserOnTaskDone.value !== initNotifyBrowserOnTaskDone) {
     settings.notifyBrowserOnTaskDone = tempNotifyBrowserOnTaskDone.value
-    initNotifyBrowserOnTaskDone = tempNotifyBrowserOnTaskDone.value
   }
   if (tempNotifySoundOnTaskDone.value !== initNotifySoundOnTaskDone) {
     settings.notifySoundOnTaskDone = tempNotifySoundOnTaskDone.value
-    initNotifySoundOnTaskDone = tempNotifySoundOnTaskDone.value
   }
-  // Worktree 隔离总开关（只在变了对才发 —— 与提示通道同一套"只发改了的"语义）
+  // Worktree 隔离总开关
   if (tempWorktreeIsolation.value !== initWorktreeIsolation) {
     settings.worktreeIsolation = tempWorktreeIsolation.value
-    initWorktreeIsolation = tempWorktreeIsolation.value
   }
-  // 启动端口策略（只发改了的；保存成功后再更新初始值，失败时保存按钮仍保留）
+  // 启动端口策略
   if (tempStartupPortMode.value !== initStartupPortMode) {
     settings.startupPortMode = tempStartupPortMode.value
   }
@@ -2343,9 +2544,15 @@ async function saveGeneralSettings() {
     if (saved) {
       initTheme = tempTheme.value
       initColorTheme = tempColorTheme.value
+      initLocale = tempLocale.value
+      initNotifyPageOnTaskDone = tempNotifyPageOnTaskDone.value
+      initNotifyBrowserOnTaskDone = tempNotifyBrowserOnTaskDone.value
+      initNotifySoundOnTaskDone = tempNotifySoundOnTaskDone.value
+      initWorktreeIsolation = tempWorktreeIsolation.value
       initStartupPortMode = tempStartupPortMode.value
       initStartupPortMin = draftPortMin
       initStartupPortMax = draftPortMax
+      dirtyBaselineVersion.value += 1
       ElMessage.success($t('@42BB9:通用设置已保存'))
     }
     return saved
@@ -2439,6 +2646,50 @@ async function onResetUiLayout() {
   }
 }
 
+// 预设提示词：草稿全量提交（按板块）。校验只拦"点了没反应"的坏数据（空条目），
+// 长度/条数上限由 input 的 maxlength 与后端归一化兜底。
+async function savePresetPrompts(): Promise<boolean> {
+  // 默认模式：校验草稿并提交预设；Agent 生成模式：只切来源，不把内置文案快照成自定义
+  if (presetModeDraft.value === 'default') {
+    for (const scope of AGENT_PRESET_SCOPES) {
+      const draft = presetDrafts.value[scope.id] || []
+      const scopeName = $t(scope.labelKey)
+      if (draft.length === 0) {
+        ElMessage.warning($t('@42BB9:「{scope}」一条预设都没有 —— 想用回内置版本请点「恢复默认」，或先添加一条', { scope: scopeName }))
+        return false
+      }
+      if (draft.some(x => !x.label.trim() || !x.prompt.trim())) {
+        ElMessage.warning($t('@42BB9:「{scope}」有预设的标题或内容为空', { scope: scopeName }))
+        return false
+      }
+    }
+    const payload = buildPresetsPayload()
+    const ok = await configStore.saveAiSettings({
+      agentPresetMode: 'default',
+      agentPresetPrompts: payload.agentPresetPrompts,
+      agentPresetPromptsByView: payload.agentPresetPromptsByView,
+    })
+    if (!ok) return false
+  } else {
+    const ok = await configStore.saveAiSettings({ agentPresetMode: 'ai' })
+    if (!ok) return false
+  }
+  // 用 trim 后的值对齐草稿：否则"看着一样但还挂着 dirty"（末尾空格造成假差异）
+  initPresetDraft()
+  ElMessage.success($t('@42BB9:预设提示词已保存'))
+  return true
+}
+
+async function saveTasksSettings(): Promise<boolean> {
+  const generalSaved = await saveGeneralSettings()
+  if (!generalSaved) return false
+  if (presetDirty.value) {
+    const ok = await savePresetPrompts()
+    if (!ok) return false
+  }
+  return true
+}
+
 // 保存设置
 async function handleSave() {  // 配置编辑 tab 单独处理
   if (activeTab.value === 'config') {
@@ -2449,43 +2700,20 @@ async function handleSave() {  // 配置编辑 tab 单独处理
   if (activeTab.value === 'editor') {
     configStore.ui.editorAutoSave = tempEditorAutoSave.value
     configStore.ui.fileTreeAutoRefresh = tempFileTreeAutoRefresh.value
+    dirtyBaselineVersion.value += 1
     ElMessage.success($t('@42BB9:编辑器设置已保存'))
-    visible.value = false
+    closeDialogImmediately()
     return
   }
-  // 预设提示词：草稿全量提交（按板块）。校验只拦"点了没反应"的坏数据（空条目），
-  // 长度/条数上限由 input 的 maxlength 与后端归一化兜底。
+  // AI 模型配置的项都是即时保存，没有底部保存草稿
   if (activeTab.value === 'ai-models') {
-    // 默认模式：校验草稿并提交预设；Agent 生成模式：只切来源，不把内置文案快照成自定义
-    if (presetModeDraft.value === 'default') {
-      for (const scope of AGENT_PRESET_SCOPES) {
-        const draft = presetDrafts.value[scope.id] || []
-        const scopeName = $t(scope.labelKey)
-        if (draft.length === 0) {
-          ElMessage.warning($t('@42BB9:「{scope}」一条预设都没有 —— 想用回内置版本请点「恢复默认」，或先添加一条', { scope: scopeName }))
-          return
-        }
-        if (draft.some(x => !x.label.trim() || !x.prompt.trim())) {
-          ElMessage.warning($t('@42BB9:「{scope}」有预设的标题或内容为空', { scope: scopeName }))
-          return
-        }
-      }
-      const payload = buildPresetsPayload()
-      const ok = await configStore.saveAiSettings({
-        agentPresetMode: 'default',
-        agentPresetPrompts: payload.agentPresetPrompts,
-        agentPresetPromptsByView: payload.agentPresetPromptsByView,
-      })
-      if (!ok) return
-    } else {
-      const ok = await configStore.saveAiSettings({ agentPresetMode: 'ai' })
-      if (!ok) return
-    }
-    // 用 trim 后的值对齐草稿：否则"看着一样但还挂着 dirty"（末尾空格造成假差异），
-    // footer 的保存按钮会一直杵在那儿
-    initPresetDraft()
-    ElMessage.success($t('@42BB9:预设提示词已保存'))
-    visible.value = false
+    closeDialogImmediately()
+    return
+  }
+  // 任务与派发：WorkTree / 提示通道开关 + 工作台提示词
+  if (activeTab.value === 'tasks') {
+    const saved = await saveTasksSettings()
+    if (saved) closeDialogImmediately()
     return
   }
   // 保存通用设置
@@ -2505,12 +2733,13 @@ async function handleSave() {  // 配置编辑 tab 单独处理
     if (userSaved) {
       initUserName = tempUserName.value
       initUserEmail = tempUserEmail.value
+      dirtyBaselineVersion.value += 1
     }
   }
 
   const cfgSaved = await saveGlobalGitConfigs()
   if (userSaved && cfgSaved) {
-    visible.value = false
+    closeDialogImmediately()
   }
 }
 
@@ -2525,6 +2754,7 @@ async function onClickConfigTab() {
       ElMessage.warning(formatData.message || $t('@42BB9:配置文件格式可能有问题'))
     }
     configEditorText.value = JSON.stringify(configStore.config, null, 2)
+    configEditorInitialText.value = configEditorText.value
   } catch {
     ElMessage.error($t('@42BB9:加载配置失败'))
   }
@@ -2572,7 +2802,7 @@ async function saveConfigJson() {
     }
     await configStore.loadConfig()
     ElMessage.success($t('@42BB9:配置已保存'))
-    visible.value = false
+    closeDialogImmediately()
   } catch (err: any) {
     ElMessage.error(`${$t('@42BB9:保存配置失败: ')}${err.message || err}`)
   } finally {
@@ -3212,6 +3442,117 @@ async function openSystemConfigFile() {
   /* 内容区是可滚动的：没有这条线时，滚到中间的行会被 footer 齐刷刷切一半，
      看上去像渲染坏了。一条 hairline 把「滚动区」和「操作区」分开就正常了。 */
   border-top: 1px solid var(--border-color);
+}
+
+/* 保存边界提示：非实时生效页面顶部的一行弱说明 / footer 的未保存提示 */
+.settings-lifetime-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.footer-unsaved-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+/* 任务与派发 / AI 模型配置的二级子 tab */
+.settings-subtabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.settings-subtab {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: var(--radius-base);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: color var(--transition-fast) var(--ease-custom),
+    background-color var(--transition-fast) var(--ease-custom);
+}
+
+.settings-subtab:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.settings-subtab.active {
+  color: var(--color-primary);
+  background: var(--tint-primary-08);
+  font-weight: 600;
+}
+
+.settings-subtab:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.tasks-subpanel,
+.ai-models-subpanel {
+  min-width: 0;
+}
+
+.tasks-subpanel--dispatch {
+  padding-top: 16px;
+  outline: none;
+}
+
+.tasks-subpanel--prompts .settings-section:first-child {
+  margin-top: 0;
+}
+
+.dispatch-priority-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.project-toggle .executor-manual-hint {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.dispatch-priority-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dispatch-priority-link:hover {
+  text-decoration: underline;
+}
+
+.dispatch-priority-link:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.model-list-drag-hint {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  cursor: default;
+  user-select: none;
 }
 
 /* 配置编辑面板 */
