@@ -638,6 +638,7 @@ async function confirmRemove(p: ProjectSummary) {
 /* 收起左栏（标题行最左）：无边框图标按钮，26px 命中区与看板那枚同名按钮同尺寸。
    hover 才显底色 —— 常驻的底色会把它读成"这一行的一个开关"，而它是一次性动作。 */
 .proj__fold-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -665,6 +666,7 @@ async function confirmRemove(p: ProjectSummary) {
 /* 与 .proj__search 同一套框式语言：同高 24px、同边框 / 底色令牌，
    两者并排视觉上是一对；漏斗 14px 居中。 */
 .proj__filter-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -681,6 +683,17 @@ async function confirmRemove(p: ProjectSummary) {
     color var(--transition-fast) var(--ease-custom),
     border-color var(--transition-fast) var(--ease-custom),
     background var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：两枚 24/26px 的图标按钮 → 命中区扩到 --hit-target-min（28px），视觉不变 */
+.proj__fold-btn::after,
+.proj__filter-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .proj__filter-btn:hover {
   color: var(--text-primary);
@@ -738,6 +751,7 @@ async function confirmRemove(p: ProjectSummary) {
   box-shadow: var(--focus-ring-soft);
 }
 .proj__search-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -750,6 +764,18 @@ async function confirmRemove(p: ProjectSummary) {
   cursor: pointer;
   flex-shrink: 0;
   color: var(--text-meta);
+}
+/* 2026-12-31 a11y：16px 图标按钮 → 命中区扩到 28px（父级 .proj__search 只有 24px 高且
+   overflow:hidden 会裁掉外扩部分，纵向由父容器 24px 兜住；横向扩到 28px 让点击更容易）。
+   ::after 在父级裁剪内的部分已覆盖整个 16px 图标 + 左右各 6px。 */
+.proj__search-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .proj__search-btn:hover { color: var(--text-primary); }
 .proj__search-icon {
@@ -1060,6 +1086,7 @@ async function confirmRemove(p: ProjectSummary) {
 }
 /* 扁平化：无边框无底色，只靠图标颜色表达 hover，和「最近项目」卡片的操作按钮同一套语言 */
 .proj-item__action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1075,6 +1102,19 @@ async function confirmRemove(p: ProjectSummary) {
   transition:
     color var(--transition-fast) var(--ease-custom),
     background var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：可见 20px 图标，命中区用 ::after 扩到 --hit-target-min（28px），
+   不挤占行内布局。三颗按钮 gap 仅 2px，28px 命中区横向会互相盖 4px：重叠区由 DOM
+   顺序靠后的那颗接管，最左一颗的左侧仍独享 4px，每颗至少 22px 可点。
+   ::after 是按钮的一部分，点它等同点按钮（不依赖 JS 绑事件）。 */
+.proj-item__action::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .proj-item__action:hover {
   color: var(--color-primary);

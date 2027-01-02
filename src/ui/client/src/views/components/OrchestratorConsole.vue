@@ -1343,6 +1343,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 }
 /* 折叠按钮：22px 无底色图标按钮 */
 .oc__collapse {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1357,6 +1358,16 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   font-size: var(--font-size-mid);
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：22px 折叠按钮 → 命中区扩到 --hit-target-min（28px），视觉不变 */
+.oc__collapse::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .oc__collapse:hover { color: var(--color-primary); background: var(--bg-subtle); }
 .oc__collapse:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
@@ -1421,6 +1432,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 /* 间隔下拉与「立即报告」共用一套小号表单控件：静息有轻描边和圆角，
    hover / focus 再加强，避免头部两个控件像裸文字一样缺少可点反馈。 */
 .oc__interval {
+  position: relative;
   flex-shrink: 0;
   height: 24px;
   max-width: 116px;
@@ -1441,6 +1453,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 .oc__interval:focus-visible { border-color: var(--input-border-focus); box-shadow: var(--focus-ring-soft); }
 
 .oc__report-run {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1466,6 +1479,17 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 }
 .oc__report-run:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .oc__report-run:focus-visible { border-color: var(--input-border-focus); box-shadow: var(--focus-ring-soft); }
+/* 2026-12-31 a11y：两个 24px 高的表单控件（下拉 / 立即报告）命中区纵向扩到 28px */
+.oc__interval::after,
+.oc__report-run::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
+}
 .oc__report-run-icon { font-size: var(--font-size-xs); }
 /* 生成中：转起来。它可能等上十几秒（一次模型往返），没动静会让人以为按钮没生效 */
 .oc__report-run-icon.is-spin { animation: oc-spin 1s linear infinite; }
@@ -1536,6 +1560,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 /* 定位按钮（2026-10-14）：18px 无底图标按钮，跟报告头一行的小字号配套。
    位置在时间戳右边 —— 那头是"这份报告是什么"，这枚是"带我去看它讲的活" */
 .rp__locate {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1551,6 +1576,16 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom),
               background var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：20px 图标按钮 → 命中区扩到 28px */
+.rp__locate::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .rp__locate:hover { color: var(--color-primary); background: var(--bg-subtle); }
 .rp__locate:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
@@ -1657,6 +1692,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
    看起来像正文里的一句话，而不是一个动作。给一枚 primary 淡底胶囊：
    它落在正文与下面的事实区之间，位置本来就是要被看见的。 */
 .rp__more {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -1676,6 +1712,16 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 .rp__more:hover {
   color: var(--color-primary-dark);
   background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+}
+/* 2026-12-31 a11y：19px 高胶囊 → 命中区纵向扩到 28px */
+.rp__more::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .rp__more:focus-visible { outline: var(--focus-outline); outline-offset: 2px; }
 .rp__notice {
@@ -1699,6 +1745,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
    折起来后这一行仍然带关键信息（各自的 .oc__sect-brief），
    所以收起是"压缩"而不是"藏起来"。 */
 .oc__sect {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1715,6 +1762,16 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom),
               background var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：整行标题是开关，实测 25px 高 → 命中区纵向扩到 28px（宽度已满行） */
+.oc__sect::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .oc__sect:hover { color: var(--text-secondary); background: var(--bg-subtle); }
 .oc__sect:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
@@ -2061,6 +2118,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
 /* 模型下拉：与旁边执行器 pill 同一套刻度（26px 高 / 同边框同底色），不另起卡片容器 */
 .oc__model { vertical-align: middle; }
 .oc__model-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2084,6 +2142,16 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
   border-color: var(--input-border-hover);
 }
 .oc__model-btn:focus-visible { outline: none; box-shadow: var(--focus-ring-soft); }
+/* 2026-12-31 a11y：26px 高下拉 → 命中区纵向扩到 28px */
+.oc__model-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
+}
 .oc__model-name {
   overflow: hidden;
   white-space: nowrap;

@@ -2044,6 +2044,7 @@ onBeforeUnmount(() => {
 }
 
 .repo-card__action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2056,6 +2057,16 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
   cursor: pointer;
   transition: color var(--transition-fast), background var(--transition-fast);
+}
+/* 2026-12-31 a11y：可见方块 26px，命中区用透明 ::after 扩到 --hit-target-min（28px） */
+.repo-card__action::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .repo-card__action:hover:not(:disabled) {
   color: var(--color-primary);

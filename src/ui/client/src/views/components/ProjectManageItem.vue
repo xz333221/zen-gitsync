@@ -442,6 +442,7 @@ async function confirmRemove() {
   gap: 2px;
 }
 .pm-item__action {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -457,6 +458,16 @@ async function confirmRemove() {
   transition:
     color var(--transition-fast) var(--ease-custom),
     background var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：24px 方块太小（实测卡片区 24×24 按不到），视觉不变、命中区扩到 28px */
+.pm-item__action::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .pm-item__action:hover { color: var(--color-primary); background: var(--tint-primary-12); }
 .pm-item__action:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }

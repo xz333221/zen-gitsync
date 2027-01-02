@@ -2002,6 +2002,7 @@ function coverTitle(img: BoardImage): string {
   mask-composite: add;
 }
 .kb-card__btn {
+  position: relative;
   border: none;
   background: transparent;
   color: var(--text-meta);
@@ -2011,6 +2012,17 @@ function coverTitle(img: BoardImage): string {
   border-radius: var(--radius-base);
   cursor: pointer;
   transition: color var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：文字按钮实测高 18~20px（「执行/完成/停止/×」）→ 视觉不变，
+   命中区纵向扩到 28px（横向按内容宽，≥28px） */
+.kb-card__btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: var(--hit-target);
+  transform: translate(-50%, -50%);
 }
 .kb-card__btn:hover { color: var(--color-primary); background: var(--bg-subtle-hover); }
 .kb-card__btn--danger { font-size: var(--font-size-base); padding: 0 4px; }
@@ -2038,6 +2050,7 @@ function coverTitle(img: BoardImage): string {
  * 不另起一个色相，也不跟动作组抢"哪颗是主按钮"。位置在动作组之前（遮罩锚点在最后一行）。
  */
 .kb-card__retry {
+  position: relative;
   display: inline-block;
   margin-top: 6px;
   padding: 2px 10px;
@@ -2049,6 +2062,16 @@ function coverTitle(img: BoardImage): string {
   line-height: 18px;
   cursor: pointer;
   transition: background var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：胶囊实测 24px 高 → 命中区纵向扩到 28px，视觉不变 */
+.kb-card__retry::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .kb-card__retry:hover { background: var(--role-error-surface); }
 .kb-card__retry:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }

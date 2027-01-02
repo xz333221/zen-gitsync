@@ -1175,6 +1175,7 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
 
 /* 图标按钮只变颜色，不加底色/边框 */
 .board__icon-btn {
+  position: relative;
   border: none;
   background: transparent;
   color: var(--text-meta);
@@ -1188,6 +1189,16 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
   font-size: var(--font-size-base);
   transition: color var(--transition-fast) var(--ease-custom),
               background var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：26px 方块 → 命中区扩到 --hit-target-min（28px），视觉不变 */
+.board__icon-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .board__icon-btn:hover { color: var(--color-primary); background: var(--bg-subtle-hover); }
 .board__icon-btn:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
@@ -1358,6 +1369,7 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
 /* 24px 一枚：与标题行那枚 24px 项目图标同槽同高，整行不抬高。
    aria-label / title 说话 —— 图标没有文字，读屏和悬停提示都靠它。 */
 .board__view-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1369,6 +1381,17 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
   border-radius: var(--radius-base);
   cursor: pointer;
   transition: background var(--transition-fast) var(--ease-custom), color var(--transition-fast) var(--ease-custom);
+}
+/* 2026-12-31 a11y：24px 切换按钮 → 命中区扩到 28px（两枚 gap 2px，重叠区由后一枚接管） */
+.board__view-btn::after,
+.board__search-btn::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
 }
 .board__view-btn .el-icon { font-size: var(--font-size-base); }
 .board__view-btn:hover { color: var(--text-primary); }
@@ -1423,6 +1446,7 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
 /* 展开时放大镜染主色：它现在是"这一片正在筛"的开关，不只是颗图标 */
 .board__head-search.is-open .board__search-btn { color: var(--color-primary); }
 .board__search-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;

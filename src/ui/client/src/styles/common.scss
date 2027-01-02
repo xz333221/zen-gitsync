@@ -545,7 +545,50 @@ select option {
    使用方式：<button class="modern-btn btn-icon-32">...</button>
    ======================================================= */
 
-.btn-icon-24 { width: 24px; height: 24px; padding: 0; }
+/* =======================================================
+   可点击命中区（a11y，2026-12-31）
+   -------------------------------------------------------
+   5599 hub 页实测：464 个可见可点元素里 327 个（71%）小于 24×24px。
+   规则：**视觉尺寸不变，命中区用透明 ::after 向外扩**到至少 --hit-target-min（28px）；
+   触屏指针（@media (hover: none)）再抬到 --hit-target-touch（32px）。
+
+   用法：给按钮加 `.hit-target`（单独用即可，不需要包在某个卡片里）。
+   写自定义小按钮时也可以只写 `position: relative` + 下列 ::after 的写法；
+   已经 ≥28px 的按钮（如 IconButton 的 28/38/44）不用加。
+
+   注意：::after 区域在视觉按钮外侧 2~6px，父级若是 overflow:hidden 且贴边，
+   外扩部分会被裁掉（那也没关系，本来就被裁不到/可点不到，至少不会比改前小）。
+   ======================================================= */
+.hit-target {
+  position: relative;
+}
+
+.hit-target::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
+  /* 不挡内容、不触发事件冒泡（点到的还是按钮本身） */
+  z-index: 1;
+}
+
+/* 按钮本体只画 24px 的紧凑图标按钮（FileDiffViewer 的复制/打开/编辑器工具行等）：
+   视觉保持 24px，命中区跟 .hit-target 口径一致。
+   `.modern-btn` 自带 overflow:hidden，会把外扩的 ::after 一起裁掉，这里必须放开。 */
+.btn-icon-24 { position: relative; width: 24px; height: 24px; padding: 0; overflow: visible; }
+.btn-icon-24::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
+  z-index: 1;
+}
 .btn-icon-28 { width: 28px; height: 28px; padding: 0; }
 .btn-icon-32 { width: 32px; height: 32px; padding: 0; }
 .btn-icon-36 { width: 36px; height: 36px; padding: 0; }

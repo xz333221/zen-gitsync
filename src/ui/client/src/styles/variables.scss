@@ -674,6 +674,16 @@
   --control-padding-x-md: 12px;
   --control-padding-x-lg: 16px;
 
+  /* ===== 可点击命中区（a11y，2026-12-31） =====
+     实测 5599 hub 页 464 个可见可点元素里 327 个（71%）小于 24×24px。
+     这里定两条最小命中区：桌面鼠标 28px、触屏 32px（WCAG 2.5.8 最低 24px，留余量）。
+     视觉尺寸可以更小（紧凑图标仍 20/24px），命中区用 ::after 向外扩 —— 见 common.scss
+     的 `.hit-target` 工具类。只给交互元素用，别套在非按钮容器上。 */
+  --hit-target-min: 28px;
+  --hit-target-touch: 32px;
+  /* 统一命中区口径：桌面 28px；触屏下在文件末尾的 @media (hover: none) 里切到 32px */
+  --hit-target: var(--hit-target-min);
+
   /* ===== 扩展圆角 =====
      标准刻度：2/4/6/8/12 + full(50%)/pill(999)，供 tab 下划线 / 胶囊型徽标复用。 */
   --radius-pill: 999px;
@@ -977,3 +987,12 @@
 .transition-border { transition: var(--transition-border); }
 .transition-shadow { transition: var(--transition-shadow); }
 .transition-transform { transition: var(--transition-transform); }
+
+/* 触屏指针（手机/平板）：命中区口径统一抬到 --hit-target-touch（32px）。
+   必须写在根上（不是 common.scss 的局部媒体查询）—— 所有组件里的
+   `var(--hit-target)` 都会跟着切。 */
+@media (hover: none) {
+  :root {
+    --hit-target: var(--hit-target-touch);
+  }
+}

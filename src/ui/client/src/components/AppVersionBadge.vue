@@ -339,7 +339,10 @@ watch(() => props.autoCheck, (enabled) => {
 }
 
 /* ── 图标链接（GitHub / NPM） ── */
+/* 2026-12-31 a11y：可见方块仍是 22px（底栏 32px 高放得下），命中区用透明 ::after 扩到
+   28px（--hit-target-min），与 common.scss 的 .hit-target 同一口径；触屏抬到 32px。 */
 .badge-icon-link {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -356,6 +359,23 @@ watch(() => props.autoCheck, (enabled) => {
     color: var(--text-secondary);
     background: var(--bg-hover);
   }
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--hit-target));
+    height: max(100%, var(--hit-target));
+    transform: translate(-50%, -50%);
+  }
+}
+
+@media (hover: none) {
+  .badge-icon-link::after {
+    width: max(100%, var(--hit-target));
+    height: max(100%, var(--hit-target));
+  }
 }
 .badge-icon-link--npm:hover {
   color: var(--color-npm);
@@ -365,6 +385,9 @@ watch(() => props.autoCheck, (enabled) => {
 }
 
 .version-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
   font-family: monospace;
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
@@ -376,6 +399,17 @@ watch(() => props.autoCheck, (enabled) => {
   &:hover {
     color: var(--color-primary);
     background-color: rgba(0, 0, 0, 0.04);
+  }
+
+  /* 版本号文字只有 ~19px 高（2px padding + 13px 行高）：命中区纵向扩到 28px，不改变视觉行高 */
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, var(--hit-target));
+    height: max(100%, var(--hit-target));
+    transform: translate(-50%, -50%);
   }
 }
 
