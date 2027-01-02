@@ -1003,7 +1003,11 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
                 </svg>
               </el-icon>
             </button>
-            <div class="board__view-switch" role="tablist">
+            <div
+              class="board__view-switch"
+              role="tablist"
+              :aria-label="$t('@WORKBENCH:视图切换')"
+            >
               <button
                 type="button"
                 role="tab"
@@ -1338,17 +1342,18 @@ async function onSavePromptDraft(payload: { globalPrompt: string; projectPrompt:
   gap: 8px;
   flex-shrink: 0;
   min-width: 0;
+  flex-wrap: nowrap;
 }
 .board__new-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   border: none;
   background: var(--btn-primary-bg);
   color: var(--color-white);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   cursor: pointer;
   flex-shrink: 0;
   transition: color var(--transition-fast) var(--ease-custom),

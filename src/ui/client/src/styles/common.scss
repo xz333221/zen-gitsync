@@ -1118,33 +1118,21 @@ select option {
    骨架屏 (Skeleton) —— 通用 loading 占位
    ======================================================= */
 .skeleton {
-  --skeleton-bg: var(--bg-subtle);
-  --skeleton-highlight: var(--bg-container);
+  /* 中性占位：不再用主题强调色做实心块（首屏像被裁断的紫色角标残影）。
+     只用次级文字色兑 14% 透明度，深浅两套主题自动跟随。 */
+  --skeleton-bg: color-mix(in srgb, var(--text-secondary) 14%, transparent);
   display: block;
   position: relative;
   overflow: hidden;
   background: var(--skeleton-bg);
   border-radius: var(--radius-base);
+  animation: skeleton-breathe 1.8s var(--ease-in-out) infinite;
 }
 
-.skeleton::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--skeleton-highlight),
-    transparent
-  );
-  transform: translateX(-100%);
-  animation: skeleton-shimmer 1.6s var(--ease-in-out) infinite;
-}
-
-@keyframes skeleton-shimmer {
-  to {
-    transform: translateX(100%);
-  }
+/* 轻微呼吸，不再横扫流光：占位块是"还在加载"的弱提示，不该抢注意力 */
+@keyframes skeleton-breathe {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 1; }
 }
 
 .skeleton--text {
@@ -1327,10 +1315,11 @@ select option {
 @media (prefers-reduced-motion: reduce) {
   .lift-on-hover,
   .state-block__icon,
-  .skeleton::after {
+  .skeleton {
     transition: none !important;
     animation: none !important;
   }
+  .skeleton { opacity: 0.8; }
 
   .lift-on-hover:hover {
     transform: none;

@@ -81,6 +81,37 @@ const ordered = computed(() => {
   })
 })
 
+// ── 列表密度：简洁 / 详情（持久化） ─────────────────────────────────────
+// 项目行的分支（row2）与任务进度（row3）默认收起、hover / 键盘聚焦才展开；
+// 想一直看全每一行时切到「详情」—— 两种形态都基于同一份行结构，只切换是否常显。
+// 偏好落地 localStorage：刷新 / 重进工作台保持上一次的选择。
+const LIST_MODE_KEY = 'wb.projListMode.v1'
+const detailMode = ref((() => {
+  try {
+    return localStorage.getItem(LIST_MODE_KEY) === 'detail'
+  } catch {
+    return false
+  }
+})())
+function setDetailMode(detail: boolean) {
+  detailMode.value = detail
+  try {
+    localStorage.setItem(LIST_MODE_KEY, detail ? 'detail' : 'compact')
+  } catch {
+    /* 隐私模式 / 配额超限：不持久化也不影响本次使用 */
+  }
+}
+
+/** 任务计数的口径说明（总任务 = 待处理 + 进行中 + 已完成；与看板列头同一组数）。 */
+function statsBreakdown(stats: { total: number; todo: number; doing: number; done: number }): string {
+  return $t('@WORKBENCH:共 {total} 个任务（待处理 {todo} / 进行中 {doing} / 已完成 {done}）', {
+    total: stats.total,
+    todo: stats.todo,
+    doing: stats.doing,
+    done: stats.done,
+  })
+}
+
 // ── 筛选（纯前端） ──────────────────────────────────────────────────
 // 项目清单本来就整份在内存里（GET /api/workbench/projects 一次给全），
 // 筛选再走一趟后端只会多一次往返和一次"筛选态与服务端口径不一致"的可能，
@@ -142,10 +173,12 @@ function onSearchBlur() {
 const totals = computed(() => props.projects.reduce(
   (acc, p) => ({
     running: acc.running + p.stats.runningJobs,
+    todo: acc.todo + p.stats.todo,
+    doing: acc.doing + p.stats.doing,
     done: acc.done + p.stats.done,
     total: acc.total + p.stats.total,
   }),
-  { running: 0, done: 0, total: 0 }
+  { running: 0, todo: 0, doing: 0, done: 0, total: 0 }
 ))
 
 /**
@@ -249,7 +282,7 @@ async function confirmRemove(p: ProjectSummary) {
 </script>
 
 <template>
-  <section class="proj">
+  <section class="proj" :class="{ 'is-detail': detailMode }">
     <header class="proj__head">
       <!-- 收起左栏（2026-10-27 从看板顶栏搬来）：放在标题最前，和「项目列表」同一行。
            无边框图标按钮 —— 这一行右侧的漏斗/搜索是框式控件，两个不同职能不该同形。
@@ -289,8 +322,8 @@ async function confirmRemove(p: ProjectSummary) {
             type="button"
             class="proj__filter-btn"
             :class="{ 'is-on': filtersActive }"
-            :aria-label="$t('@WORKBENCH:筛选项目')"
-            :title="$t('@WORKBENCH:筛选项目')"
+            :aria-label="$t('@WORKBENCH:筛选项目列表（只看有任务 / 隐藏非 Git）')"
+            :title="$t('@WORKBENCH:筛选项目列表（只看有任务 / 隐藏非 Git）')"
           >
             <!-- filter.svg（Tabler icons，MIT）：漏斗 = 过滤 -->
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg">
@@ -368,6 +401,34 @@ async function confirmRemove(p: ProjectSummary) {
       </div>
     </header>
 
+    <!-- 列表形态切换：简洁（悬停展开分支/进度）↔ 详情（始终铺开三行）。
+         常驻一行 24px 居中小分段，当前态一眼可见，偏好落地 localStorage。 -->
+    <div
+      v-if="projects.length > 0"
+      class="proj__mode-row"
+      role="group"
+      :aria-label="$t('@WORKBENCH:项目列表显示方式')"
+    >
+      <div class="proj__mode">
+        <button
+          type="button"
+          class="proj__mode-btn"
+          :class="{ 'is-active': !detailMode }"
+          :aria-pressed="!detailMode"
+          :title="$t('@WORKBENCH:简洁：只显示项目名与时间，悬停展开分支与任务进度')"
+          @click="setDetailMode(false)"
+        >{{ $t('@WORKBENCH:简洁') }}</button>
+        <button
+          type="button"
+          class="proj__mode-btn"
+          :class="{ 'is-active': detailMode }"
+          :aria-pressed="detailMode"
+          :title="$t('@WORKBENCH:详情：始终显示分支与任务进度')"
+          @click="setDetailMode(true)"
+        >{{ $t('@WORKBENCH:详情') }}</button>
+      </div>
+    </div>
+
     <ul class="proj__list">
       <li
         class="proj-item proj-item--all"
@@ -419,7 +480,7 @@ async function confirmRemove(p: ProjectSummary) {
           <div
             v-if="totals.total > 0"
             class="proj-item__row3"
-            :title="$t('@WORKBENCH:只统计项目列表里这些项目名下的任务')"
+            :title="`${statsBreakdown(totals)} · ${$t('@WORKBENCH:只统计项目列表里这些项目名下的任务')}`"
           >
             <span class="proj-item__progress-text">
               {{ $t('@WORKBENCH:{done}/{total} 任务完成', { done: totals.done, total: totals.total }) }}
@@ -502,7 +563,11 @@ async function confirmRemove(p: ProjectSummary) {
           </div>
 
           <!-- 同上：这个项目一个任务都没有就不给进度行 -->
-          <div v-if="p.stats.total > 0" class="proj-item__row3">
+          <div
+            v-if="p.stats.total > 0"
+            class="proj-item__row3"
+            :title="statsBreakdown(p.stats)"
+          >
             <span class="proj-item__progress-text">
               {{ $t('@WORKBENCH:{done}/{total} 任务完成', { done: p.stats.done, total: p.stats.total }) }}
             </span>
@@ -661,6 +726,43 @@ async function confirmRemove(p: ProjectSummary) {
   background: var(--bg-subtle-hover);
 }
 .proj__fold-btn:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
+
+/* ── 列表形态切换（简洁 / 详情） ───────────────────────────────── */
+.proj__mode-row {
+  display: flex;
+  align-items: center;
+  padding: 0 12px 6px;
+  flex-shrink: 0;
+}
+.proj__mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+}
+.proj__mode-btn {
+  height: 20px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius-base);
+  background: transparent;
+  color: var(--text-meta);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  cursor: pointer;
+  transition: color var(--transition-fast) var(--ease-custom),
+              background var(--transition-fast) var(--ease-custom);
+}
+.proj__mode-btn:hover { color: var(--text-primary); }
+.proj__mode-btn.is-active {
+  color: var(--color-primary);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-card-rest);
+}
+.proj__mode-btn:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 
 /* ── 过滤入口（标题行，搜索左边）───────────────────────────────── */
 /* 与 .proj__search 同一套框式语言：同高 24px、同边框 / 底色令牌，
@@ -1252,6 +1354,14 @@ async function confirmRemove(p: ProjectSummary) {
   margin-top: 5px;
   opacity: 1;
 }
+/* 详情形态：不依赖 hover，分支与进度常显（与「全部项目」行同构的三行）。 */
+.proj.is-detail .proj-item:not(.proj-item--all) .proj-item__row2,
+.proj.is-detail .proj-item:not(.proj-item--all) .proj-item__row3 {
+  max-height: 20px;
+  opacity: 1;
+}
+.proj.is-detail .proj-item:not(.proj-item--all) .proj-item__row2 { margin-top: 2px; }
+.proj.is-detail .proj-item:not(.proj-item--all) .proj-item__row3 { margin-top: 5px; }
 
 .proj-empty {
   padding: 20px 12px;
