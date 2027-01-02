@@ -91,9 +91,172 @@ test('branchStatus: push 后 10 秒内 → 直接返回 ahead/behind 0', async (
   await app.invoke('GET', '/api/branch-status', { query: {} }, res)
   assert.equal(res.statusCode, 200)
   assert.equal(res.payload.hasUpstream, true)
+  assert.equal(res.payload.upstreamBranch, 'origin/feature-x', '快捷返回也只能用缓存里真实的上游分支名')
   assert.equal(res.payload.ahead, 0)
   assert.equal(res.payload.behind, 0)
   assert.equal(execGitCommandCalls, 0, 'push 同步窗口内不应打 git 子命令')
+})
+
+test('branchStatus: push 后 10 秒内但缓存没有 upstream → 不猜 origin/main,走 git 查询', async () => {
+  const app = makeApp()
+  let execGitCommandCalls = 0
+  const recentPushStatus = {
+    justPushed: true,
+    pushTime: Date.now() - 3000,
+    validDuration: 10000
+  }
+  registerBranchStatusRoutes({
+    app,
+    execGitCommand: async (args) => {
+      execGitCommandCalls++
+      if (args[0] === 'symbolic-ref') return { stdout: 'ux-check\n' }
+      if (args[0] === 'rev-parse') return { stdout: 'origin/ux-check\n' }
+      if (args[0] === 'rev-list') return { stdout: '1\t0\n' }
+      return { stdout: '' }
+    },
+    getIsGitRepo: () => true,
+    getBranchStatusCache: () => ({ currentBranch: null, upstreamBranch: null, lastUpdate: 0, cacheTimeout: 5000 }),
+    setBranchStatusCache: () => {},
+    getRecentPushStatus: () => recentPushStatus,
+    setRecentPushStatus: () => {}
+  })
+  const res = makeRes()
+  await app.invoke('GET', '/api/branch-status', { query: {} }, res)
+  assert.equal(res.statusCode, 200)
+  assert.equal(res.payload.upstreamBranch, 'origin/ux-check', '禁止回退猜 origin/main')
+  assert.equal(res.payload.ahead, 1)
+  assert.ok(execGitCommandCalls >= 3, '缓存未命中必须真的查 git')
+})
+
+test('branchStatus: 回归(推送后马上再提交) force=true 绕过 push 快捷返回 + 5秒缓存 → ahead 1', async () => {
+  const app = makeApp()
+  const calls = []
+  let pushStatusSet = null
+  const recentPushStatus = {
+    justPushed: true,
+    pushTime: Date.now() - 2000,
+    validDuration: 10000
+  }
+  registerBranchStatusRoutes({
+    app,
+    execGitCommand: async (args) => {
+      calls.push(args)
+      if (args[0] === 'symbolic-ref') return { stdout: 'ux-check\n' }
+      if (args[0] === 'rev-parse') return { stdout: 'origin/ux-check\n' }
+      if (args[0] === 'rev-list') return { stdout: '1\t0\n' }
+      return { stdout: '' }
+    },
+    getIsGitRepo: () => true,
+    getBranchStatusCache: () => ({
+      currentBranch: 'ux-check',
+      upstreamBranch: 'origin/ux-check',
+      lastUpdate: Date.now(),
+      cacheTimeout: 5000
+    }),
+    setBranchStatusCache: () => {},
+    getRecentPushStatus: () => recentPushStatus,
+    setRecentPushStatus: (v) => { pushStatusSet = v }
+  })
+  const res = makeRes()
+  await app.invoke('GET', '/api/branch-status', { query: { force: 'true' } }, res)
+  assert.equal(res.statusCode, 200)
+  assert.equal(res.payload.upstreamBranch, 'origin/ux-check')
+  assert.equal(res.payload.ahead, 1, '推送后新提交在 force 下必须如实显示 ahead 1')
+  assert.equal(res.payload.behind, 0)
+  assert.deepEqual(
+    calls.map(c => c[0]),
+    ['symbolic-ref', 'rev-parse', 'rev-list'],
+    'force=true 必须真正执行 git 查询'
+  )
+  assert.equal(pushStatusSet?.justPushed, false, '真实查询后应清掉 push 快捷标记')
+})
+
+test('branchStatus: 切换分支清缓存后 → 重新查 git,不返回旧分支缓存', async () => {
+  const app = makeApp()
+  let cache = {
+    currentBranch: 'old-branch',
+    upstreamBranch: 'origin/old-branch',
+    lastUpdate: Date.now(),
+    cacheTimeout: 5000
+  }
+  let currentBranch = 'old-branch'
+  let upstreamBranch = 'origin/old-branch'
+  let calls = 0
+  registerBranchStatusRoutes({
+    app,
+    execGitCommand: async (args) => {
+      calls++
+      if (args[0] === 'symbolic-ref') return { stdout: `${currentBranch}\n` }
+      if (args[0] === 'rev-parse') return { stdout: `${upstreamBranch}\n` }
+      if (args[0] === 'rev-list') return { stdout: '3\t1\n' }
+      return { stdout: '' }
+    },
+    getIsGitRepo: () => true,
+    getBranchStatusCache: () => cache,
+    setBranchStatusCache: (v) => { cache = v },
+    getRecentPushStatus: () => ({ justPushed: false, pushTime: 0, validDuration: 10000 }),
+    setRecentPushStatus: () => {}
+  })
+  const res1 = makeRes()
+  await app.invoke('GET', '/api/branch-status', { query: {} }, res1)
+  assert.equal(res1.payload.upstreamBranch, 'origin/old-branch')
+  const callsAfterFirst = calls
+
+  // 模拟 checkout 后 clearBranchCache()（index.js / git.js）
+  currentBranch = 'new-branch'
+  upstreamBranch = 'origin/new-branch'
+  cache = { currentBranch: null, upstreamBranch: null, lastUpdate: 0, cacheTimeout: 5000 }
+
+  const res2 = makeRes()
+  await app.invoke('GET', '/api/branch-status', { query: {} }, res2)
+  assert.equal(res2.payload.upstreamBranch, 'origin/new-branch', '切分支后不能串旧分支缓存')
+  assert.equal(res2.payload.ahead, 3)
+  assert.ok(calls > callsAfterFirst, '缓存已清应重新打 git 子命令')
+})
+
+test('branchStatus: 切换目录后缓存不串(非 git 清缓存 → 切到新仓库重新查)', async () => {
+  const app = makeApp()
+  let cache = { currentBranch: null, upstreamBranch: null, lastUpdate: 0, cacheTimeout: 5000 }
+  let isGitRepo = true
+  let repo = 'A'
+  const calls = []
+  registerBranchStatusRoutes({
+    app,
+    execGitCommand: async (args) => {
+      calls.push(args)
+      if (args[0] === 'symbolic-ref') return { stdout: repo === 'A' ? 'branch-a\n' : 'branch-b\n' }
+      if (args[0] === 'rev-parse') return { stdout: repo === 'A' ? 'origin/branch-a\n' : 'origin/branch-b\n' }
+      if (args[0] === 'rev-list') return { stdout: repo === 'A' ? '0\t0\n' : '2\t4\n' }
+      return { stdout: '' }
+    },
+    getIsGitRepo: () => isGitRepo,
+    getBranchStatusCache: () => cache,
+    setBranchStatusCache: (v) => { cache = v },
+    getRecentPushStatus: () => ({ justPushed: false, pushTime: 0, validDuration: 10000 }),
+    setRecentPushStatus: () => {}
+  })
+
+  const resA = makeRes()
+  await app.invoke('GET', '/api/branch-status', { query: {} }, resA)
+  assert.equal(resA.payload.upstreamBranch, 'origin/branch-a')
+
+  // 切到非 git 目录：isGitRepo=false，请求应清空旧仓库缓存
+  isGitRepo = false
+  const resNonGit = makeRes()
+  await app.invoke('GET', '/api/branch-status', { query: {} }, resNonGit)
+  assert.deepEqual(resNonGit.payload, { hasUpstream: false, ahead: 0, behind: 0 })
+  assert.equal(cache.currentBranch, null, '非 git 目录应清掉旧仓库分支缓存')
+
+  // 再切到仓库 B：即使 5s 内也不应复用仓库 A 的分支名
+  repo = 'B'
+  isGitRepo = true
+  const before = calls.length
+  const resB = makeRes()
+  await app.invoke('GET', '/api/branch-status', { query: {} }, resB)
+  assert.equal(resB.payload.upstreamBranch, 'origin/branch-b')
+  assert.equal(resB.payload.ahead, 2)
+  assert.equal(resB.payload.behind, 4)
+  assert.ok(calls.length > before, '仓库切换后必须重新查 git')
 })
 
 test('branchStatus: push 后 11 秒 → 失效,走 git 子命令', async () => {
