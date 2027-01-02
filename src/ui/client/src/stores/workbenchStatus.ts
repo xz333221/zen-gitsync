@@ -37,5 +37,35 @@ export const useWorkbenchStatusStore = defineStore('workbenchStatus', () => {
 
   const hasRunning = computed(() => runningCount.value > 0)
 
-  return { runningCount, hasRunning, setRunning }
+  // ── 「有任务已完成、但用户还没点进工作台看过」的未读计数（2026-12-31） ──
+  //
+  // 为什么另起一个数而不是并进 runningCount：
+  //   · runningCount 是服务端活跃执行快照（轮询写），完成后就归零 —— 任务跑完那一刻
+  //     如果用户正看着别的面板，左栏的绿角标直接消失，等于什么都没提醒到；
+  //   · 这个数只由客户端事件（useTaskNotifier 看到 running → done 跃迁）累加，
+  //     用户切到工作台视图即清零（App.vue 的 activeView watch + ActivityBar 点击），
+  //     是一个"看过就算了"的轻量未读提示，不写服务端、不弹窗。
+  // 页面刷新会丢（没落盘）：本来就只是提醒"刚才跑完的那条"，历史已完成任务在工作台里
+  // 一直都看得到，不值得为它再扩接口/写 localStorage。
+  const doneUnseenCount = ref(0)
+
+  function markDoneUnseen(n = 1) {
+    doneUnseenCount.value = Math.min(999, doneUnseenCount.value + Math.max(0, n | 0))
+  }
+
+  function clearDoneUnseen() {
+    doneUnseenCount.value = 0
+  }
+
+  const hasDoneUnseen = computed(() => doneUnseenCount.value > 0)
+
+  return {
+    runningCount,
+    hasRunning,
+    setRunning,
+    doneUnseenCount,
+    hasDoneUnseen,
+    markDoneUnseen,
+    clearDoneUnseen,
+  }
 })

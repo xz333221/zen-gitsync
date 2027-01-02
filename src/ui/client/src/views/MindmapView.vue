@@ -505,6 +505,13 @@ function formatSize(bytes: number): string {
         <span class="mm-dir-empty" v-else>{{ $t('@MINDMAP:请先添加目录') }}</span>
       </div>
       <div class="mm-toolbar-right">
+        <!--
+          2026-12-31：没有任何目录时，新建 / 导入 / 复制 / 保存四颗按钮全是禁用态还占满整排
+          （审计里看到空态顶栏一半是灰按钮）。这一排本身只在"有目录"时才有意义，
+          空态直接不渲染，只留左边的「添加目录」主 CTA 与外链；
+          有目录（哪怕还没选中文件）再恢复，各按钮自己的禁用逻辑不变。
+        -->
+        <template v-if="store.dirs.length > 0">
         <el-button
           size="small"
           :disabled="store.dirs.length === 0"
@@ -565,10 +572,13 @@ function formatSize(bytes: number): string {
           </template>
           {{ $t('@MINDMAP:保存') }}
         </el-button>
+        </template>
         <!--
           迁移出口：本地思维导图板块将来由在线版接管（2026-12-12 用户定的方向）。
           放工具栏末尾而不是空态里 —— 一旦打开文件，空态就消失了，而"去哪儿"这件事
           任何时候都该看得见。外链一律 target=_blank + rel=noopener。
+          2026-12-31：它在上面 v-if 模板之外 —— 空态里仍然留着（"去哪儿"任何时候都该看得见），
+          收掉的只是那排全是禁用态的文件操作按钮。
         -->
         <a
           class="mm-web-link"
@@ -838,6 +848,7 @@ function formatSize(bytes: number): string {
    它是"离开本地"的出口，不是对本文件的操作，不该和「保存」抢主色。
    不做边框/底色块（按钮已经够多了），hover 只给中性底色。 */
 .mm-web-link {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -858,6 +869,16 @@ function formatSize(bytes: number): string {
   height: 13px;
 }
 
+/* 2026-12-31 a11y：24px 高外链 → 命中区纵向扩到 --hit-target-min（28px） */
+.mm-web-link::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, var(--hit-target));
+  height: max(100%, var(--hit-target));
+  transform: translate(-50%, -50%);
+}
 .mm-web-link:hover {
   color: var(--text-secondary);
   background: var(--bg-hover);

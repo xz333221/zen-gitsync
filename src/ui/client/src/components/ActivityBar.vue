@@ -124,6 +124,17 @@ const editorDirtyBadge = computed(() => {
 
 const agentRunningBadge = computed(() => (agentStatus.runningCount > 99 ? '99+' : String(agentStatus.runningCount)))
 
+// 工作台未读完成数（2026-12-31）：任务在别的视图里跑完、用户还没点进工作台看过。
+// 与 runningCount 分开：running 走服务端活跃快照（绿，右上），这是客户端事件累加的
+// 未读提醒（蓝，右上；running 角标在场时让位，避免两枚叠在一起）。切到工作台即清。
+const workbenchDoneBadge = computed(() => (wbStatus.doneUnseenCount > 99 ? '99+' : String(wbStatus.doneUnseenCount)))
+const workbenchButtonLabel = computed(() => {
+  const parts: string[] = []
+  if (wbStatus.runningCount > 0) parts.push(`${wbStatus.runningCount} ${$t('@ACTBAR:个任务正在执行')}`)
+  if (wbStatus.hasDoneUnseen) parts.push(`${wbStatus.doneUnseenCount} ${$t('@ACTBAR:个已完成任务待查看')}`)
+  return parts.length ? `${$t('@ACTBAR:工作台')} · ${parts.join(' · ')}` : $t('@ACTBAR:工作台')
+})
+
 function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' | 'remotes' | 'projects' | 'monitor' | 'mindmap' | 'agent') {
   emit('update:activeView', view)
 }
@@ -293,12 +304,12 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
     </el-tooltip>
 
     <!-- 工作台 -->
-    <el-tooltip v-if="showPublicTabs" :content="$t('@ACTBAR:工作台')" placement="right" :show-after="300">
+    <el-tooltip v-if="showPublicTabs" :content="workbenchButtonLabel" placement="right" :show-after="300">
       <button
         class="activity-btn activity-btn--workbench"
         :class="{ active: props.activeView === 'workbench' }"
         @click="select('workbench')"
-        :aria-label="wbStatus.runningCount > 0 ? `${$t('@ACTBAR:工作台')} · ${wbStatus.runningCount} ${$t('@ACTBAR:个任务正在执行')}` : $t('@ACTBAR:工作台')"
+        :aria-label="workbenchButtonLabel"
         :aria-pressed="props.activeView === 'workbench'"
       >
         <!-- 工作台 = 看板三列：待处理（石板灰）/ 进行中（琥珀）/ 已完成（翠绿），
@@ -322,6 +333,14 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
           :title="$t('@ACTBAR:有任务正在执行')"
           aria-hidden="true"
         >{{ wbStatus.runningCount > 99 ? '99+' : wbStatus.runningCount }}</span>
+        <!-- 已完成但没看过：只挂蓝底数字，不弹窗；点进工作台就清零（App.vue 的 activeView watch）。
+             running 角标在场时让位（同一锚点），等活跃任务跑完再露出来。 -->
+        <span
+          v-if="wbStatus.runningCount === 0 && wbStatus.hasDoneUnseen"
+          class="wb-done-badge"
+          :title="$t('@ACTBAR:有已完成任务待查看')"
+          aria-hidden="true"
+        >{{ workbenchDoneBadge }}</span>
       </button>
     </el-tooltip>
 
@@ -559,6 +578,30 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
   z-index: 1;
 }
 
+/* 工作台「已完成但未查看」未读徽标：几何沿用 wb-running-badge，颜色取 primary（蓝），
+   与正在执行（绿）区分；仍按角标统一口径兑 55% 黑保证白字对比度 ≥6:1。 */
+.wb-done-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  line-height: 1;
+  color: #fff;
+  background: color-mix(in srgb, var(--color-primary) 55%, #000);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 2px var(--bg-container);
+  pointer-events: none;
+  animation: wb-badge-in var(--transition-base) var(--ease-spring);
+  z-index: 1;
+}
+
 /* 正在生成的对话数：从 dock mascot 没搬走的那套配色（紫，避开工作台绿 / 终端青 / Git 蓝 / 编辑器橙） */
 .agent-running-badge {
   position: absolute;
@@ -734,6 +777,7 @@ function select(view: 'git' | 'console' | 'editor' | 'source-map' | 'workbench' 
 
 @media (prefers-reduced-motion: reduce) {
   .wb-running-badge,
+  .wb-done-badge,
   .agent-running-badge,
   .git-uncommitted-badge,
   .git-sync-badge,

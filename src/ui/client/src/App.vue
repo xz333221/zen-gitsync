@@ -77,6 +77,7 @@ import { useLocaleStore } from '@stores/localeStore'
 import { useInstancesStore } from '@stores/instancesStore'
 import { useToolsStore } from '@stores/toolsStore'
 import { useMonitorStore } from '@stores/monitorStore'
+import { useWorkbenchStatusStore } from '@stores/workbenchStatus'
 import { useChatModelOverrideStore } from '@stores/chatModelOverride'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { ALL_AI_CONTEXT_SECTIONS, refreshAiContext, refreshAiContextForView } from '@/composables/useAiContextSync'
@@ -137,6 +138,8 @@ let backgroundStartTimer: number | null = null
 const taskNotifier = useTaskNotifier()
 // 左栏工作台角标的全局常驻数源（与是否打开过工作台视图解耦）
 const workbenchBadgeWatch = useWorkbenchBadgeWatch()
+// 工作台未读完成角标：由 useTaskNotifier 在任务跑完时累加，进制工作台即清零（见下方 watch）
+const wbStatus = useWorkbenchStatusStore()
 
 // 宿主服务端生命周期：检出服务端退出后尝试关标签页，关不掉则亮全屏遮罩。
 // 判定/关页逻辑在 composable 内，这里只负责「已确认退出」后的收尾——
@@ -499,6 +502,13 @@ watch(activeView, (view) => {
     // 同一个入口（内部含 isGitRepo 守卫 + 状态变化比对），别在这里另写一份
     void gitStore.refreshStatusOnFocus()
   }
+  // 切到工作台就算「看过了」：清掉左栏工作台图标上的未读完成角标（2026-12-31）
+  if (view === 'workbench') wbStatus.clearDoneUnseen()
+})
+
+// 人已经盯着工作台时跑完的任务不该再点亮未读角标：计数一变就当场清掉
+watch(() => wbStatus.doneUnseenCount, () => {
+  if (activeView.value === 'workbench') wbStatus.clearDoneUnseen()
 })
 
 // 面板切换 → 让服务端把 g ai 上下文里对应的板块刷一遍。
@@ -840,7 +850,10 @@ function stopVResize() {
            "基本不怎么用，不用放 header"）：Git 操作挂回 GitStatus 头部右侧，命令历史
            收进 Git 操作抽屉顶部。它们仍不在自动收起的提交表单里，工作区干净时也有入口。 -->
       <AppearanceMenu />
-      <!-- 系统监控指示器：header 右侧常驻展示 CPU/内存 -->
+      <!-- 系统监控指示器：header 右侧常驻的紧凑状态点（2026-12-31 降噪）
+           常态只有两颗 8px 中性灰圆点（不抢眼）；hover 的 tooltip 保留完整详情
+           （CPU 型号/核数/内存/空闲）；CPU 或内存 ≥80% 才染色并展开百分比读数；
+           点击跳系统监控视图。 -->
       <div v-if="monitorStore.overview" class="header-monitor">
         <el-tooltip placement="bottom" effect="dark" :show-after="200">
           <template #content>

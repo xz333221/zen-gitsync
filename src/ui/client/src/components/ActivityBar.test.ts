@@ -68,6 +68,60 @@ describe('ActivityBar 工作台活跃执行徽标', () => {
 })
 
 /**
+ * 工作台图标上的「已完成但未查看」未读徽标（2026-12-31）：
+ * 跟着 useWorkbenchStatusStore.doneUnseenCount 走，蓝色，running 角标在场时让位。
+ */
+describe('ActivityBar 工作台未读完成徽标', () => {
+  function wbBtn(w: VueWrapper<any>) {
+    return w.find('button[aria-label*="@ACTBAR:工作台"]')
+  }
+
+  it('没有未读完成时不显示', () => {
+    const w = mountWithSetup(ActivityBar, { props: { activeView: 'git', role: 'hub' } })
+    expect(w.find('.wb-done-badge').exists()).toBe(false)
+  })
+
+  it('有未读完成时出现，带待查看 title，清零后消失', async () => {
+    const w = mountWithSetup(ActivityBar, { props: { activeView: 'git', role: 'hub' } })
+    const store = useWorkbenchStatusStore()
+    store.markDoneUnseen()
+    store.markDoneUnseen()
+    await nextTick()
+    const badge = wbBtn(w).find('.wb-done-badge')
+    expect(badge.exists()).toBe(true)
+    expect(badge.text()).toBe('2')
+    expect(badge.attributes('title')).toBe('@ACTBAR:有已完成任务待查看')
+    expect(wbBtn(w).attributes('aria-label')).toContain('@ACTBAR:个已完成任务待查看')
+    // 工作台不是激活态，但还是蓝徽标提示
+    store.clearDoneUnseen()
+    await nextTick()
+    expect(w.find('.wb-done-badge').exists()).toBe(false)
+  })
+
+  it('超过 99 显示 99+', async () => {
+    const w = mountWithSetup(ActivityBar, { props: { activeView: 'git', role: 'hub' } })
+    useWorkbenchStatusStore().markDoneUnseen(120)
+    await nextTick()
+    expect(w.find('.wb-done-badge').text()).toBe('99+')
+  })
+
+  it('running 角标在场时未读徽标让位，不在同一锚点叠两枚', async () => {
+    const w = mountWithSetup(ActivityBar, { props: { activeView: 'git', role: 'hub' } })
+    const store = useWorkbenchStatusStore()
+    store.setRunning(1)
+    store.markDoneUnseen()
+    await nextTick()
+    expect(wbBtn(w).find('.wb-running-badge').exists()).toBe(true)
+    expect(wbBtn(w).find('.wb-done-badge').exists()).toBe(false)
+
+    store.setRunning(0)
+    await nextTick()
+    expect(wbBtn(w).find('.wb-running-badge').exists()).toBe(false)
+    expect(wbBtn(w).find('.wb-done-badge').exists()).toBe(true)
+  })
+})
+
+/**
  * Git 图标上的领先 / 落后徽标：落在按钮右下角（未提交徽标在右上角），
  * 跟着 gitStore.branchAhead / branchBehind 走。
  * 守的是「有领先或落后时左侧图标上必须看得到数字」这条线 —— 这个状态此前

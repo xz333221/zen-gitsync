@@ -1984,6 +1984,9 @@ export default {
   '@ACTBAR:个未保存文件': 'unsaved files',
   '@ACTBAR:个任务正在执行': 'running tasks',
   '@ACTBAR:有任务正在执行': 'Tasks are running',
+  // 2026-12-31: unread "finished but not viewed yet" badge on the workbench icon
+  '@ACTBAR:有已完成任务待查看': 'Completed tasks to review',
+  '@ACTBAR:个已完成任务待查看': 'completed tasks to review',
   // Ahead/behind badge on the Git icon (ActivityBar.vue)
   '@ACTBAR:领先 {count} 个提交': '{count} commits ahead',
   '@ACTBAR:落后 {count} 个提交': '{count} commits behind',
@@ -3289,6 +3292,11 @@ export default {
   '@PROJM:展开启动方式': 'Show startup commands',
   '@PROJM:收起启动方式': 'Hide startup commands',
   '@PROJM:推荐添加': 'Suggested',
+  // 2026-12-31: suggestions collapse to a one-line summary by default (see RecommendedProjects.vue)
+  '@PROJM:发现 {n} 个未加入仓库': '{n} repositories found to add',
+  '@PROJM:没有发现可以添加的仓库': 'No repositories to add',
+  '@PROJM:展开': 'Expand',
+  '@PROJM:收起': 'Collapse',
   '@PROJM:没有匹配的仓库，换个关键词试试': 'No matching repositories — try another keyword',
   '@PROJM:重新扫描': 'Rescan',
   '@PROJM:扫描已有项目所在的目录，列出还没加进来、且含 .git 的仓库': 'Scans the folders your projects live in and lists repositories (folders with .git) that are not added yet',

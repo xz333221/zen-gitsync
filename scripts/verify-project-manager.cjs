@@ -86,7 +86,25 @@ const SUGGESTIONS = [
 
 async function main() {
   resetFixture()
-  const browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
+  // 与其它 verify 脚本一致：本机没有 playwright 自带 chromium 时退回系统 Edge / Chrome
+  const browser = await (async () => {
+    const attempts = [
+      ['chromium', {}],
+      ['msedge', { channel: 'msedge' }],
+      ['chrome', { channel: 'chrome' }],
+    ]
+    const errors = []
+    for (const [name, opts] of attempts) {
+      try {
+        const b = await chromium.launch({ headless: true, args: ['--no-sandbox'], ...opts })
+        console.log('[verify] 浏览器:', name)
+        return b
+      } catch (e) {
+        errors.push(`${name}: ${String(e.message || e).split('\n')[0]}`)
+      }
+    }
+    throw new Error('没有可用的浏览器:\n  ' + errors.join('\n  '))
+  })()
   const context = await browser.newContext({ viewport: { width: 1500, height: 950 } })
   const page = await context.newPage()
 
@@ -409,9 +427,20 @@ async function main() {
       JSON.stringify(await toasts()))
     clearToasts()
 
-    // ── P5 推荐列表 ───────────────────────────────────────────────────
+    // ── P5 推荐列表（2026-12-31 起默认收成一行摘要，先验证默认收起再展开） ──
     addResponse = { success: true, alreadyKnown: false }   // 推荐项是"还没加进来"的，别沿用上一轮的 alreadyKnown
+    const recToggle = page.locator('.pm-rec__toggle')
     const recRows = page.locator('.pm-rec__item')
+    check('P5d 推荐区默认收起：只有一行摘要，列表不渲染',
+      (await recToggle.count()) === 1
+      && (await recToggle.first().getAttribute('aria-expanded')) === 'false'
+      && (await recRows.count()) === 0,
+      `expanded=${await recToggle.first().getAttribute('aria-expanded')}, rows=${await recRows.count()}`)
+    const recSummary = (await page.locator('.pm-rec__summary').first().textContent() || '').trim()
+    check('P5d2 摘要里写明了扫到几个未加入仓库', /发现 2 个未加入仓库/.test(recSummary), recSummary)
+    await recToggle.first().click()
+    await waitUntil(async () => (await recRows.count()) === 2, 5000)
+    check('P5d3 点摘要行展开后渲染列表', (await recRows.count()) === 2, `rows=${await recRows.count()}`)
     check('P5a 推荐列表渲染出 2 条', (await recRows.count()) === 2, `rows=${await recRows.count()}`)
     const before = addCalls.length
     await recRows.first().locator('.pm-rec__add').click()
@@ -422,8 +451,19 @@ async function main() {
     check('P5c 该行变成「已添加」', await waitUntil(async () => (await recRows.locator('.pm-rec__added').count()) === 1, 5000))
     clearToasts()
 
+    // 折叠偏好持久化：收起写 '1'、展开写 '0'（key: pm.recommendedCollapsed.v1）
+    await recToggle.first().click()
+    await waitUntil(async () => (await recRows.count()) === 0, 5000)
+    const collapsedKey = await page.evaluate(() => localStorage.getItem('pm.recommendedCollapsed.v1'))
+    check('P5d4 手动收起后记住偏好（localStorage = 1）', collapsedKey === '1', `key=${collapsedKey}`)
+    await recToggle.first().click()
+    await waitUntil(async () => (await recRows.count()) === 2, 5000)
+    const expandedKey = await page.evaluate(() => localStorage.getItem('pm.recommendedCollapsed.v1'))
+    check('P5d5 展开后记住偏好（localStorage = 0）', expandedKey === '0', `key=${expandedKey}`)
+
     // ── P5s 推荐区搜索（前端本地过滤：不应发出新的 recommended 请求） ─────
-    const recSearch = page.locator('.pm-rec__search input')
+    // 2026-12-31：搜索框早已上移到页头（.pm__search），推荐区跟着页头词过滤
+    const recSearch = page.locator('.pm__search input')
     const recNames = () => page.locator('.pm-rec__item .pm-rec__name').allTextContents()
     const waitRecRows = (n) => waitUntil(async () => (await recRows.count()) === n, 5000)
     const recCallsBefore = recommendedCalls

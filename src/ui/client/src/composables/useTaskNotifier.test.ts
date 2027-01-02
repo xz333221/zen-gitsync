@@ -75,6 +75,8 @@ const ui = vi.hoisted(() => {
 vi.mock('@/utils/uiEvents', () => ({ onUiEvent: ui.onUiEvent }))
 
 import { ElMessage } from 'element-plus'
+import { createTestPinia } from '@/test-utils/createTestPinia'
+import { useWorkbenchStatusStore } from '@stores/workbenchStatus'
 import {
   useTaskNotifier,
   isLiveJobStatus,
@@ -476,6 +478,78 @@ describe('useTaskNotifier 提示音', () => {
     es.frame('job:update', { id: 'j1', title: 't / t', status: 'done' })
     es.frame('job:update', { id: 'j1', title: 't / t', status: 'done' })
     expect(snd.played).toEqual(['done'])
+  })
+})
+
+// ── 工作台未读完成角标（2026-12-31） ─────────────────────────────────────
+// 跟上面三组刻意分开：未读计数不看三个通知开关，只要「在跑 → done」就累加。
+describe('useTaskNotifier 未读完成角标', () => {
+  it('三个提示通道全关时 running → done 照样累加未读数', () => {
+    createTestPinia()
+    const wb = useWorkbenchStatusStore()
+    const { es } = connect()
+    es.frame('job:update', runningJob('j1'))
+    es.frame('job:update', { id: 'j1', title: 't / t', status: 'done' })
+    expect(wb.doneUnseenCount).toBe(1)
+    expect(wb.hasDoneUnseen).toBe(true)
+    // 通道确实没走
+    expect(successCalls()).toHaveLength(0)
+    expect(snd.played).toEqual([])
+  })
+
+  it('出错 / 主动停止不算「已完成」，不累加未读', () => {
+    createTestPinia()
+    const wb = useWorkbenchStatusStore()
+    const { es } = connect()
+    es.frame('job:update', runningJob('a'))
+    es.frame('job:update', { id: 'a', title: 'A / A', status: 'error', error: 'boom' })
+    es.frame('job:update', runningJob('b'))
+    es.frame('job:update', { id: 'b', title: 'B / B', status: 'cancelled' })
+    expect(wb.doneUnseenCount).toBe(0)
+  })
+
+  it('hello 快照里的历史 done 帧、以及第一次见到就是 done 的帧都不累加', () => {
+    createTestPinia()
+    const wb = useWorkbenchStatusStore()
+    const { es } = connect()
+    es.frame('hello', { jobs: [{ id: 'old', title: 't / t', status: 'done' }] })
+    es.frame('job:update', { id: 'never-seen', title: 't / t', status: 'done' })
+    expect(wb.doneUnseenCount).toBe(0)
+  })
+
+  it('同一条 job 重复到达的 done 帧只计一次', () => {
+    createTestPinia()
+    const wb = useWorkbenchStatusStore()
+    const { es } = connect()
+    es.frame('job:update', runningJob('j1'))
+    es.frame('job:update', { id: 'j1', title: 't / t', status: 'done' })
+    es.frame('job:update', { id: 'j1', title: 't / t', status: 'done' })
+    expect(wb.doneUnseenCount).toBe(1)
+  })
+
+  it('多条任务各累加一次；clearDoneUnseen 清零后重新开始计', () => {
+    createTestPinia()
+    const wb = useWorkbenchStatusStore()
+    const { es } = connect()
+    es.frame('job:update', runningJob('a'))
+    es.frame('job:update', runningJob('b'))
+    es.frame('job:update', { id: 'a', title: 'A / A', status: 'done' })
+    es.frame('job:update', { id: 'b', title: 'B / B', status: 'done' })
+    expect(wb.doneUnseenCount).toBe(2)
+    wb.clearDoneUnseen()
+    expect(wb.doneUnseenCount).toBe(0)
+    expect(wb.hasDoneUnseen).toBe(false)
+  })
+
+  it('没有激活的 pinia 时不抛错（角标计数静默跳过）', async () => {
+    // 清掉前面用例留下的 activePinia：模拟极早启动期 / 没装 pinia 的单测环境
+    const { setActivePinia } = await import('pinia')
+    setActivePinia(undefined)
+    const { es } = connect()
+    expect(() => {
+      es.frame('job:update', runningJob('j1'))
+      es.frame('job:update', { id: 'j1', title: 't / t', status: 'done' })
+    }).not.toThrow()
   })
 })
 

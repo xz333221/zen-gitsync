@@ -40,6 +40,7 @@
 import { ElMessage } from 'element-plus'
 import { $t } from '@/lang/static'
 import { useConfigStore } from '@stores/configStore'
+import { useWorkbenchStatusStore } from '@stores/workbenchStatus'
 import { notifySystem, shouldUseSystemNotification } from '@/utils/taskNotify'
 import { playFinishSound } from '@/utils/taskSound'
 import { onUiEvent } from '@/utils/uiEvents'
@@ -164,6 +165,16 @@ export function useTaskNotifier() {
     if (!shouldAnnounce(prev, next)) return
     const kind = finishKind(next)
     if (!kind) return
+    // 未读完成角标（2026-12-31）：只要看到「在跑 → done」的跃迁就累加，**不依赖下面
+    // 三个提示通道开关** —— 用户把页面提示/浏览器通知/提示音全关了，左栏图标上的
+    // 未读小角标就是唯一的「刚才有任务跑完了」提醒。重复终态由 shouldAnnounce 挡掉，
+    // hello 首帧走 handleRaw 的单独分支不经过这里。store 不可用（单测 / 极早启动期）
+    // 时静默跳过，不能因为角标计数把整条提示链路带崩。
+    if (kind === 'done') {
+      try {
+        useWorkbenchStatusStore().markDoneUnseen()
+      } catch { /* store 不可用 → 不计数 */ }
+    }
     // 开关在 config.json（全局），每次读实时值：用户在设置里关掉后立刻生效
     const sw: NotifySwitches = { page: false, browser: false, sound: false }
     try {
