@@ -47,7 +47,7 @@ const hasAny = computed(() => store.list.length > 0)
 const count = computed(() => store.list.length)
 
 // 「关闭全部」现在把当前实例也算进去，所以只要列表里有实例就能用
-// （极端情况：只剩自己一个 → 按钮显示「关闭所有实例 (1)」，点了就关掉自己 + 本页）。
+// （只剩自己一个 → 按钮显示「关闭所有实例（含当前窗口，共 1 个）」，点了就关掉自己 + 本页）。
 const canCloseAll = computed(() => count.value > 0)
 
 // 触发器文本：总数 + 当前项目名
@@ -70,6 +70,15 @@ function pathSubtitle(instance: InstanceInfo): string {
 
 function instanceInitial(instance: InstanceInfo): string {
   return (instance.projectName || pathSubtitle(instance) || '?').slice(0, 1).toUpperCase()
+}
+
+/**
+ * 头像块首字是否以数字开头（例如目录名 `000000` 的首字 `0`）。
+ * 之前它画在左侧方块里，旁边是「关闭所有实例 (1)」—— 一个光秃秃的 0 很容易被误读成
+ * 「另一个计数器 / 0 个其他实例」。数字开头的项目改用文件夹图标，字母开头的仍显示首字母。
+ */
+function isDigitInitial(instance: InstanceInfo): boolean {
+  return /^[0-9]$/.test(instanceInitial(instance))
 }
 
 // 「当前实例的后台已经关了，收尾这个 tab」——「关闭当前实例」与「关闭所有实例
@@ -100,8 +109,8 @@ async function requestClose(instance: InstanceInfo) {
     ? $t('@INSSW:关闭当前实例')
     : $t('@INSSW:关闭实例')
   const content = isSelf
-    ? $t('@INSSW:关闭当前实例确认内容', { name: instance.projectName })
-    : $t('@INSSW:关闭实例确认内容', { name: instance.projectName, port: instance.port })
+    ? $t('@OPENGUI:将结束后台实例进程（当前窗口 {name}）并关闭本页，当前窗口正在运行的任务可能会中断。确定继续吗？', { name: instance.projectName })
+    : $t('@OPENGUI:将结束后台实例进程（{name}，端口 {port}），该窗口正在运行的任务可能会中断。确定继续吗？', { name: instance.projectName, port: instance.port })
   try {
     await ElMessageBox.confirm(content, title, {
       confirmButtonText: $t('@INSSW:确认关闭'),
@@ -139,7 +148,7 @@ async function requestCloseAll() {
   const target = count.value
   try {
     await ElMessageBox.confirm(
-      $t('@INSSW:关闭所有实例确认内容', { count: target }),
+      $t('@OPENGUI:将结束后台实例进程（含当前窗口，共 {count} 个实例），正在这些窗口运行的任务可能会中断。确定继续吗？', { count: target }),
       $t('@INSSW:关闭所有实例'),
       {
         confirmButtonText: $t('@INSSW:确认关闭'),
@@ -220,13 +229,13 @@ async function requestCloseAll() {
               class="instance-close-all"
               :class="{ 'is-loading': closingAll }"
               :disabled="closingAll || closingPid != null"
-              :aria-label="$t('@INSSW:关闭所有实例')"
-              :title="$t('@INSSW:关闭所有实例 {count}', { count })"
+              :aria-label="$t('@OPENGUI:关闭所有实例（含当前窗口，共 {count} 个）', { count })"
+              :title="$t('@OPENGUI:关闭所有实例（含当前窗口，共 {count} 个）', { count })"
               @click.stop.prevent="requestCloseAll"
             >
               <el-icon v-if="closingAll"><Loading /></el-icon>
               <el-icon v-else><Close /></el-icon>
-              <span>{{ $t('@INSSW:关闭所有实例 {count}', { count }) }}</span>
+              <span class="instance-close-all-text">{{ $t('@OPENGUI:关闭所有实例（含当前窗口，共 {count} 个）', { count }) }}</span>
             </button>
           </div>
         </li>
@@ -235,7 +244,28 @@ async function requestCloseAll() {
              内置独立关闭按钮走自己的 click,实现"先关后台再关 tab"流程) -->
         <el-dropdown-item v-if="store.currentInstance" disabled class="instance-menu-item instance-menu-item--current">
           <div class="instance-row instance-row--current">
-            <span class="instance-avatar" aria-hidden="true">{{ instanceInitial(store.currentInstance) }}</span>
+            <span
+              class="instance-avatar"
+              aria-hidden="true"
+              :title="$t('@OPENGUI:项目头像标识（非实例计数）')"
+            >
+              <svg
+                v-if="isDigitInitial(store.currentInstance)"
+                class="instance-avatar-icon"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+              </svg>
+              <template v-else>{{ instanceInitial(store.currentInstance) }}</template>
+            </span>
             <div class="instance-content">
               <div class="instance-row-main">
                 <span class="instance-name">{{ store.currentInstance.projectName }}</span>
@@ -271,7 +301,24 @@ async function requestCloseAll() {
           class="instance-menu-item"
         >
           <div class="instance-row">
-            <span class="instance-avatar" aria-hidden="true">{{ instanceInitial(inst) }}</span>
+            <span class="instance-avatar" aria-hidden="true" :title="$t('@OPENGUI:项目头像标识（非实例计数）')">
+              <svg
+                v-if="isDigitInitial(inst)"
+                class="instance-avatar-icon"
+                viewBox="0 0 24 24"
+                width="16"
+                height="16"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" />
+              </svg>
+              <template v-else>{{ instanceInitial(inst) }}</template>
+            </span>
             <div class="instance-content">
               <div class="instance-row-main">
                 <span class="instance-name">{{ inst.projectName }}</span>
@@ -431,12 +478,18 @@ async function requestCloseAll() {
   place-items: center;
   width: 30px;
   height: 30px;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   background: var(--bg-panel);
+  border: 1px solid var(--border-color);
   font-family: var(--font-mono, 'JetBrains Mono', monospace);
   font-size: var(--font-size-sm);
-  font-weight: 700;
+  font-weight: 600;
+  user-select: none;
+}
+
+.instance-avatar-icon {
+  display: block;
 }
 
 .instance-current-label {
@@ -579,6 +632,17 @@ async function requestCloseAll() {
 
 :global(.instance-switcher-popper .instance-close-all .el-icon) {
   font-size: var(--font-size-sm);
+}
+
+/* 文案变长后（「关闭所有实例（含当前窗口，共 N 个）」）允许左侧标题块压缩、
+   按钮文案本身不被截断也不把弹层撑破屏。 */
+:global(.instance-switcher-popper .instance-close-all-text) {
+  color: inherit;
+  white-space: nowrap;
+}
+
+:global(.instance-switcher-popper .instance-menu-header) {
+  flex-wrap: wrap;
 }
 
 :global(.instance-switcher-popper .instance-menu-item) {

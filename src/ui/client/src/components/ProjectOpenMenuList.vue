@@ -51,7 +51,7 @@ import {
   TOOL_DISPLAY_NAMES,
   desktopAppHint,
   desktopAppLabel,
-  launchGuiInNewTab,
+  openProjectGuiWindow,
   openDesktopApp,
   openPathInFileManager,
   openPathInTerminal,
@@ -72,6 +72,7 @@ const { toolMissing, tryOpenWithTool } = useOpenWithTool()
 const toolsStore = useToolsStore()
 const installVisible = ref(false)
 const installTool = ref<ToolId | null>(null)
+const launchingGui = ref(false)
 
 /**
  * 有官方桌面端、且本机桌面应用状态已知的工具（claude / codex / opencode /
@@ -121,14 +122,20 @@ async function openInTerminal() {
 }
 
 /**
- * 新开一个终端标签页，在这个项目目录里执行 `g ui`。
- * 服务端会剥掉 PORT 再启动，子进程自己挑空闲端口，不会和当前实例抢。
+ * 在后台以 project 角色静默启动该项目目录的 Git 面板（不弹 cmd 黑窗），
+ * 等健康检查通过后在本机浏览器新标签页打开。
  */
 async function launchGui() {
+  if (launchingGui.value) return
   emit('done')
-  const r = await launchGuiInNewTab(props.path)
-  if (r.success) ElMessage.success($t('@WORKBENCH:已在新标签页启动 g ui'))
-  else ElMessage.error(r.error || $t('@WORKBENCH:启动 g ui 失败'))
+  launchingGui.value = true
+  try {
+    const r = await openProjectGuiWindow(props.path)
+    if (r.success && r.url) window.open(r.url, '_blank', 'noopener,noreferrer')
+    else if (!r.success) ElMessage.error(r.error || $t('@WORKBENCH:启动 g ui 失败'))
+  } finally {
+    launchingGui.value = false
+  }
 }
 
 /**
@@ -211,12 +218,14 @@ async function openWithTool(tool: ToolId, permissionMode?: string) {
       class="proj-menu__item"
       role="menuitem"
       tabindex="-1"
+      :title="$t('@OPENGUI:在本机浏览器新标签页打开项目 Git 面板')"
+      :aria-busy="launchingGui"
       @click="launchGui"
       @keydown.enter.prevent="launchGui"
       @keydown.space.prevent="launchGui"
     >
       <span class="proj-menu__icon"><el-icon aria-hidden="true"><Promotion /></el-icon></span>
-      <span class="proj-menu__label">{{ $t('@WORKBENCH:在新标签页启动 g ui') }}</span>
+      <span class="proj-menu__label">{{ $t('@OPENGUI:在 Git 面板打开') }}</span>
     </li>
     <!-- 复制文件夹名称：放在"打开"这一组里，因为它操作的是项目目录本身，
          而不是"用哪个工具打开"（下面那组有独立标题）。 -->

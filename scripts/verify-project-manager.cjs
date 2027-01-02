@@ -55,6 +55,8 @@ const P_ALPHA = 'Z:\\zen-verify\\alpha-repo'
 const P_BETA = 'Z:\\zen-verify\\beta-repo'
 const P_GONE = 'Z:\\zen-verify\\gone-repo'
 const P_NEW = 'Z:\\zen-verify\\new-repo'
+const P_NOGIT = 'Z:\\zen-verify\\plain-folder'
+const P_LONG = 'C:\\workspace\\github_workspace\\a-very-long-parent-directory-name-for-ellipsis\\zen-gitsync'
 
 const git = (over = {}) => ({
   isGitRepo: true, branch: 'main', upstream: null, hasUpstream: false, detached: false,
@@ -74,9 +76,15 @@ let projectsFixture = []
 
 function resetFixture() {
   projectsFixture = [
-    entry('alpha-repo', P_ALPHA, { isCurrent: true, stats: stats({ total: 4, done: 3, progress: 75 }) }),
+    entry('alpha-repo', P_ALPHA, {
+      isCurrent: true,
+      git: git({ ahead: 2, behind: 1, changed: 3 }),
+      stats: stats({ total: 4, done: 3, progress: 75 }),
+    }),
     entry('beta-repo', P_BETA, { git: git({ branch: 'feat/x' }), stats: stats({ total: 2, done: 0, runningJobs: 1 }) }),
     entry('gone-repo', P_GONE, { exists: false, git: null, stats: stats() }),
+    entry('plain-folder', P_NOGIT, { git: git({ isGitRepo: false, branch: null }), stats: stats() }),
+    entry('long-path-repo', P_LONG, { stats: stats() }),
   ]
 }
 
@@ -185,6 +193,18 @@ async function main() {
     piOpenCalls.push(JSON.parse(route.request().postData() || '{}'))
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }) })
   })
+  // 「在 Git 面板打开」走后台静默启动接口：探针里桩掉，绝不真去 spawn g ui 或弹窗
+  const openGuiCalls = []
+  await page.route('**/api/open-project-gui', (route) => {
+    openGuiCalls.push(JSON.parse(route.request().postData() || '{}'))
+    route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ success: true, url: 'about:blank', port: 0 }),
+    })
+  })
+  await page.route('**/api/open-new-tab-gui', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify({ success: true }),
+  }))
 
   const toasts = () => page.evaluate(() => Array.from(document.querySelectorAll('.el-message')).map(n => (n.textContent || '').trim()))
   const hasToast = async (s) => (await toasts()).some(t => t.includes(s))
@@ -231,13 +251,40 @@ async function main() {
       JSON.stringify(recAbove))
 
     // ── P1 列表 ───────────────────────────────────────────────────────
-    await waitUntil(async () => (await pmRows.count()) >= 3, 15000)
-    check('P1a 渲染出 3 个项目行', (await pmRows.count()) === 3, `rows=${await pmRows.count()}`)
+    await waitUntil(async () => (await pmRows.count()) >= 5, 15000)
+    check('P1a 渲染出 5 个项目行', (await pmRows.count()) === 5, `rows=${await pmRows.count()}`)
     const alphaText = await rowByName('alpha-repo').textContent()
     check('P1b 行里有分支与进度', /main/.test(alphaText) && /3\/4 任务完成/.test(alphaText), alphaText.replace(/\s+/g, ' ').slice(0, 90))
-    check('P1c 行里有完整路径', alphaText.includes(P_ALPHA))
+    check('P1c 行里有完整路径（短路径不省略）', alphaText.includes(P_ALPHA))
     check('P1d 目录不存在的项目标了 chip', (await rowByName('gone-repo').locator('.pm-chip--missing').count()) === 1)
     check('P1e 当前项目的行有当前标记', (await rowByName('alpha-repo').locator('.pm-chip--current').count()) === 1)
+
+    // 同步徽标说明与任务进度分隔 + 非 Git 目录标识 + 中间省略保盘符
+    const dirtyChip = rowByName('alpha-repo').locator('.pm-chip--dirty')
+    check('P1m 未提交文件 ● 徽标带 title 与 aria-label（未提交 3 个文件）',
+      (await dirtyChip.getAttribute('title')) === '未提交 3 个文件'
+      && (await dirtyChip.getAttribute('aria-label')) === '未提交 3 个文件')
+    const aheadChip = rowByName('alpha-repo').locator('.pm-chip--ahead')
+    check('P1m2 领先远端 ↑ 徽标带准确 title', (await aheadChip.getAttribute('title')) === '领先远端 2 个提交')
+    check('P1m3 同步徽标组与任务进度之间有分隔',
+      (await rowByName('alpha-repo').locator('.pm-item__sep').count()) === 1)
+    check('P1n 非 Git 目录显示「非 Git 目录」弱化标签',
+      (await rowByName('plain-folder').locator('.pm-chip--nogit').textContent() || '').includes('非 Git 目录')
+      && (await rowByName('gone-repo').locator('.pm-chip--nogit').count()) === 0)
+    const longPathInfo = await rowByName('long-path-repo').locator('.pm-item__path').evaluate((el) => ({
+      text: (el.textContent || '').trim(), title: el.getAttribute('title') || '',
+    }))
+    check('P1o 长路径中间省略保住盘符 C:\\ 与末级 zen-gitsync，完整路径在 title',
+      longPathInfo.text.startsWith('C:\\') && longPathInfo.text.includes('…')
+      && longPathInfo.text.endsWith('zen-gitsync') && longPathInfo.title === P_LONG,
+      JSON.stringify(longPathInfo))
+
+    // 「在 Git 面板打开」入口：走 /api/open-project-gui，不走旧 /api/open-new-tab-gui
+    await rowByName('alpha-repo').locator('.pm-item__git-open').click()
+    await waitUntil(async () => openGuiCalls.length === 1, 8000)
+    check('P1p 「在 Git 面板打开」调 /api/open-project-gui 并携带该行路径',
+      openGuiCalls.length === 1 && openGuiCalls[0].path === P_ALPHA, JSON.stringify(openGuiCalls))
+
     await page.screenshot({ path: path.join(SHOT_DIR, 'pm-list.png') })
 
     // ── P1f 卡片正面不再摆工具图标（用户 2026-10-16：太多了，看着好乱） ──
@@ -381,8 +428,8 @@ async function main() {
     // ⚠️ 必须等这条 toast 真的出现：上面那个 waitUntil 只等到"请求被发出"，
     //    响应回来之前查 .el-message 一定是空的（第一版就踩了这个竞态）
     check('P2b 提示里说清了任务仍保留', await waitToast('2 条任务仍保留'), JSON.stringify(await toasts()))
-    const shrank = await waitUntil(async () => (await pmRows.count()) === 2, 8000)
-    check('P2c 删除后列表就地刷新（行数 3 → 2）', shrank, `rows=${await pmRows.count()}`)
+    const shrank = await waitUntil(async () => (await pmRows.count()) === 4, 8000)
+    check('P2c 删除后列表就地刷新（行数 5 → 4）', shrank, `rows=${await pmRows.count()}`)
     clearToasts()
 
     // ── P4 添加项目（成功） ───────────────────────────────────────────
@@ -400,7 +447,7 @@ async function main() {
     check('P4c 成功 toast', await waitToast('已添加到项目列表'), JSON.stringify(await toasts()))
     const closed = await waitUntil(async () => !(await addDialogVisible()), 8000)
     check('P4d 成功后弹窗关闭', closed)
-    const grown = await waitUntil(async () => (await pmRows.count()) === 3, 8000)
+    const grown = await waitUntil(async () => (await pmRows.count()) === 5, 8000)
     check('P4e 列表刷新后能看到新项目', grown, `rows=${await pmRows.count()}`)
     clearToasts()
 

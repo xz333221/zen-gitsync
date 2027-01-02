@@ -35,6 +35,8 @@ export interface OpenDirectoryResult {
   message?: string
   /** 服务端返回的失败原因，或网络层异常信息 */
   error?: string
+  /** 后台 Git 面板就绪后的访问地址（openProjectGuiWindow 成功时返回） */
+  url?: string
 }
 
 /** ToolId → 后端端点。新增工具时这里和 TOOL_DISPLAY_NAMES 一起加，别再往组件里写 URL */
@@ -134,7 +136,11 @@ async function post(path: string, body: Record<string, unknown>): Promise<OpenDi
     if (!resp.ok || !data?.success) {
       return { success: false, error: data?.error || `HTTP ${resp.status}` }
     }
-    return { success: true, message: typeof data.message === 'string' ? data.message : undefined }
+    return {
+      success: true,
+      message: typeof data.message === 'string' ? data.message : undefined,
+      url: typeof data.url === 'string' ? data.url : undefined,
+    }
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
@@ -161,6 +167,14 @@ export function openPathInAi(dirPath: string): Promise<OpenDirectoryResult> {
  */
 export function launchGuiInNewTab(dirPath: string): Promise<OpenDirectoryResult> {
   return post('/api/open-new-tab-gui', { path: dirPath })
+}
+
+/**
+ * 后台静默启动目标目录的项目 Git 面板（--role=project，无 cmd 黑窗），就绪后返回访问 url。
+ * 调用方拿到 url 后用 window.open(url, '_blank', 'noopener,noreferrer') 在本机浏览器开新标签页。
+ */
+export function openProjectGuiWindow(dirPath: string): Promise<OpenDirectoryResult> {
+  return post('/api/open-project-gui', { path: dirPath })
 }
 
 /**

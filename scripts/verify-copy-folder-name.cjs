@@ -15,7 +15,7 @@
  *      见 a1982bb4，两边都要钉住，谁再被合并/调错都会红）
  *   B1 「打开方式」菜单里出现「复制文件夹名称」
  *   B2 点它写入的是**该项目名**（= 该行 title 里完整路径的 basename，不是路径），且菜单随即关闭
- *   B3 反向锚：原有三项（文件管理器 / 终端 / 新标签页 g ui）与「用工具打开」标题都还在
+ *   B3 反向锚：原有三项（文件管理器 / 终端 / 新标签页 Git 面板）与「用工具打开」标题都还在
  *   B4 位置锚：新项要落在「打开」组里（分隔线之前），不掉进「用工具打开」那组
  *
  * 两处踩过的坑（写脚本时记下来，免得下次重踩）：
@@ -191,7 +191,10 @@ async function main() {
       //    只查 .proj-menu__label 会漏掉它，误报"少了一项"。
       const labels = (await menu.locator('.proj-menu__label').allTextContents()).map(s => s.trim())
       const titles = (await menu.locator('.proj-menu__title').allTextContents()).map(s => s.trim())
-      const keep = ['在文件管理器中打开', '在终端中打开', '在新标签页启动 g ui', '用工具打开', '用 Claude Code 打开']
+      // 菜单文案已升级为「在 Git 面板打开」（后台静默启动、不弹 cmd 黑窗），两种措辞都兼容，守住"这一项还在"
+      const keep = ['在文件管理器中打开', '在终端中打开', '用工具打开', '用 Claude Code 打开']
+      const guiLabelPresent = labels.some(l => l === '在 Git 面板打开' || l === '在新标签页启动 g ui')
+      check('B3a Git 面板入口仍在菜单里', guiLabelPresent, `labels=${labels.filter(l => l.includes('Git') || l.includes('g ui')).join(' / ')}`)
       const missing = keep.filter(k => !labels.includes(k) && !titles.includes(k))
       check('B3 原有菜单项一个不少', missing.length === 0, missing.length ? `缺: ${missing.join(' / ')}` : `label ${labels.length} 项 + 标题 ${titles.length} 个`)
 

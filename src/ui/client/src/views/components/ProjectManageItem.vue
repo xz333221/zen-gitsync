@@ -33,11 +33,13 @@
 <script setup lang="ts">
 import { GitBranch } from 'kubai-icons-vue/line'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import ProjectOpenMenuList from '@components/ProjectOpenMenuList.vue'
 import ProjectStartupAiPanel from '@components/ProjectStartupAiPanel.vue'
 import { useIconFallback } from '@/composables/useIconFallback'
+import { openProjectGuiWindow } from '@/composables/useDirectoryOpenActions'
 import { $t } from '@/lang/static'
+import { formatMiddleEllipsisPath } from '@/utils/formatPath'
 import { relativeTimeFromIso } from '@/utils/relativeTime'
 import type { ProjectSummary } from '@/types/workbench'
 
@@ -109,6 +111,31 @@ function gitLine(p: ProjectSummary): string {
 
 function hasBranchIcon(p: ProjectSummary): boolean {
   return !!(p.git && p.git.isGitRepo && (p.git.detached || p.git.branch))
+}
+
+/** 非 Git 目录：确认存在（非 exists===false）且明确探到 isGitRepo === false 时才标「非 Git 目录」 */
+const isNonGitDir = computed(() =>
+  props.project.exists !== false && !!props.project.git && props.project.git.isGitRepo === false,
+)
+
+const hasGitSyncChips = computed(() => {
+  const g = props.project.git
+  return !!(g && g.isGitRepo && (g.ahead > 0 || g.behind > 0 || g.changed > 0))
+})
+
+const displayPath = computed(() => formatMiddleEllipsisPath(props.project.path))
+
+const openingGitGui = ref(false)
+async function openGitPanel() {
+  if (openingGitGui.value || !canOpen.value) return
+  openingGitGui.value = true
+  try {
+    const r = await openProjectGuiWindow(props.project.path)
+    if (r.success && r.url) window.open(r.url, '_blank', 'noopener,noreferrer')
+    else if (!r.success) ElMessage.error(r.error || $t('@OPENGUI:无法打开项目 Git 面板'))
+  } finally {
+    openingGitGui.value = false
+  }
 }
 
 /**
@@ -186,17 +213,53 @@ async function confirmRemove() {
               <GitBranch v-if="hasBranchIcon(project)" class="pm-item__branch-icon" size="1em" />
               <span class="pm-item__branch-name">{{ gitLine(project) }}</span>
             </span>
-            <span v-if="project.git && project.git.ahead > 0" class="pm-chip pm-chip--ahead">↑{{ project.git.ahead }}</span>
-            <span v-if="project.git && project.git.behind > 0" class="pm-chip pm-chip--behind">↓{{ project.git.behind }}</span>
-            <span v-if="project.git && project.git.changed > 0" class="pm-chip pm-chip--dirty">●{{ project.git.changed }}</span>
+            <span
+              v-else-if="isNonGitDir"
+              class="pm-chip pm-chip--nogit"
+              :title="$t('@OPENGUI:该目录不是 Git 仓库')"
+            >{{ $t('@OPENGUI:非 Git 目录') }}</span>
+            <span v-if="hasGitSyncChips" class="pm-item__git-chips">
+              <span
+                v-if="project.git && project.git.ahead > 0"
+                class="pm-chip pm-chip--ahead"
+                :title="$t('@OPENGUI:领先远端 {count} 个提交', { count: project.git.ahead })"
+                :aria-label="$t('@OPENGUI:领先远端 {count} 个提交', { count: project.git.ahead })"
+              >↑{{ project.git.ahead }}</span>
+              <span
+                v-if="project.git && project.git.behind > 0"
+                class="pm-chip pm-chip--behind"
+                :title="$t('@OPENGUI:落后远端 {count} 个提交', { count: project.git.behind })"
+                :aria-label="$t('@OPENGUI:落后远端 {count} 个提交', { count: project.git.behind })"
+              >↓{{ project.git.behind }}</span>
+              <span
+                v-if="project.git && project.git.changed > 0"
+                class="pm-chip pm-chip--dirty"
+                :title="$t('@OPENGUI:未提交 {count} 个文件', { count: project.git.changed })"
+                :aria-label="$t('@OPENGUI:未提交 {count} 个文件', { count: project.git.changed })"
+              >●{{ project.git.changed }}</span>
+            </span>
+            <span
+              v-if="hasGitSyncChips && project.stats.total > 0"
+              class="pm-item__sep"
+              aria-hidden="true"
+            >·</span>
             <span v-if="project.stats.total > 0" class="pm-item__progress">
               {{ $t('@WORKBENCH:{done}/{total} 任务完成', { done: project.stats.done, total: project.stats.total }) }}
             </span>
+            <button
+              v-if="canOpen"
+              type="button"
+              class="pm-item__git-open"
+              :disabled="openingGitGui"
+              :title="$t('@OPENGUI:在本机浏览器新标签页打开项目 Git 面板')"
+              :aria-label="`${$t('@OPENGUI:在 Git 面板打开')} ${project.name}`"
+              @click.stop="openGitPanel"
+            >{{ $t('@OPENGUI:在 Git 面板打开') }}</button>
           </template>
         </div>
 
-        <!-- 完整路径：管理工作最需要的辨认线索（同名项目 / 同一仓库的多个克隆） -->
-        <div class="pm-item__path">{{ project.path }}</div>
+        <!-- 路径：中间省略保留盘符与末级目录名，完整路径放 title 悬停查看 -->
+        <div class="pm-item__path" :title="project.path">{{ displayPath }}</div>
       </div>
 
       <span class="pm-item__time">{{ relativeTimeFromIso(project.stats.lastActiveAt) }}</span>
@@ -419,9 +482,60 @@ async function confirmRemove() {
   color: currentColor;
 }
 .pm-item__progress { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.pm-item__git-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.pm-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: var(--radius-base);
+  font-size: var(--font-size-xs);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pm-chip--ahead,
+.pm-chip--behind,
+.pm-chip--dirty {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+.pm-chip--nogit {
+  background: var(--bg-subtle);
+  color: var(--text-meta);
+}
+.pm-item__sep {
+  flex-shrink: 0;
+  margin: 0 2px;
+  color: var(--text-meta);
+}
+.pm-item__git-open {
+  flex-shrink: 0;
+  /* 与前面的分支/进度拉开距离，不再像同一组状态数字 */
+  margin-left: auto;
+  padding: 0 4px;
+  border: none;
+  border-radius: var(--radius-base);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pm-item__git-open:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.pm-item__git-open:disabled { cursor: default; opacity: var(--disabled-opacity); }
+.pm-item__git-open:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
 
-/* 完整路径：等宽 + 省略。direction:rtl 让省略发生在**前面**、保住目录名与最后两级
-   （长路径里最有用的那一段）；行有 title 兜底全路径。 */
+/* 路径：JS 已做中间省略（保留盘符与末级目录），这里 LTR 展示，不再用 direction:rtl
+   避免首字母/盘符被 bidi 算法重排或吃掉。 */
 .pm-item__path {
   margin-top: 4px;
   font-size: var(--font-size-sm);
@@ -430,7 +544,7 @@ async function confirmRemove() {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl;
+  direction: ltr;
   text-align: left;
 }
 
