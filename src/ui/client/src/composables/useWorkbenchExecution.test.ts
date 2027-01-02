@@ -36,7 +36,7 @@ vi.mock('element-plus', () => ({
 
 import { useWorkbenchExecution } from './useWorkbenchExecution'
 import { useWorkbenchTaskEditor } from './useWorkbenchTaskEditor'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 function makeTask(patch: Partial<Task> = {}): Task {
   return {
@@ -607,5 +607,122 @@ describe('续聊取最新一轮（不依赖数组顺序）', () => {
       'POST /api/workbench/jobs/j-good/continue'
     ])
     expect(continueBodies[0]?.userMessage).toBe('接着说')
+  })
+})
+
+describe('W4 停止 / 取消 / 失败后队列只暂停不自动发', () => {
+  test('上一轮 done 正常完成：自动接棒且不置暂停', async () => {
+    const { jobs, api } = setup([makeJob({ status: 'running' })])
+    await api.onContinueSendFromChat(makeTask(), { text: '第一条', files: [] })
+
+    jobs.value[0] = makeJob({ status: 'done', endedAt: '2026-10-07T08:05:00.000Z' })
+    await settle()
+
+    expect(continueBodies.map(b => b.userMessage)).toEqual(['第一条'])
+    expect(api.isQueuePaused('t1')).toBe(false)
+  })
+
+  test.each(['cancelled', 'error'] as const)(
+    '上一轮 %s：不自动发，队列保留并标暂停；手动发新问题跑完也不带出；点「立即发送」才继续',
+    async (status) => {
+      const { jobs, api } = setup([makeJob({ status: 'running' })])
+      await api.onContinueSendFromChat(makeTask(), { text: '排队一', files: [] })
+      await api.onContinueSendFromChat(makeTask(), { text: '排队二', files: [] })
+
+      jobs.value[0] = makeJob({ status, endedAt: '2026-10-07T08:05:00.000Z' })
+      await settle()
+
+      // 取消 / 失败：一条都不自动发，两条原样留在队列，进入暂停态
+      expect(continueBodies).toHaveLength(0)
+      expect(api.queuedChatsOf('t1').map(q => q.text)).toEqual(['排队一', '排队二'])
+      expect(api.isQueuePaused('t1')).toBe(true)
+
+      // 用户没点继续，手动发一条新续聊：它直接发出去；跑完后不得带出暂停的旧队列
+      await api.onContinueSendFromChat(makeTask(), { text: '新问题', files: [] })
+      expect(continueBodies.map(b => b.userMessage)).toEqual(['新问题'])
+      jobs.value.push(makeJob({
+        id: 'j-manual', subId: 't1__simple__r2', status: 'running',
+        startedAt: '2026-10-07T08:06:00.000Z'
+      }))
+      await settle()
+      jobs.value[1] = makeJob({
+        id: 'j-manual', subId: 't1__simple__r2', status: 'done',
+        startedAt: '2026-10-07T08:06:00.000Z', endedAt: '2026-10-07T08:07:00.000Z'
+      })
+      await settle()
+
+      expect(continueBodies.map(b => b.userMessage)).toEqual(['新问题'])
+      expect(api.queuedChatsOf('t1').map(q => q.text)).toEqual(['排队一', '排队二'])
+      expect(api.isQueuePaused('t1')).toBe(true)
+
+      // 用户显式点「立即发送」→ 解除暂停发队首；它这轮跑完再自动接下一条
+      await api.flushNextQueued('t1')
+      await settle()
+      expect(continueBodies.map(b => b.userMessage)).toEqual(['新问题', '排队一'])
+      jobs.value.push(makeJob({
+        id: 'j-resume', subId: 't1__simple__r3', status: 'running',
+        startedAt: '2026-10-07T08:08:00.000Z'
+      }))
+      await settle()
+      jobs.value[2] = makeJob({
+        id: 'j-resume', subId: 't1__simple__r3', status: 'done',
+        startedAt: '2026-10-07T08:08:00.000Z', endedAt: '2026-10-07T08:09:00.000Z'
+      })
+      await settle()
+      expect(continueBodies.map(b => b.userMessage)).toEqual(['新问题', '排队一', '排队二'])
+    }
+  )
+
+  test('点停止：确认框说明正在停哪一轮与排队去向；取消请求发出前队列已暂停', async () => {
+    const confirmSpy = vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm' as any)
+    const { jobs, api } = setup([makeJob({ id: 'j-run', title: '正在跑的那轮', status: 'running' })])
+    await api.onContinueSendFromChat(makeTask(), { text: '旧指令一', files: [] })
+    await api.onContinueSendFromChat(makeTask(), { text: '旧指令二', files: [] })
+
+    // 在 cancel 请求被发出的瞬间记录暂停标记：证明它在请求之前就生效
+    const fetchMock = vi.mocked(fetch)
+    const baseImpl = fetchMock.getMockImplementation()!
+    let pausedWhenCancelCalled: boolean | null = null
+    fetchMock.mockImplementationOnce(async (url: any, init?: any) => {
+      if (String(url).includes('/cancel')) pausedWhenCancelCalled = api.isQueuePaused('t1')
+      return baseImpl(url, init)
+    })
+
+    await api.cancelJob(jobs.value[0])
+    await settle()
+
+    // 全局 $t 桩是恒等函数（不插值），这里断言带上了 title/n 插值槽与排队暂停说明
+    const confirmKey = String(confirmSpy.mock.calls[0]?.[0])
+    expect(confirmKey).toContain('正在跑的这一轮（{title}）')
+    expect(confirmKey).toContain('{n} 条消息会留在队列里暂停')
+    expect(pausedWhenCancelCalled).toBe(true)
+    expect(httpCalls.some(c => c.url.includes('/cancel'))).toBe(true)
+
+    // 随后服务端回取消终态，队列不自动发
+    jobs.value[0] = makeJob({ id: 'j-run', status: 'cancelled', endedAt: '2026-10-07T08:05:00.000Z' })
+    await settle()
+    expect(continueBodies).toHaveLength(0)
+    expect(api.queuedChatsOf('t1')).toHaveLength(2)
+  })
+
+  test('取消请求失败（任务没被停成）→ 恢复原先未暂停状态；队列移除清空后暂停标记复位', async () => {
+    const { api } = setup([makeJob({ status: 'running' })])
+    await api.onContinueSendFromChat(makeTask(), { text: '排队一', files: [] })
+    expect(api.isQueuePaused('t1')).toBe(false)
+
+    vi.mocked(fetch).mockImplementationOnce(async () => ({
+      json: async () => ({ success: false, error: 'busy' })
+    }) as any)
+    await api.cancelJob(makeJob({ status: 'running' }))
+    expect(api.isQueuePaused('t1')).toBe(false)
+
+    // 取消 / 失败后进入暂停 → 把队里最后一条移除 → 暂停复位
+    vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm' as any)
+    await api.cancelJob(makeJob({ status: 'running' }))
+    expect(api.isQueuePaused('t1')).toBe(true)
+    const qid = api.queuedChatsOf('t1')[0].id
+    api.removeQueuedChat('t1', qid)
+    expect(api.queuedChatsOf('t1')).toHaveLength(0)
+    expect(api.isQueuePaused('t1')).toBe(false)
   })
 })

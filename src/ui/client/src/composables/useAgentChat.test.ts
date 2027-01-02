@@ -1708,6 +1708,225 @@ describe('useAgentChat 生成中排队', () => {
   })
 })
 
+describe('复审回归：队列暂停与归属隔离（A1/A2）、删除保留（A4）、重试项目（C1）', () => {
+  let chatStreams: SseStream[]
+  let chatBodies: Record<string, any>[]
+  let deleteMode: 'ok' | 'fail'
+  let deleteCalls: string[]
+
+  beforeEach(() => {
+    chatStreams = []
+    chatBodies = []
+    deleteMode = 'ok'
+    deleteCalls = []
+    notice.calls = []
+    setActivePinia(createPinia())
+    const store = useConfigStore()
+    store.setCurrentDirectory('C:/proj')
+    vi.stubGlobal('FileReader', FakeFileReader)
+
+    const metaA = { ...sessionMeta('A', '会话 A'), engine: 'gai' }
+    const metaB = { ...sessionMeta('B', '会话 B'), engine: 'codex' }
+
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        deleteCalls.push(String(url))
+        return json(deleteMode === 'ok' ? { success: true } : { success: false, error: '删除被拒' })
+      }
+      if (url.startsWith('/api/agent/sessions?')) {
+        return json({ success: true, sessions: [metaA, metaB] })
+      }
+      if (url === '/api/agent/sessions/A') {
+        return json({ success: true, session: { ...metaA, version: 1, messages: [] } })
+      }
+      if (url === '/api/agent/sessions/B') {
+        return json({ success: true, session: { ...metaB, version: 1, messages: [] } })
+      }
+      if (url === '/api/agent/chat') {
+        chatBodies.push(JSON.parse(String(init?.body || '{}')))
+        const s = makeSseStream()
+        chatStreams.push(s)
+        return new Response(s.stream as unknown as BodyInit, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' }
+        })
+      }
+      return json({ success: true })
+    }))
+  })
+
+  async function startTurn(chat: ReturnType<typeof useAgentChat>, text: string, options?: Record<string, unknown>) {
+    const promise = chat.sendMessage(text, [], options)
+    await flush()
+    const stream = chatStreams[chatStreams.length - 1]
+    stream.send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    stream.send({ type: 'content', delta: '正在处理' })
+    await flush()
+    return { promise, stream }
+  }
+
+  async function finishTurn(turn: { promise: Promise<unknown>; stream: SseStream }, content = '答完了') {
+    turn.stream.send({ type: 'done', content })
+    turn.stream.close()
+    await turn.promise
+    await flush()
+    await flush()
+  }
+
+  /** 发一条第一轮 → 排一条旧指令 → 点停止并把流掐断，停在「队列已暂停」状态 */
+  async function stopWithQueue(chat: ReturnType<typeof useAgentChat>) {
+    const t1 = await startTurn(chat, '第一条')
+    await chat.sendMessage('排队的旧指令')
+    chat.stop()
+    // 停止按下的当下（还没等流结束）队列就已经暂停
+    expect(chat.queuePaused.value).toBe(true)
+    t1.stream.error(new DOMException('aborted', 'AbortError'))
+    await t1.promise
+    await flush()
+    expect(chat.queuePaused.value).toBe(true)
+    expect(chat.queuedMessages.value.map(q => q.text)).toEqual(['排队的旧指令'])
+  }
+
+  test('A1：停止后手动发新问题并正常跑完，不会自动带出暂停的旧队列；立即发送才继续', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+    await stopWithQueue(chat)
+
+    expect(chatStreams).toHaveLength(1)
+    const manual = chat.sendMessage('新问题')
+    await flush()
+    expect(chatBodies.map(b => b.userMessage)).toEqual(['第一条', '新问题'])
+    await finishTurn({ promise: manual, stream: chatStreams[1] })
+
+    // 新问题正常 done 了，但暂停的旧队列一条都不能被带出来
+    expect(chatStreams).toHaveLength(2)
+    expect(chatBodies.map(b => b.userMessage)).toEqual(['第一条', '新问题'])
+    expect(chat.queuedMessages.value.map(q => q.text)).toEqual(['排队的旧指令'])
+    expect(chat.queuePaused.value).toBe(true)
+
+    chat.flushQueued()
+    await flush()
+    expect(chatBodies.map(b => b.userMessage)).toEqual(['第一条', '新问题', '排队的旧指令'])
+  })
+
+  test('A1：切到别的会话再切回来，暂停标记保留且不会自动出队', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+    await stopWithQueue(chat)
+
+    await chat.loadSession('B')
+    await chat.loadSession('A')
+    expect(chat.queuePaused.value).toBe(true)
+    expect(chat.queuedMessages.value.map(q => q.text)).toEqual(['排队的旧指令'])
+
+    // 切回来后手动发一条再跑完，同样不能带出
+    const m = chat.sendMessage('切回来再问')
+    await flush()
+    await finishTurn({ promise: m, stream: chatStreams[chatStreams.length - 1] })
+    expect(chatBodies.map(b => b.userMessage)).toEqual(['第一条', '切回来再问'])
+    expect(chat.queuePaused.value).toBe(true)
+  })
+
+  test('A2：A(gai) 生成时排队，切到 B(codex) 并换项目后，A 出队仍用 A 的引擎与入队时项目', async () => {
+    const store = useConfigStore()
+    store.setCurrentDirectory('C:/projA')
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+    expect(chat.currentEngine.value).toBe('gai')
+
+    const t1 = await startTurn(chat, 'A 的第一轮')
+    await chat.sendMessage('A 的排队消息', [], { fileSpace: 'C:/spaceA' })
+
+    // 切到 B（Codex 引擎）并把当前项目改成 projB
+    await chat.loadSession('B')
+    expect(chat.currentEngine.value).toBe('codex')
+    store.setCurrentDirectory('C:/projB')
+
+    await finishTurn(t1)
+
+    expect(chatBodies).toHaveLength(2)
+    const second = chatBodies[1]
+    expect(second.userMessage).toBe('A 的排队消息')
+    expect(second.sessionId).toBe('A')
+    expect(second.engine).toBe('gai')
+    expect(second.cwd).toBe('C:/projA')
+    expect(second.fileSpace).toBe('C:/spaceA')
+    // 后台出队不抢当前视图
+    expect(chat.currentSessionId.value).toBe('B')
+  })
+
+  test('A4：删除失败保留消息与列表项；取消确认不删也不清缓冲；成功后才移除', async () => {
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+    const t1 = await startTurn(chat, '会保留的一轮')
+    await finishTurn(t1)
+    const msgCountBefore = chat.messages.value.length
+    expect(msgCountBefore).toBeGreaterThan(0)
+
+    // 1) 服务端删除失败 → 消息缓冲与列表项都在
+    deleteMode = 'fail'
+    const spyFail = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
+    await chat.deleteSession('A')
+    expect(deleteCalls).toHaveLength(1)
+    expect(chat.messages.value.length).toBe(msgCountBefore)
+    expect(chat.sessions.value.some(s => s.sessionId === 'A')).toBe(true)
+    expect(chat.currentSessionId.value).toBe('A')
+    spyFail.mockRestore()
+
+    // 2) 用户取消确认 → 连 DELETE 都不发，缓冲保留
+    const spyCancel = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    await chat.deleteSession('A')
+    expect(deleteCalls).toHaveLength(1)
+    expect(chat.messages.value.length).toBe(msgCountBefore)
+    spyCancel.mockRestore()
+
+    // 3) 删除成功 → 移除缓冲与列表项
+    deleteMode = 'ok'
+    const spyOk = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as any)
+    const ok = await chat.deleteSession('A')
+    expect(ok).toBe(true)
+    expect(deleteCalls).toHaveLength(2)
+    expect(chat.sessions.value.some(s => s.sessionId === 'A')).toBe(false)
+    expect(chat.messages.value).toHaveLength(0)
+    spyOk.mockRestore()
+  })
+
+  test('C1：retryTurn 沿用失败那一轮的项目目录，不用点重试时的当前目录', async () => {
+    const store = useConfigStore()
+    store.setCurrentDirectory('C:/proj-original')
+    const chat = useAgentChat()
+    await chat.loadSessions()
+    await chat.loadSession('A')
+
+    const p = chat.sendMessage('跑一轮')
+    await flush()
+    const s = chatStreams[0]
+    s.send({ type: 'meta', sessionId: 'A', title: '会话 A' })
+    await flush()
+    s.error(new Error('stream broke'))
+    await p
+    await flush()
+
+    // 失败后用户切了项目再点「重试」
+    store.setCurrentDirectory('C:/proj-other')
+    // retryTurn 会一直 await 到流读完，先发起、等请求体发出并断言后再收尾这条流
+    const rp = chat.retryTurn()
+    await flush()
+    await flush()
+    const last = chatBodies[chatBodies.length - 1]
+    expect(last.resume).toBe(true)
+    expect(last.cwd).toBe('C:/proj-original')
+    const retryStream = chatStreams[chatStreams.length - 1]
+    retryStream.send({ type: 'done', content: '重试成功' })
+    retryStream.close()
+    expect(await rp).toBe(true)
+  })
+})
+
 // ── displayMessages：正文本机图片改写（2026-10-12）───────────────────────
 //
 // 模型"展示一张图"最自然的写法是在正文里贴一条本机路径（`![说明](c:\ws\a.png)`），

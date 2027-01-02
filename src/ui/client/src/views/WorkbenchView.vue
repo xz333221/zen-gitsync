@@ -950,7 +950,7 @@ const {
   // 重命名：本文件里已有一个按 Task 判定的 isTaskRunning（见下方 640 行附近），
   // 那边改成委托给这一份，全仓只留一个"这条任务在不在跑"的口径
   isTaskRunning: isTaskRunningById,
-  queuedChatsOf, removeQueuedChat, takeQueuedChat, flushNextQueued,
+  queuedChatsOf, removeQueuedChat, takeQueuedChat, flushNextQueued, isQueuePaused,
   // worktree 隔离收尾 + checkpoint 回滚(交互逻辑在 composable,这里只管按钮接线)
   mergeWorktreeForTask, discardWorktreeForTask, rollbackLatestRound
 } = useWorkbenchExecution(
@@ -1070,6 +1070,13 @@ const selectedTaskQueuedMessages = computed(() =>
   }))
 )
 const queueLabels = agentQueueLabels()
+// 条带「已暂停」判据：上一轮被取消/失败/停止置了暂停标记，或任务空闲但队列里还有没发的（如手动续发失败）。
+// 为真时 ChatInput 显示「已暂停」提示与「立即发送」，只有点它才解除暂停继续（复审 W4）。
+const selectedTaskQueuePaused = computed(() =>
+  selectedTask.value
+    ? isQueuePaused(selectedTask.value.id) || !selectedTaskRunning.value
+    : false
+)
 
 // 续聊输入框：排队消息「编辑」时把正文 / 附件填回来
 const continueInputRef = ref<InstanceType<typeof ChatInput> | null>(null)
@@ -1618,7 +1625,7 @@ function onEditQueuedChat(taskId: string, queuedId: string) {
                         ? $t('@WORKBENCH:执行中，发送后会排队，等这一轮跑完自动接上…')
                         : $t('@WORKBENCH:输入后续问题继续对话…(Ctrl+Enter 发送)')"
                       :queued="selectedTaskQueuedMessages"
-                      :queue-paused="!selectedTaskRunning"
+                      :queue-paused="selectedTaskQueuePaused"
                       :queue-labels="queueLabels"
                       :upload-config="{
                         enabled: true,

@@ -185,6 +185,17 @@ export function useWorkbenchExecution(
   // 任务在跑的时候用户也要能继续打字：先排队，等这一轮 job 进入终态再自动接上。
   // 队列按 taskId 分开存（同一个页面里可能来回切任务）。
   const chatQueue = reactive<Record<string, QueuedChat[]>>({})
+  /**
+   * 队列暂停标记（按 taskId）：只有**上一轮正常完成（done）**才允许自动接棒；
+   * 用户点「停止」、上一轮 cancelled / error、或手动续发失败 → 置 true，队列原样保留，
+   * 只有用户显式点「立即发送」（flushNextQueued）才解除（复审 W4）。
+   */
+  const queuePausedByTask = reactive<Record<string, boolean>>({})
+
+  /** 这个任务的排队是否处于暂停（不会自动出队）；模板条带据此显示「已暂停」 */
+  function isQueuePaused(taskId: string): boolean {
+    return Boolean(queuePausedByTask[taskId])
+  }
   // 非响应式，只用来防「同一条队列同时有两笔在途的续接请求」——
   // 终态事件可能连着来（job:update 一次、后面的 job:output-delta 收尾再一次），
   // 没有这道闩锁会把队列里两条一起发出去。
@@ -213,7 +224,10 @@ export function useWorkbenchExecution(
     const i = list.findIndex(x => x.id === queuedId)
     if (i < 0) return
     list.splice(i, 1)
-    if (!list.length) delete chatQueue[taskId]
+    if (!list.length) {
+      delete chatQueue[taskId]
+      delete queuePausedByTask[taskId]
+    }
   }
 
   /**
@@ -226,7 +240,10 @@ export function useWorkbenchExecution(
     const i = list.findIndex(x => x.id === queuedId)
     if (i < 0) return null
     const [item] = list.splice(i, 1)
-    if (!list.length) delete chatQueue[taskId]
+    if (!list.length) {
+      delete chatQueue[taskId]
+      delete queuePausedByTask[taskId]
+    }
     return item
   }
 
@@ -243,10 +260,9 @@ export function useWorkbenchExecution(
   }
 
   /**
-   * 把队首发出去。只在「队列有货 + 这个任务当前没在跑」时动手 ——
-   * 「立即发送」按钮和终态自动接棒都调它，所以两条路径共用同一份判定。
+   * 把队首发出去（共用骨架）。只在「队列有货 + 这个任务当前没在跑」时动手。
    */
-  async function flushNextQueued(taskId: string) {
+  async function deliverHeadOfQueue(taskId: string): Promise<void> {
     if (flushInFlight.has(taskId)) return
     const list = chatQueue[taskId]
     if (!list || list.length === 0) return
@@ -255,17 +271,34 @@ export function useWorkbenchExecution(
     if (!t) {
       // 任务已被删掉：队列留着也没意义，直接丢掉，避免点了没反应
       delete chatQueue[taskId]
+      delete queuePausedByTask[taskId]
       return
     }
     const next = list[0]
     flushInFlight.add(taskId)
     try {
-      // 失败了就把这条留在队里（continueChat 已经弹过错误提示），
+      // 失败了就把这条留在队里（continueChat 已经弹过错误提示）并暂停，
       // 用户可以点「立即发送」重试，或者「移除」
       if (await deliverChat(t, next)) removeQueuedChat(taskId, next.id)
+      else queuePausedByTask[taskId] = true
     } finally {
       flushInFlight.delete(taskId)
     }
+  }
+
+  /**
+   * 手动「立即发送 / 继续」：明确解除这条任务队列的暂停，再把队首发出去。
+   * 与自动接棒区分开 —— 自动路径只看上一轮是不是 done，绝不替用户解除暂停。
+   */
+  async function flushNextQueued(taskId: string) {
+    delete queuePausedByTask[taskId]
+    await deliverHeadOfQueue(taskId)
+  }
+
+  /** 自动接棒：队列已暂停就不动（内容保留在条带上等用户拍板）。 */
+  async function autoFlushQueue(taskId: string) {
+    if (isQueuePaused(taskId)) return
+    await deliverHeadOfQueue(taskId)
   }
 
   /**
@@ -280,7 +313,27 @@ export function useWorkbenchExecution(
     return ids
   })
 
-  // 任务从「在跑」变成「不跑了」→ 队列自动接棒
+  /**
+   * 任务刚刚结束的那一轮（取 endedAt/startedAt 最晚的非运行态记录）。
+   * 终态可能连着触发多次（先变 done 又收到 output 收尾），用「最新一条终态」判定，
+   * 不会被数组顺序或降序快照坑到。
+   */
+  function lastFinishedJobOf(taskId: string): Job | null {
+    let best: Job | null = null
+    let bestMs = -1
+    for (const j of jobs.value) {
+      if (j.taskId !== taskId || j.status === 'running' || j.status === 'pending') continue
+      const ms = Date.parse(j.endedAt || j.startedAt || '') || jobStartMs(j)
+      if (!best || ms >= bestMs) {
+        best = j
+        bestMs = ms
+      }
+    }
+    return best
+  }
+
+  // 任务从「在跑」变成「不跑了」：**只有上一轮正常完成（done）才自动接棒**（复审 W4）。
+  // cancelled / error 一律保留队列并置暂停，显示「已暂停」，等用户点「立即发送」再发。
   watch(runningTaskIds, (now, prev) => {
     if (!prev) return
     for (const taskId of prev) {
@@ -289,7 +342,12 @@ export function useWorkbenchExecution(
       // 「重新执行 / 清空执行」会把 job 全删掉，那时也会走到这儿 —— 不该补发，
       // 交给新跑起来的那一轮的终态去触发（否则刚清完就冒出一条旧续聊）
       if (!jobs.value.some(j => j.taskId === taskId)) continue
-      void flushNextQueued(taskId)
+      const last = lastFinishedJobOf(taskId)
+      if (!last || last.status !== 'done') {
+        queuePausedByTask[taskId] = true
+        continue
+      }
+      void autoFlushQueue(taskId)
     }
   })
 
@@ -319,9 +377,16 @@ export function useWorkbenchExecution(
   }
 
   async function cancelJob(j: Job) {
+    const pendingCount = chatQueue[j.taskId]?.length ?? 0
+    const confirmText = pendingCount > 0
+      ? $t('@WORKBENCH:确认停止正在跑的这一轮（{title}）？已输出的内容会保留；后面排队的 {n} 条消息会留在队列里暂停，不会自动发送。', {
+        title: j.title || j.subId || j.id,
+        n: pendingCount
+      })
+      : $t('@WORKBENCH:确认停止执行？已输出的内容会保留。')
     try {
       await ElMessageBox.confirm(
-        $t('@WORKBENCH:确认停止执行？已输出的内容会保留。'),
+        confirmText,
         $t('@WORKBENCH:停止执行'),
         {
           confirmButtonText: $t('@WORKBENCH:停止'),
@@ -332,12 +397,22 @@ export function useWorkbenchExecution(
     } catch {
       return
     }
+    // 先落暂停再发取消请求：停止信号往返/终态推送到达之前，队列绝不会被抢先自动发出。
+    // 若取消请求本身失败（任务其实没被停），恢复原暂停状态，不打乱用户原来的队列。
+    const prevPaused = isQueuePaused(j.taskId)
+    if (pendingCount > 0) queuePausedByTask[j.taskId] = true
     const res = await fetch(`/api/workbench/jobs/${j.id}/cancel`, { method: 'POST' })
       .then(r => r.json())
       .catch(err => ({ success: false, error: err?.message || String(err) }))
     if (res.success) {
-      ElMessage.success($t('@WORKBENCH:已发送停止信号'))
+      ElMessage.success(pendingCount > 0
+        ? $t('@WORKBENCH:已发送停止信号；排队的 {n} 条消息已暂停，可在输入框上方点「立即发送」继续', { n: pendingCount })
+        : $t('@WORKBENCH:已发送停止信号'))
     } else {
+      if (pendingCount > 0) {
+        if (prevPaused) queuePausedByTask[j.taskId] = true
+        else delete queuePausedByTask[j.taskId]
+      }
       ElMessage.error(res.error || $t('@WORKBENCH:停止失败'))
     }
   }
@@ -513,7 +588,7 @@ export function useWorkbenchExecution(
     onReExecuteJob, retryRound, cancelJob,
     clearExecutionForSelectedTask,
     // 排队续聊
-    isTaskRunning, queuedChatsOf, removeQueuedChat, takeQueuedChat, flushNextQueued,
+    isTaskRunning, queuedChatsOf, removeQueuedChat, takeQueuedChat, flushNextQueued, isQueuePaused,
     // worktree 隔离收尾 + checkpoint 回滚
     mergeWorktreeForTask, discardWorktreeForTask, rollbackLatestRound
   }

@@ -107,6 +107,11 @@ export interface AgentSendOptions {
   engine?: AgentEngineId
   /** 外部引擎的模型（hub 模型名，config.models 的 model 字段）：新建会话时落定 */
   model?: string
+  /**
+   * 这一轮的所属项目目录（请求体 cwd）：新建会话时服务端用它落定归属，重试也沿用。
+   * 排队项在**入队那一刻**快照下来 —— 用户排队后切去别的项目，出队发的这条仍属于原项目。
+   */
+  cwd?: string
   /** 常用目录对话：那批目录的 Git 状态 */
   dirStatus?: unknown[]
   /** 常用目录对话：界面上那段自动解读 */
@@ -954,6 +959,23 @@ export function useAgentChat() {
   const isEngineLocked = computed(() =>
     sessions.value.some(s => s.sessionId === currentSessionId.value)
   )
+
+  /**
+   * 某条会话 run 当前应该用的引擎（**按会话取，不看此刻用户在看哪条会话**）。
+   *
+   * 优先级：会话落盘引擎（meta.engine）→ 这一轮已经用过的引擎（lastSendOptions.engine）
+   * → 选项里显式指定的引擎 → 只有「就是当前正在看的新会话」才用选择器 currentEngine，
+   * 后台其它会话的 run 退回新会话默认引擎 pendingEngine，绝不借用前台会话的引擎。
+   */
+  function engineForRun(run: SessionRun, explicit?: AgentSendOptions['engine']): AgentEngineId {
+    const sid = run.sessionId || (run.key.startsWith(LOCAL_KEY_PREFIX) ? '' : run.key)
+    const metaEngine = sid ? sessions.value.find(s => s.sessionId === sid)?.engine : undefined
+    if (isAgentEngineId(metaEngine)) return metaEngine as AgentEngineId
+    if (run.lastSendOptions?.engine) return run.lastSendOptions.engine
+    if (explicit) return explicit
+    if (run.key === currentSessionId.value) return currentEngine.value
+    return pendingEngine.value
+  }
   const pendingQuestion = computed<PendingAgentQuestion | null>(() => activeRun.value?.pendingQuestion ?? null)
   const answeringQuestion = computed(() => activeRun.value?.answeringQuestion ?? false)
   /**
@@ -1014,13 +1036,17 @@ export function useAgentChat() {
   }
 
   /**
-   * 队列接棒：把队首发出去（只在「没在跑」时动手）。
+   * 队列接棒（自动）：把队首发出去，只在「没在跑**且未暂停**」时动手。
+   *
+   * 暂停期间任何自动路径都不得出队 —— 典型场景：点「停止」后队列已置暂停，用户随后
+   * 手动发了一条新问题，那条正常跑完时收尾也会走到接棒，若不查 queuePaused 就会把
+   * 早前暂停的旧指令带出去（复审 A1）。解除暂停只走用户显式的 `flushQueued()`（立即发送）。
    *
    * 出队即发送 —— 发失败的那一条已经进了对话（能看见错误气泡与重试），不该再压回
    * 队里；它后面那些则因为暂停标记停在原处（见 sendMessage 收尾处的判定）。
    */
   function flushNextQueued(run: SessionRun) {
-    if (run.isStreaming) return
+    if (run.isStreaming || run.queuePaused) return
     const next = run.queue.shift()
     if (!next) return
     // targetKey 把消息送回它排队的那个会话（用户可能已经看着别的会话了）；
@@ -1484,26 +1510,28 @@ export function useAgentChat() {
   }
 
   // ── 删除会话 ────────────────────────────────────────────
-  async function deleteSession(sessionId: string) {
+  // 返回是否真的删掉了（false = 用户取消或删除失败）：调用方据此决定动不动草稿。
+  async function deleteSession(sessionId: string): Promise<boolean> {
     try {
       await ElMessageBox.confirm($t('@AGENT:确认删除该会话'), $t('@AGENT:删除后无法恢复'), { type: 'warning' })
     } catch {
-      return
+      return false
     }
-    // 正在后台生成的会话先中止它，避免删完还有流继续写
-    const run = runs.get(sessionId)
-    if (run?.abortController) {
-      try { run.abortController.abort() } catch {}
-    }
-    runs.delete(sessionId)
     try {
       const res = await fetch(`/api/agent/sessions/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE'
       }).then(r => r.json())
       if (!res.success) {
+        // 删除失败：本地缓冲 / 草稿 / 正在生成的流一律保留原样，只弹错误（复审 A4）
         ElMessage.error(res.error || $t('@AGENT:删除失败'))
-        return
+        return false
       }
+      // 服务端确认删除后才动本地：先中止后台流避免删完还继续写，再清缓冲与列表项
+      const run = runs.get(sessionId)
+      if (run?.abortController) {
+        try { run.abortController.abort() } catch {}
+      }
+      runs.delete(sessionId)
       sessions.value = sessions.value.filter(s => s.sessionId !== sessionId)
       // 补进列表的那条也要一起忘掉，否则下一次刷新（定时任务跑完就会触发一次）把它又接回来
       pinnedSessions.delete(sessionId)
@@ -1512,8 +1540,10 @@ export function useAgentChat() {
         draftFileSpace.value = ''
       }
       ElMessage.success($t('@AGENT:已删除'))
+      return true
     } catch (err: any) {
       ElMessage.error($t('@AGENT:删除失败') + ': ' + (err?.message || err))
+      return false
     }
   }
 
@@ -1593,7 +1623,17 @@ export function useAgentChat() {
     // 附件留 File 本体、参数留快照（见 QueuedAgentMessage 的注释）；这条不算"发出去"，
     // 所以连 currentSessionId 都不用动（队列本来就是当前会话的）。
     if (run.isStreaming) {
-      run.queue.push({ id: uid(), text, files: [...imageFiles, ...attachable], options })
+      // 排队快照：把此刻不写在 options 里、真正发送时才去读全局状态的字段（引擎 / 项目目录 /
+      // 会话模型）一并定死在这份快照里。否则 A 会话排完队用户切到 B（引擎 Codex、项目 Y），
+      // 轮到 A 出队时会拿 B 的 currentEngine 发请求 → 服务端报 ENGINE_LOCKED（复审 A2）。
+      const meta = sessions.value.find(s => s.sessionId === (run.sessionId || (run.key.startsWith(LOCAL_KEY_PREFIX) ? '' : run.key)))
+      const queuedOptions: AgentSendOptions = {
+        ...options,
+        engine: engineForRun(run, options.engine),
+        cwd: options.cwd ?? (configStore.currentDirectory || ''),
+        model: options.model ?? meta?.engineModel ?? run.lastSendOptions?.model ?? ''
+      }
+      run.queue.push({ id: uid(), text, files: [...imageFiles, ...attachable], options: queuedOptions })
       return
     }
 
@@ -1666,9 +1706,14 @@ export function useAgentChat() {
     // 静默计时从"请求发出去"这一下起算：服务端准备上下文 / 首包到达之前也算静默，
     // 否则用户会看到一段既没有"生成中"计时又没有静默提示的空白。
     run.lastEventAt = Date.now()
-    // 记住这一轮的请求参数：重试时要原样再来一遍（引擎 / 打开的文档 / 派发开关…），
+    // 记住这一轮的请求参数：重试时要原样再来一遍（引擎 / 项目目录 / 打开的文档 / 派发开关…），
     // 见 retryTurn。存快照而不是重算 —— 用户在这中间可能改了界面上的选择。
-    run.lastSendOptions = options
+    // 引擎 / 项目目录在这里就把实际生效值算好存进去，重试不会退回当时的全局选择（复审 C1）。
+    run.lastSendOptions = {
+      ...options,
+      engine: options.engine ?? engineForRun(run, options.engine),
+      cwd: options.cwd ?? (configStore.currentDirectory || '')
+    }
 
     // 登记到全局活动计数（ActivityBar 左侧机器人图标上的数字读它）。
     // 令牌 = 实例 + 目标会话 + 本会话第几轮：三者都带上才不会与另一实例 / 另一轮撞号；
@@ -1679,13 +1724,12 @@ export function useAgentChat() {
     await runStream(run, myNonce, myController, assistantMsg, turnToken, {
       sessionId: run.sessionId || '',
       userMessage: text,
-      // 新建会话时服务端用它确定项目归属(已有会话沿用其落盘 cwd)
-      cwd: configStore.currentDirectory || '',
+      // 新建会话时服务端用它确定项目归属(已有会话沿用其落盘 cwd)；队列接棒用入队时的项目快照
+      cwd: options.cwd ?? (configStore.currentDirectory || ''),
       // 会话级文件空间：'' = 不设定（显式清掉）；未传 = 沿用会话已有值（老调用点不变）
       ...(options.fileSpace !== undefined ? { fileSpace: String(options.fileSpace || '').trim() } : {}),
-      // 引擎：只在**新建会话**时生效（已有会话服务端沿用自己落盘的那个，
-      // 想换会回 ENGINE_LOCKED）。传当前值即可，两种情形都对。
-      engine: options.engine ?? currentEngine.value,
+      // 引擎：按目标会话取（已有会话是它落盘的引擎，新会话取选择器/快照），不取前台会话的引擎。
+      engine: options.engine ?? engineForRun(run, options.engine),
       // 外部引擎的模型（hub 模型名）：新建会话时服务端用它落定 session.engineModel；
       // 已有会话沿用落盘值，服务端会忽略这里的值。
       ...(options.model ? { model: String(options.model) } : {}),
@@ -2239,8 +2283,10 @@ export function useAgentChat() {
       return false
     }
 
-    // 会话由哪个引擎跑以**会话**为准（引擎在会话建立时锁死，服务端会拦中途切换）
+    // 会话由哪个引擎跑以**会话**为准（引擎在会话建立时锁死，服务端会拦中途切换）；
+    // 会话列表里还没有 meta 时退回这一轮自己记录的引擎，不借前台别的会话引擎。
     const sessionEngine = sessions.value.find(s => s.sessionId === run.sessionId)?.engine
+      || run.lastSendOptions?.engine
     const engine = (sessionEngine || currentEngine.value) as AgentEngineId
     if (engine !== 'gai') {
       ElMessage.warning(isPeerEngineId(engine)
@@ -2286,7 +2332,8 @@ export function useAgentChat() {
       sessionId: run.sessionId || '',
       // 服务端看到 resume 就不再压 user 消息，直接接着现有尾巴跑
       resume: true,
-      cwd: configStore.currentDirectory || '',
+      // 沿用失败那一轮的项目目录（用户中间切了项目也不串到别的项目，复审 C1）
+      cwd: run.lastSendOptions?.cwd || (configStore.currentDirectory || ''),
       engine,
       ...(run.lastSendOptions?.openFilePath ? { openFilePath: run.lastSendOptions.openFilePath } : {}),
       ...(run.lastSendOptions?.docNote ? { docNote: run.lastSendOptions.docNote } : {}),
@@ -2350,6 +2397,9 @@ export function useAgentChat() {
   function stop() {
     const run = activeRun.value
     if (!run) return
+    // 按下停止的这一刻就把队列置暂停（不等流的收尾）：取消请求慢半拍或流被立即掐断时，
+    // 队列也绝不会因任何随后的状态刷新自动发出（复审 A1）。只有「立即发送」解除它。
+    if (run.queue.length > 0) run.queuePaused = true
     const sessionId = run.sessionId
     if (run.abortController) {
       run.abortController.abort()

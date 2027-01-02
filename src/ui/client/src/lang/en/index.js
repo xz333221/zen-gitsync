@@ -2344,6 +2344,8 @@ export default {
   '@WORKBENCH:停止执行': 'Stop execution',
   '@WORKBENCH:确认停止执行？已输出的内容会保留。': 'Stop execution? Already-output content will be preserved.',
   '@WORKBENCH:已发送停止信号': 'Stop signal sent',
+  '@WORKBENCH:确认停止正在跑的这一轮（{title}）？已输出的内容会保留；后面排队的 {n} 条消息会留在队列里暂停，不会自动发送。': 'Stop the current round ({title})? Output so far is kept; the {n} queued message(s) will stay paused in the queue and won\'t be sent automatically.',
+  '@WORKBENCH:已发送停止信号；排队的 {n} 条消息已暂停，可在输入框上方点「立即发送」继续': 'Stop signal sent; {n} queued message(s) are paused — click "Send now" above the input to continue',
   '@WORKBENCH:执行': 'Run',
   '@WORKBENCH:停止失败': 'Failed to stop',
   // 按钮标签刻意保持短（Done / Undo 各 4 字符）：卡片右下角那一组的宽度是按渐隐遮罩

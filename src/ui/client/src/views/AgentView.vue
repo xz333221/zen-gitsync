@@ -1220,10 +1220,12 @@ function handleNewSession() {
   chatPage.value = 'chat'
 }
 
-/** 删会话时顺手清掉它的输入框草稿 */
+/** 删会话时清掉它的输入框草稿 —— 但必须等服务端真删掉了才清（取消/失败都保留草稿，复审 A4） */
 function handleDeleteSession(sessionId: string) {
-  sessionDrafts.drop(sessionId)
-  return deleteSession(sessionId)
+  return deleteSession(sessionId).then(ok => {
+    if (ok) sessionDrafts.drop(sessionId)
+    return ok
+  })
 }
 
 // ── 侧边栏宽度拖拽 ────────────────────────────────────────
