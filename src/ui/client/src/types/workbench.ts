@@ -114,7 +114,7 @@ export interface Task {
   /** 提示词快照的分段形式，任务详情只读拆「全局/项目」两段展示用（可缺省） */
   promptParts?: { global: string; project: string }
   projectPath?: string
-  /** 派发时指定的模型（模型中心 m.model）；缺省 = 执行时回落默认模型 */
+  /** 派发时指定的模型（模型中心 m.model）；缺省 = 执行时跟随 CLI 自带模型 */
   model?: string
   status: string
   attachments?: Attachment[]

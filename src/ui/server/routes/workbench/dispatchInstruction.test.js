@@ -56,6 +56,7 @@ const load = p => import(pathToFileURL(path.join(projectRoot, p)).href);
 const { createDispatcher, resolveExecutor } = await load('src/ui/server/routes/workbench/dispatchInstruction.js');
 const { readOrchestrator, setDefaultPrompt } = await load('src/ui/server/routes/workbench/orchestratorStore.js');
 const { readJson, TASKS_FILE, MAX_INSTRUCTION_CHARS } = await load('src/ui/server/routes/workbench/shared.js');
+const { FOLLOW_OWN_MODEL } = await load('src/ui/server/routes/workbench/executorGateway.js');
 
 // 两个项目目录：proj 是"选中/当前"的落点，other 用来证明显式指定优先于默认
 const proj = path.join(fakeHome, 'proj-alpha');
@@ -140,7 +141,7 @@ test('autoRun=true：交给执行入口，执行器按参数 > 配置默认解�
   assert.equal(explicit.ran, true);
   assert.equal(explicit.executor, 'opencode');
   assert.equal(launched.length, 1);
-  // 传给执行入口的是 (task, virtualSub, repoPath, branch, { executor })
+  // 传给执行入口的是 (task, virtualSub, repoPath, branch, { executor, model })
   const [task, sub, repoPath, branch, opts] = launched[0];
   assert.equal(task.id, explicit.task.id);
   assert.equal(sub.id, `${explicit.task.id}__simple`, '一条任务 = 一次会话，运行载体的 id 仍是 __simple');
@@ -148,7 +149,8 @@ test('autoRun=true：交给执行入口，执行器按参数 > 配置默认解�
   assert.equal(repoPath, proj);
   assert.equal(branch, '');
   // worktree 三态随任务走:派发建的任务没拨过开关 = 'auto'(git 仓库自动进隔离)
-  assert.deepEqual(opts, { executor: 'opencode', worktree: 'auto' });
+  // model：没选模型 = 「跟随 CLI 自带模型」哨兵（执行入口凭它不注入模型中心网关）
+  assert.deepEqual(opts, { executor: 'opencode', worktree: 'auto', model: FOLLOW_OWN_MODEL });
 
   // 不指定 → 配置里的全局默认（本例是 codex）
   const fallback = await dispatchInstruction({ text: '跟随全局默认', autoRun: true });
@@ -183,22 +185,22 @@ test('model：合法模型写进 task 并进 launch opts；不传 / 非法值不
   const saved = (await readTasks()).find(t => t.id === withModel.task.id);
   assert.equal(saved.model, 'gpt-one');
 
-  // 不传：不写字段（不是空串），opts 里也不带 model 键
+  // 不传：任务上不写字段（不是空串）；launch opts 带「跟随 CLI 自带模型」哨兵
   const without = await dispatchInstruction({ text: '不指定模型', autoRun: true });
   assert.equal(Object.prototype.hasOwnProperty.call(without.task, 'model'), false);
   const [, , , , noOpts] = launched[launched.length - 1];
-  assert.equal(Object.prototype.hasOwnProperty.call(noOpts, 'model'), false);
+  assert.equal(noOpts.model, FOLLOW_OWN_MODEL, '没选模型 → 哨兵：执行入口不注入模型中心网关');
 
   // 空串：同样当没指定
   const empty = await dispatchInstruction({ text: '空模型', autoRun: false, model: '   ' });
   assert.equal(Object.prototype.hasOwnProperty.call(empty.task, 'model'), false);
 
-  // 非法值：不落盘、不报错，launch 也退回未指定
+  // 非法值：不落盘、不报错，launch 退回「跟随 CLI 自带模型」
   const bad = await dispatchInstruction({ text: '非法模型', autoRun: true, model: 'not-configured' });
   assert.equal(bad.ran, true);
   assert.equal(Object.prototype.hasOwnProperty.call(bad.task, 'model'), false);
   const [, , , , badOpts] = launched[launched.length - 1];
-  assert.equal(Object.prototype.hasOwnProperty.call(badOpts, 'model'), false);
+  assert.equal(badOpts.model, FOLLOW_OWN_MODEL);
 });
 
 test('model：不传时按解析出的执行器取派发设置里配的模型；显式 > 执行器配置 > 默认', async () => {
@@ -244,13 +246,13 @@ test('model：不传时按解析出的执行器取派发设置里配的模型；
     assert.equal(opts.model, 'gpt-one');
   }
 
-  // 执行器配置的模型不存在（claude → gpt-404）→ 忽略回落默认，不写 task.model，不报错
+  // 执行器配置的模型不存在（claude → gpt-404）→ 忽略、按「跟随 CLI 自带模型」处理，不写 task.model，不报错
   const badExecutorModel = await dispatchInstruction({ text: '执行器配了坏模型', autoRun: true, executor: 'claude' });
   assert.equal(badExecutorModel.ran, true);
   assert.equal(Object.prototype.hasOwnProperty.call(badExecutorModel.task, 'model'), false);
   {
     const [, , , , opts] = launched[launched.length - 1];
-    assert.equal(Object.prototype.hasOwnProperty.call(opts, 'model'), false);
+    assert.equal(opts.model, FOLLOW_OWN_MODEL);
   }
 
   // 只建不跑（autoRun=false）：执行器还没解析，不按未解析/显式传入的执行器写模型

@@ -50,6 +50,7 @@ import { normalizeTaskExecutor as normalizeExecutorId, resolveModels } from '../
 import { publish } from './jobStore.js';
 import { resolvePriorityExecutor } from './executorPriority.js';
 import { resolveExecutorModel } from './executorModel.js';
+import { FOLLOW_OWN_MODEL } from './executorGateway.js';
 
 /**
  * 解析本次执行用哪个执行器：
@@ -200,8 +201,8 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
       ? await resolveExecutor(payload.executor, configManager, { probe: executorProbe })
       : null;
 
-    // 模型：显式指定（payload.model）> 该执行器在派发设置里配的模型 > 模型中心默认模型。
-    // 非法 / 空一律当没指定 —— 不落盘、不报错（调用方写错了模型名不该让整条任务派不出去）。
+    // 模型：显式指定（payload.model）> 该执行器在派发设置里配的模型 > 跟随 CLI 自带模型（__cli_own__）。
+    // 非法 / 空一律当没指定 —— 不报错（调用方写错了模型名不该让整条任务派不出去）。
     // 未自动执行时执行器还没解析：只认显式指定（没给就不写字段），
     // 之后点执行 / 续接时由 /tasks/:id/run 按执行器补。
     const { model } = await resolveExecutorModel({
@@ -236,8 +237,8 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
     if (typeof payload.imageText === 'boolean') {
       task.imageText = payload.imageText;
     }
-    // 模型：没指定就不写字段（= 执行时回落默认模型），不写空字符串
-    if (model) task.model = model;
+    // 模型：没指定 / 跟随 CLI 自带模型都不写字段（字段缺省就是「自带」），不写空字符串
+    if (model && model !== FOLLOW_OWN_MODEL) task.model = model;
     tasks.push(task);
     await writeJson(TASKS_FILE, { tasks });
 
@@ -279,8 +280,9 @@ export function createDispatcher({ configManager, getCurrentProjectPath, runTask
           ? (task.worktree === false ? false : (task.worktree === true ? true : 'auto'))
           : false,
       };
-      // 只指定了模型才带这个键 —— 没指定时保持改造前 opts 的形状，不多挂一个 undefined
-      if (task.model) launchOpts.model = task.model;
+      // 模型总要带给执行入口：指定了模型就是模型名，没选就是「跟随 CLI 自带模型」哨兵
+      // （执行入口凭这个哨兵不注入模型中心 env，CLI 走自己的登录态/积分）
+      if (model) launchOpts.model = model;
       launch(task, virtualSub, targetPath, '', launchOpts).catch(err => {
         publish('task:error', { taskId: task.id, error: err.message });
       });

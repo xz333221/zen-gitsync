@@ -18,7 +18,7 @@
 //   1. 任务显式指定 task.model → 用它（不再看执行器配置）
 //   2. 未指定 → 按本次解析出的执行器 id 查 ui.dispatchExecutorModels[executorId]，
 //      命中且经 resolveModels 校验 → 用它并写回 task.model（任务详情可见）
-//   3. 否则不写 task.model → runTask 的 opts.model 为 undefined（回落默认模型）
+//   3. 否则不写 task.model → runTask 的 opts.model 为 __cli_own__ 哨兵（跟随 CLI 自带模型）
 //   4. 非法 / 不存在的模型名一律忽略回落，不报错、不 500
 //
 // 隔离策略同 taskRunner.thinking.test.js：import 之前把 USERPROFILE/HOME 指向 mkdtemp 沙箱，
@@ -49,6 +49,9 @@ const { registerWorkbenchRoutes } = await import(
 );
 const { jobs, bus } = await import(
   pathToFileURL(path.join(projectRoot, 'src/ui/server/routes/workbench/jobStore.js')).href
+);
+const { FOLLOW_OWN_MODEL } = await import(
+  pathToFileURL(path.join(projectRoot, 'src/ui/server/routes/workbench/executorGateway.js')).href
 );
 
 const MODELS = [
@@ -189,7 +192,7 @@ test('run: 任务显式 task.model 优先于执行器配置', async () => {
   assert.equal(launchCalls[0].opts.model, 'gpt-one');
 });
 
-test('run: 执行器配置了不存在的模型 → 忽略回落默认（opts.model 为 undefined），不报错', async () => {
+test('run: 执行器配置了不存在的模型 → 忽略、按跟随 CLI 自带模型处理（opts.model 为哨兵），不报错', async () => {
   writeTasks([{ id: 't3', title: '任务三', desc: '', projectPath: sandbox }]);
   const { call, launchCalls } = mount({
     ui: { dispatchExecutorPriority: [], dispatchExecutorModels: { opencode: 'not-a-model' } },
@@ -202,11 +205,11 @@ test('run: 执行器配置了不存在的模型 → 忽略回落默认（opts.mo
   assert.equal(res.body.success, true);
   const saved = readTasks().find(t => t.id === 't3');
   assert.equal(saved.model, undefined, '非法模型不写 task.model');
-  assert.equal(launchCalls[0].opts.model, undefined);
+  assert.equal(launchCalls[0].opts.model, FOLLOW_OWN_MODEL, '哨兵：不注入模型中心网关，走 CLI 自己的登录态');
   assert.equal(launchCalls[0].opts.executor, 'opencode');
 });
 
-test('run: 执行器没配模型 → 不写 task.model，opts.model 为 undefined（走模型中心默认）', async () => {
+test('run: 执行器没配模型 → 不写 task.model，opts.model 为跟随 CLI 自带模型哨兵', async () => {
   writeTasks([{ id: 't4', title: '任务四', desc: '', projectPath: sandbox }]);
   const { call, launchCalls } = mount({
     ui: { dispatchExecutorPriority: [], dispatchExecutorModels: { opencode: '' } },
@@ -218,7 +221,7 @@ test('run: 执行器没配模型 → 不写 task.model，opts.model 为 undefine
   assert.equal(res.statusCode, 200);
   const saved = readTasks().find(t => t.id === 't4');
   assert.equal(saved.model, undefined);
-  assert.equal(launchCalls[0].opts.model, undefined);
+  assert.equal(launchCalls[0].opts.model, FOLLOW_OWN_MODEL);
 });
 
 test('run: 任务不存在 → 404，不调用执行入口', async () => {
@@ -297,13 +300,13 @@ test('continue: 任务显式 task.model 优先；非法执行器配置忽略回�
     assert.equal(launchCalls[0].opts.model, 'gpt-one');
     assert.equal(readTasks().find(t => t.id === 'tc2').model, 'gpt-one');
 
-    // 非法执行器配置 → 回落默认
+    // 非法执行器配置 → 回落「跟随 CLI 自带模型」
     const r2 = await call('post', '/api/workbench/jobs/:id/continue', {
       params: { id: 'j3' },
       body: { userMessage: '继续' },
     });
     assert.equal(r2.statusCode, 200);
-    assert.equal(launchCalls[1].opts.model, undefined);
+    assert.equal(launchCalls[1].opts.model, FOLLOW_OWN_MODEL);
     assert.equal(readTasks().find(t => t.id === 'tc3').model, undefined);
   } finally {
     jobs.delete('j2');

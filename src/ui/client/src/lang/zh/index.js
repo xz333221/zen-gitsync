@@ -2187,8 +2187,7 @@ export default {
   // ── 执行日志管理 ──
   '@WORKBENCH:任务执行器': '任务执行器',
   '@WORKBENCH:模型': '模型',
-  '@WORKBENCH:默认模型': '默认模型',
-  '@WORKBENCH:本次派发使用的模型（不选则用模型中心默认模型）': '本次派发使用的模型（不选则用模型中心默认模型）',
+  '@WORKBENCH:本次派发使用的模型（不选则跟随 CLI 自带模型）': '本次派发使用的模型（不选则跟随 CLI 自带模型）',
   '@WORKBENCH:本次派发使用的执行器（与执行按钮的临时切换共用）': '本次派发使用的执行器（与执行按钮的临时切换共用）',
   '@WORKBENCH:执行日志': '执行日志',
   '@WORKBENCH:清空执行': '清空执行',
@@ -3015,7 +3014,6 @@ export default {
   // 2026-12-31：派发栏 hint 改成可点链接，直接跳到「助手设置 → 派发设置」
   '@AGENT:去「助手设置」调整': '去「助手设置」调整',
   '@AGENT:未安装执行器': '未安装执行器',
-  '@AGENT:默认模型': '默认模型',
   '@AGENT:派活时这个执行器使用的模型': '派活时这个执行器使用的模型',
   // @AGENT: file end (追加: 派发设置)
   // @SCHED: file path: components/SchedulePanel.vue, utils/scheduleApi.ts

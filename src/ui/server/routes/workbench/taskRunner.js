@@ -3014,10 +3014,11 @@ export async function runSingleSubtask(task, sub, repoPath, branch, options) {
     // 查表而不是 if 链：加执行器只改 EXECUTOR_LAUNCHERS 一张表（五家以后 if 链
     // 已经长得该收了）。查无此人理论上不可能 —— normalizeTaskExecutor 刚夹过一遍。
     const launcher = EXECUTOR_LAUNCHERS[executor] || launchClaudeInNewWindow;
-    // 模型中心网关：工作台任务没有指定模型时用默认模型（resolveExternalModel 回落）。
-    // 已接入的引擎（claude / dsh / opencode / codex / codebuddy / pi）统一由
+    // 模型中心网关：已接入的引擎（claude / dsh / opencode / codex / codebuddy / pi）统一由
     // buildExternalEngineGateway 生成 env + 模型等启动参数；未接入或网关不可用时
-    // 保持老的三参数调用。
+    // 保持老的三参数调用（CLI 走自己的登录态 / 自带模型）。
+    // opts.model 为 FOLLOW_OWN_MODEL（'__cli_own__'，派发时没选模型）时 gateway 为 null，
+    // 就是这条"不注入 env"的路径 —— CLI 用自己登录的账号（CodeBuddy 走积分）。
     let launcherOptions;
     if (typeof executorGatewayProvider === 'function') {
       try {

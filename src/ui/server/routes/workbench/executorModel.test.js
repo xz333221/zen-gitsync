@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //
-// 派发模型优先级（任务显式指定 > 执行器在派发设置里配的模型 > 默认模型）的纯函数测试。
+// 派发模型优先级（任务显式指定 > 执行器在派发设置里配的模型 > 跟随 CLI 自带模型）的纯函数测试。
 // 守的口径：非法 / 不存在的模型名一律忽略回落，不抛错；配置读不出来也不抛错。
+// 「没配 = FOLLOW_OWN_MODEL」：执行时不注入模型中心网关，CLI 用自己登录态（CodeBuddy 走积分）。
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveExecutorModel } from './executorModel.js';
+import { FOLLOW_OWN_MODEL } from './executorGateway.js';
 
 const MODELS = [
   { id: 'm1', name: 'Model One', model: 'gpt-one', baseURL: 'https://a.example/v1', apiKey: 'k1' },
@@ -78,7 +80,7 @@ test('执行器没配 / 配了空串 / 配的模型名不存在：回落到默�
   ]) {
     const cfg = { models: MODELS, ui: { dispatchExecutorModels: map } };
     const res = await resolveExecutorModel({ executor: 'opencode', configManager: makeConfigManager(cfg) });
-    assert.deepEqual(res, { model: '', source: 'default' }, `map=${JSON.stringify(map)}`);
+    assert.deepEqual(res, { model: FOLLOW_OWN_MODEL, source: 'default' }, `map=${JSON.stringify(map)}`);
   }
 });
 
@@ -100,11 +102,11 @@ test('配置里的脏值在解析时被归一化：只认字符串值、键值�
   // 非字符串值丢弃 → 回落默认
   assert.deepEqual(
     await resolveExecutorModel({ executor: 'claude', configManager: makeConfigManager(cfg) }),
-    { model: '', source: 'default' },
+    { model: FOLLOW_OWN_MODEL, source: 'default' },
   );
   assert.deepEqual(
     await resolveExecutorModel({ executor: 'codex', configManager: makeConfigManager(cfg) }),
-    { model: '', source: 'default' },
+    { model: FOLLOW_OWN_MODEL, source: 'default' },
   );
 });
 
@@ -117,7 +119,7 @@ test('ui 段不是对象 / 缺失时按默认模型处理，不抛错', async ()
     { models: MODELS, ui: { dispatchExecutorModels: 'broken' } },
   ]) {
     const res = await resolveExecutorModel({ executor: 'opencode', configManager: makeConfigManager(cfg) });
-    assert.deepEqual(res, { model: '', source: 'default' });
+    assert.deepEqual(res, { model: FOLLOW_OWN_MODEL, source: 'default' });
   }
 });
 
@@ -127,8 +129,8 @@ test('显式 / 执行器都为空：不读配置直接回落默认模型', async
     readRawConfigFile: async () => { read++; return { models: MODELS }; },
     loadConfig: async () => { read++; return { models: MODELS }; },
   });
-  assert.deepEqual(await resolveExecutorModel({ configManager: cm }), { model: '', source: 'default' });
-  assert.deepEqual(await resolveExecutorModel({ explicit: '  ', executor: '  ', configManager: cm }), { model: '', source: 'default' });
+  assert.deepEqual(await resolveExecutorModel({ configManager: cm }), { model: FOLLOW_OWN_MODEL, source: 'default' });
+  assert.deepEqual(await resolveExecutorModel({ explicit: '  ', executor: '  ', configManager: cm }), { model: FOLLOW_OWN_MODEL, source: 'default' });
   assert.equal(read, 0, '没有可用的 explicit / executor 时不该白读一次配置');
 });
 
@@ -159,12 +161,12 @@ test('读取配置的来源：优先 readRawConfigFile；没有就退 loadConfig
   };
   assert.deepEqual(
     await resolveExecutorModel({ explicit: 'gpt-one', executor: 'opencode', configManager: bothThrow }),
-    { model: '', source: 'default' },
+    { model: FOLLOW_OWN_MODEL, source: 'default' },
   );
 
   // 没有 configManager / 空对象
-  assert.deepEqual(await resolveExecutorModel({ explicit: 'gpt-one', executor: 'opencode', configManager: null }), { model: '', source: 'default' });
-  assert.deepEqual(await resolveExecutorModel({ explicit: 'gpt-one', executor: 'opencode', configManager: {} }), { model: '', source: 'default' });
+  assert.deepEqual(await resolveExecutorModel({ explicit: 'gpt-one', executor: 'opencode', configManager: null }), { model: FOLLOW_OWN_MODEL, source: 'default' });
+  assert.deepEqual(await resolveExecutorModel({ explicit: 'gpt-one', executor: 'opencode', configManager: {} }), { model: FOLLOW_OWN_MODEL, source: 'default' });
 });
 
 test('内置默认模型也算合法：没配 models 时显式写 agnes-3.0-flash 能通过校验', async () => {

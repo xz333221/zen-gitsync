@@ -129,7 +129,7 @@ describe('OrchestratorConsole 派发模型下拉', () => {
     const w = mountConsole()
     await nextTick()
     expect(w.find('.oc__model').exists()).toBe(true)
-    expect(w.find('.oc__model-name').text()).toBe('@WORKBENCH:默认模型')
+    expect(w.find('.oc__model-name').text()).toBe('@AGENT:跟随 CLI 自带模型')
 
     // 菜单项（el-dropdown-menu 在本组件内，测试环境可读）
     const items = w.findAllComponents({ name: 'ElDropdownItem' })
@@ -203,7 +203,7 @@ describe('OrchestratorConsole 派发模型下拉', () => {
 
     // 切回默认项
     await pickModel(w, '')
-    expect(w.find('.oc__model-name').text()).toBe('@WORKBENCH:默认模型')
+    expect(w.find('.oc__model-name').text()).toBe('@AGENT:跟随 CLI 自带模型')
     expect(w.find('.oc__model-btn img.model-opt__logo').exists()).toBe(false)
     await w.find('.oc__send').trigger('click')
     expect(emittedPayloads()[2]?.model).toBe('')
@@ -275,7 +275,7 @@ describe('OrchestratorConsole 派发模型下拉', () => {
     cfg().models = MODELS.slice(0, 1)
     await nextTick()
     await nextTick()
-    expect(w.find('.oc__model-name').text()).toBe('@WORKBENCH:默认模型')
+    expect(w.find('.oc__model-name').text()).toBe('@AGENT:跟随 CLI 自带模型')
     expect(w.find('.oc__model-btn img.model-opt__logo').exists()).toBe(false)
   })
 })

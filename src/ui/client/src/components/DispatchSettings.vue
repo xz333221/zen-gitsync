@@ -50,12 +50,12 @@ const chatTheme = computed<'light' | 'dark'>(() => configStore.resolvedTheme ===
 // 选项与主 Agent 控制台的派发模型下拉共用一份口径（模型 logo + 供应商名/图标）
 const modelOptions = computed(() => buildModelPickerOptions(configStore.models, chatTheme.value))
 
-/** 某执行器当前配置的模型（空串 = 跟随模型中心默认） */
+/** 某执行器当前配置的模型（空串 = 跟随 CLI 自带模型，走 CLI 自己的登录态/积分） */
 function executorModel(id: TaskExecutorId): string {
   return String(configuredModels.value[id] || '')
 }
 
-/** 选执行器模型：立刻落盘 ui.dispatchExecutorModels（空串保留，表示跟随默认） */
+/** 选执行器模型：立刻落盘 ui.dispatchExecutorModels（空串保留，表示跟随 CLI 自带模型） */
 function pickExecutorModel(id: TaskExecutorId, value: unknown) {
   const next = { ...configuredModels.value, [id]: typeof value === 'string' ? value : '' }
   void configStore.saveDispatchSettings({ dispatchExecutorModels: next })
@@ -196,11 +196,12 @@ const targetName = computed(() => taskExecutorName(dispatchTarget.value))
               :model-value="executorModel(id)"
               class="dps__model-select"
               size="small"
+              :placeholder="$t('@AGENT:跟随 CLI 自带模型')"
               :aria-label="$t('@AGENT:派活时这个执行器使用的模型')"
               :title="executorModelTitle(id) || $t('@AGENT:派活时这个执行器使用的模型')"
               @update:model-value="pickExecutorModel(id, $event)"
             >
-              <el-option :label="$t('@AGENT:默认模型')" value="" />
+              <el-option :label="$t('@AGENT:跟随 CLI 自带模型')" value="" />
               <el-option
                 v-for="opt in modelOptions"
                 :key="opt.value"

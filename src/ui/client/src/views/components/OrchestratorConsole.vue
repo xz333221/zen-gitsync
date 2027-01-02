@@ -131,7 +131,7 @@ const emit = defineEmits<{
     useDefaultPrompt: boolean
     /** 本次派发用的执行器（claude | opencode），覆盖设置里的默认值 */
     executor: TaskExecutorId
-    /** 本次派发用的模型（模型中心 m.model）；空串 = 不指定，由服务端回落默认模型 */
+    /** 本次派发用的模型（模型中心 m.model）；空串 = 跟随 CLI 自带模型（不注入模型中心网关） */
     model: string
     /**
      * 本次派发是否把图片先转成文字描述。
@@ -184,7 +184,7 @@ const selectedModelOption = computed(() =>
   modelOptions.value.find(o => o.value === selectedModel.value) || null
 )
 const selectedModelLabel = computed(() => {
-  if (!selectedModel.value) return $t('@WORKBENCH:默认模型')
+  if (!selectedModel.value) return $t('@AGENT:跟随 CLI 自带模型')
   return selectedModelOption.value?.label || selectedModel.value
 })
 // 模型列表刷新后原先选的那条可能已经不在了 → 回到默认，不把一个不存在的值带进 payload
@@ -1202,14 +1202,14 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
             :title="$t('@WORKBENCH:本次派发使用的执行器（与执行按钮的临时切换共用）')"
           />
           <!-- 模型：只有模型中心网关可用时才出现（没有网关各 CLI 自己管模型）。
-               样式与旁边的执行器 pill 同一套刻度；第一项「默认模型」= 空值 = 服务端默认 -->
+               样式与旁边的执行器 pill 同一套刻度；第一项「跟随 CLI 自带模型」= 空值 = 不注入模型中心网关 -->
           <template v-if="showModelPicker">
             <span class="oc__foot-label">{{ $t('@WORKBENCH:模型') }}</span>
             <el-dropdown trigger="click" class="oc__model" @command="chooseModel">
               <button
                 type="button"
                 class="oc__model-btn"
-                :title="$t('@WORKBENCH:本次派发使用的模型（不选则用模型中心默认模型）')"
+                :title="$t('@WORKBENCH:本次派发使用的模型（不选则跟随 CLI 自带模型）')"
                 :aria-label="$t('@WORKBENCH:模型')"
               >
                 <ModelPickerOption
@@ -1227,7 +1227,7 @@ const gitBrief = computed(() => gitSummary.value.slice(0, 2).map(r => r.value).j
                 <el-dropdown-menu>
                   <el-dropdown-item command="">
                     <span class="oc__model-item">
-                      <span class="oc__model-item-name">{{ $t('@WORKBENCH:默认模型') }}</span>
+                      <span class="oc__model-item-name">{{ $t('@AGENT:跟随 CLI 自带模型') }}</span>
                       <el-icon v-if="!selectedModel" class="oc__model-check"><Check /></el-icon>
                     </span>
                   </el-dropdown-item>

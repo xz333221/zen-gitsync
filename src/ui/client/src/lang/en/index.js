@@ -2187,8 +2187,7 @@ export default {
   // ── Execution log manager ──
   '@WORKBENCH:任务执行器': 'Task Executor',
   '@WORKBENCH:模型': 'Model',
-  '@WORKBENCH:默认模型': 'Default model',
-  '@WORKBENCH:本次派发使用的模型（不选则用模型中心默认模型）': 'Model for this dispatch (defaults to the model hub default when unset)',
+  '@WORKBENCH:本次派发使用的模型（不选则跟随 CLI 自带模型）': "Model for this dispatch (follows the CLI's own model when unset)",
   '@WORKBENCH:本次派发使用的执行器（与执行按钮的临时切换共用）': "Executor for this dispatch (shared with the run button's quick switch)",
   '@WORKBENCH:执行日志': 'Execution Logs',
   '@WORKBENCH:清空执行': 'Clear Execution',
@@ -3011,7 +3010,6 @@ export default {
   // 2026-12-31: dispatch footer hint is now a link jumping to Assistant settings → Dispatch
   '@AGENT:去「助手设置」调整': 'Adjust in Assistant settings',
   '@AGENT:未安装执行器': 'No executor installed',
-  '@AGENT:默认模型': 'Default model',
   '@AGENT:派活时这个执行器使用的模型': 'Model this executor uses when dispatching work',
   // @AGENT: file end (追加: 派发设置)
   // @SCHED: file path: components/SchedulePanel.vue, utils/scheduleApi.ts

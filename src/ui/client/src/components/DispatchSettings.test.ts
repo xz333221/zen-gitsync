@@ -134,10 +134,10 @@ describe('DispatchSettings 执行器模型下拉', () => {
     expect(select.props('modelValue')).toBe('deepseek-flash')
 
     const options = select.findAllComponents({ name: 'ElOption' })
-    // 第一项「默认模型」（空串）+ 两个模型
+    // 第一项「跟随 CLI 自带模型」（空串）+ 两个模型
     expect(options.length).toBe(3)
     expect(options[0].props('value')).toBe('')
-    expect(options[0].props('label')).toBe('@AGENT:默认模型')
+    expect(options[0].props('label')).toBe('@AGENT:跟随 CLI 自带模型')
     expect(options[1].props('value')).toBe('deepseek-flash')
     expect(options[1].props('label')).toBe('DeepSeek Flash')
     expect(options[2].props('value')).toBe('agnes-3.0-flash')
@@ -176,7 +176,7 @@ describe('DispatchSettings 执行器模型下拉', () => {
     expect(secondModelOption.find('.model-opt__provider').text()).toBe('Agnes AI')
   })
 
-  it('改模型立刻落盘 ui.dispatchExecutorModels；选「默认模型」存空串', async () => {
+  it('改模型立刻落盘 ui.dispatchExecutorModels；选「跟随 CLI 自带模型」存空串', async () => {
     cfg().models = MODELS
     cfg().modelHubAvailable = true
     const w = mountPanel()
@@ -200,7 +200,7 @@ describe('DispatchSettings 执行器模型下拉', () => {
       dispatchExecutorModels: { claude: 'agnes-3.0-flash', opencode: 'deepseek-flash' },
     })
 
-    // 选回「默认模型」：该执行器存空串（不是删键），其它执行器配置保留
+    // 选回「跟随 CLI 自带模型」：该执行器存空串（不是删键），其它执行器配置保留
     cfg().ui.dispatchExecutorModels = { claude: 'agnes-3.0-flash', opencode: 'deepseek-flash' }
     await nextTick()
     const claude = selectFor(w, 'Claude Code')
@@ -228,7 +228,7 @@ describe('DispatchSettings 执行器模型下拉', () => {
     expect(model.attributes('title')).toBe('deepseek-v4.1-flash · sonnet · DeepSeek')
   })
 
-  it('模型列表为空时：下拉仍渲染（只有「默认模型」一项），不报错', async () => {
+  it('模型列表为空时：下拉仍渲染（只有「跟随 CLI 自带模型」一项），不报错', async () => {
     cfg().models = []
     cfg().modelHubAvailable = true
     const w = mountPanel()

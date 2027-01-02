@@ -799,7 +799,7 @@ async function onDispatch(payload: {
   text: string; autoRun: boolean; attachments: Attachment[]
   projectPath: string; useDefaultPrompt: boolean
   executor: TaskExecutorId
-  /** 本次派发用的模型（模型中心 m.model）；空串 = 不指定，服务端回落默认模型 */
+  /** 本次派发用的模型（模型中心 m.model）；空串 = 跟随 CLI 自带模型（不注入模型中心网关） */
   model: string
   /** 本次派发是否把图片先转成文字描述（控制台按执行器给的默认值，可单次覆盖） */
   imageText: boolean

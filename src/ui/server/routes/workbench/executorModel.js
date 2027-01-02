@@ -15,12 +15,19 @@
 // 派发时「这个任务用哪个模型」的唯一解析口径：
 //   1) 本任务显式指定的 model（task.model / 派发 payload.model）
 //   2) 否则查 config.ui.dispatchExecutorModels[executorId]（派发设置里按执行器配的）
-//   3) 否则返回空串 → 执行时回落模型中心默认模型（taskRunner 的 resolveExternalModel）
+//   3) 否则返回 FOLLOW_OWN_MODEL（'__cli_own__'）→ 执行时不注入模型中心网关，
+//      CLI 用它自己的登录态 / 自带模型（CodeBuddy 走积分，Claude 走自己的订阅）
+//
+// 第 3 条 2027-01-02 改过：以前返回空串，执行时回落**模型中心默认模型**。
+// 结果就是用户没选模型，请求却被接管道了默认模型的厂商（例如 ark 的 kimi-k3.2-flash），
+// CodeBuddy 的登录态被 env 顶掉、烧的是 ark 那份 5 小时套餐（见 executorGateway.js 头注释）。
+// 「没选 = 不干预」才是用户要的口径；想用模型中心的模型就在下拉里显式选一个。
 //
 // 所有入口（控制台派发 / dispatch_task / POST /tasks/:id/run / 续接）共用这一份，
 // 免得四处各写一遍导致"某个入口不认执行器模型"。非法 / 不存在的模型名一律忽略、不报错。
 
 import { resolveModels, normalizeDispatchExecutorModels } from '../../../../config.js';
+import { FOLLOW_OWN_MODEL } from './executorGateway.js';
 import { logger } from './shared.js';
 
 /**
@@ -52,15 +59,17 @@ async function readConfig(configManager) {
  * @param {string} [params.executor]  本次解析出的执行器 id（claude | opencode | ...）
  * @param {Object} [params.configManager]
  * @returns {Promise<{ model: string, source: 'explicit'|'executor'|'default' }>}
- *          model 为空串表示不写 task.model，走模型中心默认模型
+ *          model 为 FOLLOW_OWN_MODEL（'__cli_own__'）表示不注入模型中心网关、走 CLI 自带登录态
  */
 export async function resolveExecutorModel({ explicit, executor, configManager } = {}) {
   const explicitName = typeof explicit === 'string' ? explicit.trim() : '';
   const executorId = typeof executor === 'string' ? executor.trim() : '';
-  if (!explicitName && !executorId) return { model: '', source: 'default' };
+  if (!explicitName && !executorId) return { model: FOLLOW_OWN_MODEL, source: 'default' };
+  // 任务上已经记着「跟随 CLI 自带模型」：原样沿用，别当成非法模型名去报警告
+  if (explicitName === FOLLOW_OWN_MODEL) return { model: FOLLOW_OWN_MODEL, source: 'explicit' };
 
   const cfg = await readConfig(configManager);
-  if (!cfg) return { model: '', source: 'default' };
+  if (!cfg) return { model: FOLLOW_OWN_MODEL, source: 'default' };
 
   let configuredModels;
   try {
@@ -72,17 +81,19 @@ export async function resolveExecutorModel({ explicit, executor, configManager }
 
   if (explicitName) {
     if (isValid(explicitName)) return { model: explicitName, source: 'explicit' };
-    logger.warn(`[workbench] 派发指定的模型不在模型中心配置列表中，按执行器配置/默认模型处理: ${explicitName}`);
+    logger.warn(`[workbench] 派发指定的模型不在模型中心配置列表中，按执行器配置/自带模型处理: ${explicitName}`);
   }
 
   if (executorId) {
     const map = normalizeDispatchExecutorModels(cfg?.ui?.dispatchExecutorModels);
     const configured = map[executorId] || '';
     if (configured) {
+      if (configured === FOLLOW_OWN_MODEL) return { model: FOLLOW_OWN_MODEL, source: 'executor' };
       if (isValid(configured)) return { model: configured, source: 'executor' };
-      logger.warn(`[workbench] 执行器 ${executorId} 配置的模型不在模型中心配置列表中，按默认模型处理: ${configured}`);
+      logger.warn(`[workbench] 执行器 ${executorId} 配置的模型不在模型中心配置列表中，按 CLI 自带模型处理: ${configured}`);
     }
   }
 
-  return { model: '', source: 'default' };
+  // 没选 / 配了空串 / 配的模型名作废 → 不干预，CLI 用自己的登录态与自带模型
+  return { model: FOLLOW_OWN_MODEL, source: 'default' };
 }
