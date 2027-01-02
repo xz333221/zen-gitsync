@@ -39,6 +39,36 @@ import {
   GIT_NOT_FOUND
 } from '../utils/gitExitCode.js';
 
+// 推送前确认 remote 配置存在:没有 remote 时 git push 只会报 "origin does not appear..."
+// 并以 500 冒出去,前端网络层会把 5xx 误判成"本地服务断开"。这里提前拦成 400 NO_REMOTE。
+// remoteName 为空表示调用方不限定 remote(裸 push 走上游),只要求仓库里至少有一个 remote。
+async function findMissingRemote(execGitCommand, remoteName) {
+  const res = await execGitCommand(['remote'], { ignoreError: true, log: false });
+  // PATH 里没有 git.exe:ignoreError 会把 ENOENT 包在 res.error 里返回,
+  // 必须重新抛出,让外层走 GIT_NOT_FOUND,不能误报成 NO_REMOTE。
+  if (res?.error?.code === 'ENOENT') throw res.error;
+  const names = String(res?.stdout || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (names.length === 0) return '当前仓库还没有配置远程仓库，请先添加远程仓库';
+  if (remoteName && !names.includes(remoteName)) {
+    return `当前仓库没有配置远程仓库 ${remoteName}，请先添加远程仓库`;
+  }
+  return '';
+}
+
+function noRemotePayload(message) {
+  return { success: false, error: message, errorCode: 'NO_REMOTE' };
+}
+
+function rawGitFailureDetail(error) {
+  return [
+    String(error?.stderr || '').trim(),
+    String(error?.stdout || '').trim()
+  ].filter(Boolean).join('\n') || String(error?.message || '');
+}
+
 // 解析 push 的 remote 参数:不传 = 空数组(裸 push 走上游,历史行为);
 // 传了则结合当前分支与上游计算 refspec(详见 remotes.js 的 buildPushRefs)。
 // 供 /api/push 与 /api/push-with-progress 共用。
@@ -487,7 +517,12 @@ export function registerGitOpsRoutes({
       }
       // 可选 remote 参数:指定推送到哪个远程(多远程场景);不传 = 裸 push 走上游,行为不变
       const { remote } = req.body || {};
-      const pushArgs = await resolvePushArgs({ execGitCommand, remote });
+      const safeRemote = remote ? assertGitRef(remote, '远程仓库名') : '';
+      const missingRemote = await findMissingRemote(execGitCommand, safeRemote);
+      if (missingRemote) {
+        return res.status(400).json(noRemotePayload(missingRemote));
+      }
+      const pushArgs = await resolvePushArgs({ execGitCommand, remote: safeRemote });
       const { stdout } = await execGitCommand(['push', ...pushArgs]);
 
       // 推送成功后，设置推送状态标记
@@ -518,7 +553,8 @@ export function registerGitOpsRoutes({
         success: false,
         error: failure.error,
         errorCode: failure.errorCode,
-        exitCode: failure.exitCode
+        exitCode: failure.exitCode,
+        details: rawGitFailureDetail(error)
       });
     }
   });
@@ -534,6 +570,11 @@ export function registerGitOpsRoutes({
       // 就能让 git 执行命令(execFile 无 shell 也拦不住)。
       const safeBranch = assertGitRef(branch, '分支名');
       const safeRemote = assertGitRef(remote, '远程仓库名');
+      // 没配 remote 时先给出明确 400 NO_REMOTE,别让 git push 的失败冒成 500
+      const missingRemote = await findMissingRemote(execGitCommand, safeRemote);
+      if (missingRemote) {
+        return res.status(400).json(noRemotePayload(missingRemote));
+      }
       // 防御性检查：空仓库（没有任何 commit）直接返回明确错误，
       // 避免 git push -u 报 "src refspec master does not match any" 让用户摸不着头脑。
       // git rev-parse --verify HEAD 在空仓库下返回非零退出 → execGitCommand 用 ignoreError
@@ -575,7 +616,8 @@ export function registerGitOpsRoutes({
         success: false,
         error: failure.error,
         errorCode: failure.errorCode,
-        exitCode: failure.exitCode
+        exitCode: failure.exitCode,
+        details: rawGitFailureDetail(error)
       });
     }
   });

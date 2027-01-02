@@ -19,7 +19,7 @@ import { $t } from '@/lang/static'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { TriangleAlert as WarningFilled, RotateCw as Refresh, X as Close } from 'kubai-icons-vue/line'
 
-const { isOnline, lastError, lastErrorAt, isDismissed, retryLast, dismiss } = useNetworkStatus()
+const { isOnline, lastError, lastErrorAt, isDismissed, retryIsIdempotent, lastFailedRequestLabel, retryLast, dismiss } = useNetworkStatus()
 
 const shouldShow = computed(() => !isOnline.value && !isDismissed.value)
 
@@ -98,6 +98,9 @@ onBeforeUnmount(stopRelativeTimer)
           {{ lastError }} ·
           <span data-net-error-time>{{ relativeTime }}</span>
         </span>
+        <span v-if="lastFailedRequestLabel && !retryIsIdempotent" class="banner-action-hint">
+          {{ $t('@13D1C:上次失败的操作：{request}（不会自动重发）', { request: lastFailedRequestLabel }) }}
+        </span>
       </div>
     </div>
     <div class="banner-actions">
@@ -107,7 +110,7 @@ onBeforeUnmount(stopRelativeTimer)
         @click="retryLast"
       >
         <el-icon class="banner-btn-icon" aria-hidden="true"><Refresh /></el-icon>
-        <span>{{ $t('@NET:重试') }}</span>
+        <span>{{ retryIsIdempotent ? $t('@NET:重试') : $t('@13D1C:重新检查本地服务') }}</span>
       </button>
       <button
         type="button"
@@ -206,6 +209,14 @@ onBeforeUnmount(stopRelativeTimer)
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 60vw;
+}
+
+.banner-action-hint {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .banner-actions {
