@@ -2401,8 +2401,6 @@ export default {
   '@WORKBENCH:移除项目失败': 'Failed to remove project',
   '@WORKBENCH:移除项目「{name}」？会从常用目录和项目列表中去掉它。': 'Remove project "{name}"? It will be dropped from frequently used directories and the project list.',
   '@WORKBENCH:移除项目「{name}」？会从常用目录和项目列表中去掉它。该项目的 {n} 条任务不会被删除，仍可在「全部项目」下查看。': 'Remove project "{name}"? It will be dropped from frequently used directories and the project list. Its {n} tasks are NOT deleted — they stay visible under "All projects".',
-  '@WORKBENCH:已移除项目': 'Project removed',
-  '@WORKBENCH:已移除项目，{n} 条任务仍保留在「全部项目」下': 'Project removed — {n} tasks are still kept under "All projects"',
   '@WORKBENCH:待执行': 'To do',
   '@WORKBENCH:执行中': 'Running',
   '@WORKBENCH:已完成': 'Done',

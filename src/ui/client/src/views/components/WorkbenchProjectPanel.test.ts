@@ -1,15 +1,13 @@
-// WorkbenchProjectPanel.vue · 左栏项目列表「从清单移除」这一组契约。
+// WorkbenchProjectPanel.vue · 左栏项目列表「目录不存在的条目一律不展示」这一组契约。
 //
-// 覆盖的是**这一行的操作区**随 exists 三态怎么变 —— 它曾经整块 v-if 掉，
-// 于是"目录不存在"那一行一颗按钮都没有：用户看得见这行是死的，却没有任何办法清掉它。
-//   R1 exists === false -> 只给「从清单移除」，一个打开动作都不给（点了只会报"无法打开目录"）
-//   R2 exists !== false -> 照旧「打开文件夹」+「打开方式」，**不出现**移除按钮
-//   R3 点移除 -> 弹确认框；确认后才 emit('remove')，载荷就是那一行的 project
-//   R4 点取消 -> 什么都不 emit（没有退路的动作不能一按就生效）
-//   R5 .stop 仍然生效：按钮上的点击不许冒泡成"选中这一行"
-//   R6 确认文案里必须出现任务条数（用户按下这颗按钮时最怕顺手清了历史）
-import { describe, test, expect, vi, beforeEach } from 'vitest'
-import { ElMessageBox } from 'element-plus'
+// 2027-01-02 用户：「这些目录不存在的就不用展示了」—— 以前是留一行标「目录不存在」
+// 加一颗「从清单移除」按钮让用户手动清，现在整个滤掉（见组件里的 listed）。
+//   H1 exists === false -> 那一行根本不渲染（`listed` 过滤）
+//   H2 exists === null（没探到）-> 照常显示：那是"不知道"，不是"不存在"
+//   H3 「全部项目」那枚编号、以及汇总进度只算列出来的项目（口径在 listed，不在 visible）
+//   H4 一条存在的都没有时走「尚无项目」空态（不是「没有匹配的项目」）
+//   H5 目录回来了（exists 由 false 变 true，下一轮轮询带回来）-> 那一行自己出现
+import { describe, test, expect } from 'vitest'
 
 import WorkbenchProjectPanel from './WorkbenchProjectPanel.vue'
 import { mountWithSetup } from '@/test-utils/mount'
@@ -53,27 +51,63 @@ function rowOf(wrapper: any, name: string): HTMLElement | null {
   ) ?? null
 }
 
-describe('WorkbenchProjectPanel · 从清单移除', () => {
-  beforeEach(() => {
-    vi.mocked(ElMessageBox.confirm).mockReset()
-    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as any)
-  })
-
-  test('R1 目录不存在：只给移除按钮，没有任何打开动作', () => {
+describe('WorkbenchProjectPanel · 目录不存在的项目不展示', () => {
+  test('H1 exists === false 的行根本不渲染（别的一律照常）', () => {
     const w = mountPanel([
       proj({ name: 'gone', path: 'C:\\ws\\gone', key: 'c:\\ws\\gone', exists: false, git: git({ branch: 'main' }) }),
+      proj({ name: 'alive', path: 'C:\\ws\\alive', key: 'c:\\ws\\alive' }),
     ])
-    const row = rowOf(w, 'gone')!
-    const btns = row.querySelectorAll('.proj-item__action')
-    expect(btns).toHaveLength(1)
-    expect(btns[0].classList.contains('proj-item__action--danger')).toBe(true)
-    // 打开方式菜单（el-popover 的 reference 按钮）也不该在
-    expect(row.querySelector('.el-tooltip__trigger')).toBeNull()
-    // 「目录不存在」那一行仍然是唯一的事实陈述，不能被操作区挤掉
-    expect(row.querySelector('.proj-chip--missing')).toBeTruthy()
+    expect(rowOf(w, 'gone')).toBeNull()
+    expect(rowOf(w, 'alive')).toBeTruthy()
+    // 不存在的条目也不该再把「目录不存在」那枚 chip / 危险色按钮带回来
+    expect(w.element.querySelector('.proj-chip--missing')).toBeNull()
+    expect(w.element.querySelector('.proj-item__action--danger')).toBeNull()
   })
 
-  test('R2 目录还在：照旧是打开文件夹 + 打开方式，没有移除按钮', () => {
+  test('H2 exists === null（没探到）照常显示：不知道 ≠ 不存在', () => {
+    const w = mountPanel([proj({ name: 'unknown', exists: null })])
+    expect(rowOf(w, 'unknown')).toBeTruthy()
+  })
+
+  test('H3 计数与汇总只算列出来的项目', () => {
+    // 存在的那一条一个任务都没有、也没有在跑的；不存在的这条数据全都在 ——
+    // 汇总若把后者算进去，下面两条「不该出现」立刻露馅。
+    const w = mountPanel([
+      proj({ name: 'alive', stats: stats() }),
+      proj({
+        name: 'gone',
+        path: 'C:\\ws\\gone',
+        key: 'c:\\ws\\gone',
+        exists: false,
+        stats: stats({ total: 9, todo: 2, doing: 3, done: 4, runningJobs: 5 }),
+      }),
+    ])
+    const all = w.find('.proj-item--all')
+    expect(all.find('.proj-item__num').text()).toBe('1')
+    expect(all.find('.proj-item__running-text').exists()).toBe(false)
+    expect(all.find('.proj-item__progress-text').exists()).toBe(false)
+  })
+
+  test('H4 一条存在的都没有 -> 「尚无项目」空态，不是「没有匹配的项目」', () => {
+    const w = mountPanel([proj({ name: 'gone', exists: false })])
+    expect(w.find('.proj-empty__title').text()).toContain('@WORKBENCH:尚无项目')
+    expect(w.find('.proj-empty__clear').exists()).toBe(false)
+    // 项目一条都没有时，筛选 / 搜索 / 形态切换整块不占位（口径同样是 listed）
+    expect(w.find('.proj__filter-btn').exists()).toBe(false)
+    expect(w.find('.proj__search').exists()).toBe(false)
+    expect(w.find('.proj__mode-row').exists()).toBe(false)
+  })
+
+  test('H5 目录回来了（exists 由 false 变 true）-> 那一行自己出现', async () => {
+    const gone = proj({ name: 'back', path: 'C:\\ws\\back', key: 'c:\\ws\\back', exists: false })
+    const w = mountPanel([gone])
+    expect(rowOf(w, 'back')).toBeNull()
+    await w.setProps({ projects: [{ ...gone, exists: true }] })
+    await w.vm.$nextTick()
+    expect(rowOf(w, 'back')).toBeTruthy()
+  })
+
+  test('H6 目录还在的行：打开文件夹 + 打开方式两颗按钮，没有任何危险色动作', () => {
     const w = mountPanel([proj({ name: 'alive' })])
     const row = rowOf(w, 'alive')!
     expect(row.querySelector('.proj-item__action--danger')).toBeNull()
@@ -82,54 +116,6 @@ describe('WorkbenchProjectPanel · 从清单移除', () => {
     // el-tooltip__trigger 这个 class 认它，不去赌属性透传。
     expect(row.querySelectorAll('.proj-item__action')).toHaveLength(2)
     expect(row.querySelector('.el-tooltip__trigger')).toBeTruthy()
-  })
-
-  test('R3 点移除：弹确认框，确认后 emit remove 且载荷就是这一行', async () => {
-    const target = proj({ name: 'gone', path: 'C:\\ws\\gone', key: 'c:\\ws\\gone', exists: false })
-    const w = mountPanel([target])
-    const btn = rowOf(w, 'gone')!.querySelector('.proj-item__action--danger') as HTMLElement
-    btn.click()
-    await vi.waitFor(() => expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1))
-    await w.vm.$nextTick()
-    const emitted = w.emitted('remove') || []
-    expect(emitted).toHaveLength(1)
-    expect(emitted[0][0]).toMatchObject({ path: 'C:\\ws\\gone', name: 'gone' })
-  })
-
-  test('R4 取消：什么都不 emit', async () => {
-    vi.mocked(ElMessageBox.confirm).mockRejectedValue('cancel' as any)
-    const w = mountPanel([proj({ name: 'gone', exists: false })])
-    ;(rowOf(w, 'gone')!.querySelector('.proj-item__action--danger') as HTMLElement).click()
-    await vi.waitFor(() => expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1))
-    await w.vm.$nextTick()
-    expect(w.emitted('remove')).toBeFalsy()
-  })
-
-  test('R5 按钮上的点击不冒泡成"选中这一行"', async () => {
-    const w = mountPanel([proj({ name: 'gone', exists: false })])
-    ;(rowOf(w, 'gone')!.querySelector('.proj-item__action--danger') as HTMLElement).click()
-    await vi.waitFor(() => expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1))
-    expect(w.emitted('select')).toBeFalsy()
-  })
-
-  test('R6 确认文案把"任务不会被删"和条数说出来', async () => {
-    const w = mountPanel([
-      proj({ name: 'gone', exists: false, stats: stats({ total: 9, done: 8, todo: 1, progress: 89 }) }),
-    ])
-    ;(rowOf(w, 'gone')!.querySelector('.proj-item__action--danger') as HTMLElement).click()
-    await vi.waitFor(() => expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1))
-    const msg = String(vi.mocked(ElMessageBox.confirm).mock.calls[0][0])
-    expect(msg).toContain('@WORKBENCH:移除项目')
-    expect(msg).toContain('{name}')
-    expect(msg).toContain('{n}')
-  })
-
-  test('R7 一个任务都没有时不谎报影响面（不出现 {n} 那句）', async () => {
-    const w = mountPanel([proj({ name: 'gone', exists: false, stats: stats() })])
-    ;(rowOf(w, 'gone')!.querySelector('.proj-item__action--danger') as HTMLElement).click()
-    await vi.waitFor(() => expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1))
-    const msg = String(vi.mocked(ElMessageBox.confirm).mock.calls[0][0])
-    expect(msg).not.toContain('{n}')
   })
 })
 // ── 项目图标（favicon） ────────────────────────────────────────────────

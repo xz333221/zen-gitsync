@@ -20,8 +20,13 @@
   这个组件只负责排版，不做任何推导。
 
   三处刻意的克制：
-    1. Git 状态三态——exists=false 才显示「目录不存在」，exists=null（没探到）什么都不显示。
-       宁可没有标记，也不谎报"你的目录没了"。
+    1. **目录不存在（exists === false）的项目整个不进左栏**（2027-01-02 用户：
+       「这些目录不存在的就不用展示了」）。以前是留一行标「目录不存在」+ 一颗
+       「从清单移除」按钮让用户手动清，用户嫌它们占地方 —— 现在在 `listed`
+       那一层就滤掉，编号、计数、「全部项目」汇总都只算留下来的那些。
+       exists === null（没探到）**照常显示**：那是"不知道"，不是"不存在"，
+       宁可没有标记，也不谎报"你的目录没了"。目录哪天被克隆回来，它自己就回来了
+       （服务端 exists 每次探测都重算，这边没有任何"记住别显示"的状态）。
     2. 分支位只放**真的分支**：不是 Git 仓库时整段不显示（用户看这里没有分支图标就知道了，
        不必再用文字重复一遍"不是仓库"）。徽标位只留给需要动作的信号，
        否则一行里塞四五个标签，项目名会被挤成省略号。
@@ -36,8 +41,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { $t } from '@/lang/static'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { Trash as Delete, FolderOpen as FolderOpened, MoreHorizontal as MoreFilled, GitBranch } from 'kubai-icons-vue/line'
+import { ElMessage } from 'element-plus'
+import { FolderOpen as FolderOpened, MoreHorizontal as MoreFilled, GitBranch } from 'kubai-icons-vue/line'
 import ProjectOpenMenuList from '@components/ProjectOpenMenuList.vue'
 import { useIconFallback } from '@/composables/useIconFallback'
 // 「打开文件夹」那一键直达仍走这个 composable（端点映射与顶栏目录选择器共用一份）；
@@ -62,15 +67,22 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** project 为 null 表示选中「全部项目」 */
   select: [project: ProjectSummary | null]
-  /** 请求把这一行从工作台清单里移除（目录已不存在那行的删除按钮） */
-  remove: [project: ProjectSummary]
   /** 点标题行那枚「收起左栏」按钮（是否可用由 collapsible 决定） */
   collapse: []
 }>()
 
+/**
+ * 真正会显示在左栏里的项目：目录已经不存在的（exists === false）一律滤掉。
+ *
+ * 放在这一层而不是 `visible` 里：后面所有统计（"全部项目"那枚数字、totals 的
+ * 进度与执行中计数）都以它为基准 —— 滤在 `visible` 里的话，筛选一清空它们又回来了。
+ * `exists === null`（没探到）保留，口径见文件头第 1 条。
+ */
+const listed = computed(() => props.projects.filter(p => p.exists !== false))
+
 /** 有活跃执行的排前面，再按最后活跃时间倒序，最后是路径名——保证"正在动的"永远在第一屏 */
 const ordered = computed(() => {
-  return [...props.projects].sort((a, b) => {
+  return [...listed.value].sort((a, b) => {
     if ((a.stats.runningJobs > 0) !== (b.stats.runningJobs > 0)) {
       return a.stats.runningJobs > 0 ? -1 : 1
     }
@@ -170,7 +182,7 @@ function onSearchBlur() {
   if (!query.value.trim()) searchOpen.value = false
 }
 
-const totals = computed(() => props.projects.reduce(
+const totals = computed(() => listed.value.reduce(
   (acc, p) => ({
     running: acc.running + p.stats.runningJobs,
     todo: acc.todo + p.stats.todo,
@@ -252,33 +264,6 @@ async function openInFileManager(p: ProjectSummary) {
   if (r.success) ElMessage.success(r.message || $t('@WORKBENCH:已在文件管理器中打开文件夹'))
   else ElMessage.error(r.error || $t('@WORKBENCH:打开文件夹失败'))
 }
-
-/**
- * 「从清单移除」：目录已经不在了，这一行留着只会一直占位，而用户唯一想做的就是把它清掉。
- *
- * 弹确认框，而且**必须把"任务不会被删"写进去**：这个动作看着像删除，
- * 而项目清单里有一半条目是靠任务撑着的（服务端 hiddenProjects.js 有完整说明），
- * 用户不点这一下就会以为那些任务也跟着没了。不确认反而更糟：误点一次就没有退路。
- *
- * 有任务和无任务用两句文案：后者少一段解释，但更重要的是**不谎报影响面**——
- * 统一一句"你的 N 条任务还在"在 N=0 时读起来像出了 bug。
- */
-async function confirmRemove(p: ProjectSummary) {
-  const name = p.name || p.path
-  const msg = p.stats.total > 0
-    ? $t('@WORKBENCH:移除项目「{name}」？会从常用目录和项目列表中去掉它。该项目的 {n} 条任务不会被删除，仍可在「全部项目」下查看。', { name, n: p.stats.total })
-    : $t('@WORKBENCH:移除项目「{name}」？会从常用目录和项目列表中去掉它。', { name })
-  try {
-    await ElMessageBox.confirm(msg, $t('@WORKBENCH:移除项目'), {
-      confirmButtonText: $t('@WORKBENCH:移除'),
-      cancelButtonText: $t('@WORKBENCH:取消'),
-      type: 'warning',
-    })
-  } catch {
-    return
-  }
-  emit('remove', p)
-}
 </script>
 
 <template>
@@ -308,7 +293,7 @@ async function confirmRemove(p: ProjectSummary) {
            那一行只剩两个按钮纯占位。开关收进下拉后靠漏斗图标的 is-on 变色提示
            "有筛选在生效"（下拉藏了状态，入口必须自己会说话）。 -->
       <el-popover
-        v-if="projects.length > 0"
+        v-if="listed.length > 0"
         trigger="click"
         placement="bottom-end"
         :width="168"
@@ -364,7 +349,7 @@ async function confirmRemove(p: ProjectSummary) {
            点开输入框才展开。原标题右侧那枚常驻项目数（.proj__count）去掉 ——
            同一个数字左栏「全部项目」行还有一份；筛选中的匹配数
            不跟着常驻，改成展开态下输入框右边一枚小字（.proj__search-meta）。 -->
-      <div v-if="projects.length > 0" class="proj__search" :class="{ 'is-open': searchOpen }">
+      <div v-if="listed.length > 0" class="proj__search" :class="{ 'is-open': searchOpen }">
         <input
           v-show="searchOpen"
           ref="searchInputRef"
@@ -379,7 +364,7 @@ async function confirmRemove(p: ProjectSummary) {
         <!-- ⚠️ 必须带 searchOpen：只写 filtering 的话，"开关开着 + 搜索收起"时
              这枚小字会挤进 34px 的收起容器，把放大镜顶出框外（实测按出 6px）。
              原设计意图就是"展开态下"才显示，这里是补上漏掉的条件。 -->
-        <span v-if="filtering && searchOpen" class="proj__search-meta">{{ visible.length }}/{{ projects.length }}</span>
+        <span v-if="filtering && searchOpen" class="proj__search-meta">{{ visible.length }}/{{ listed.length }}</span>
         <!-- mousedown.prevent：不让这一下先把输入框焦点弄丢，否则"点开 → 再点图标
              想收起"会变成 blur 收起 + click 又重新展开（同看板标题行那枚） -->
         <button
@@ -404,7 +389,7 @@ async function confirmRemove(p: ProjectSummary) {
     <!-- 列表形态切换：简洁（悬停展开分支/进度）↔ 详情（始终铺开三行）。
          常驻一行 24px 居中小分段，当前态一眼可见，偏好落地 localStorage。 -->
     <div
-      v-if="projects.length > 0"
+      v-if="listed.length > 0"
       class="proj__mode-row"
       role="group"
       :aria-label="$t('@WORKBENCH:项目列表显示方式')"
@@ -462,7 +447,7 @@ async function confirmRemove(p: ProjectSummary) {
           <div class="proj-item__row1">
             <span class="proj-item__name">{{ $t('@WORKBENCH:全部项目') }}</span>
             <span v-if="totals.running > 0" class="proj-item__running" aria-hidden="true" />
-            <span class="proj-item__num">{{ projects.length }}</span>
+            <span class="proj-item__num">{{ listed.length }}</span>
           </div>
 
           <!-- 第二行只在真有内容时说。原来这里写「{n} 个项目」，而同一个 28 就在上面
@@ -501,7 +486,6 @@ async function confirmRemove(p: ProjectSummary) {
             p.stats.total > 0 &&
             p.stats.done >= p.stats.total &&
             p.stats.runningJobs === 0,
-          'is-missing': p.exists === false,
         }"
         role="button"
         tabindex="0"
@@ -547,19 +531,14 @@ async function confirmRemove(p: ProjectSummary) {
 
           <!-- 分支 / ahead 等：需求上"不是特别重要"，默认收起，hover 才展开（见下方 CSS） -->
           <div class="proj-item__row2">
-            <template v-if="p.exists === false">
-              <span class="proj-chip proj-chip--missing">{{ $t('@WORKBENCH:目录不存在') }}</span>
-            </template>
-            <template v-else>
-              <!-- gitLine 为空即"不是 Git 仓库"：不给文字，也不给图标 -->
-              <span v-if="gitLine(p)" class="proj-item__branch">
-                <GitBranch v-if="hasBranchIcon(p)" class="proj-item__branch-icon" size="1em" />
-                <span class="proj-item__branch-name">{{ gitLine(p) }}</span>
-              </span>
-              <span v-if="p.git && p.git.ahead > 0" class="proj-chip proj-chip--ahead">↑{{ p.git.ahead }}</span>
-              <span v-if="p.git && p.git.behind > 0" class="proj-chip proj-chip--behind">↓{{ p.git.behind }}</span>
-              <span v-if="p.git && p.git.changed > 0" class="proj-chip proj-chip--dirty">●{{ p.git.changed }}</span>
-            </template>
+            <!-- gitLine 为空即"不是 Git 仓库"：不给文字，也不给图标 -->
+            <span v-if="gitLine(p)" class="proj-item__branch">
+              <GitBranch v-if="hasBranchIcon(p)" class="proj-item__branch-icon" size="1em" />
+              <span class="proj-item__branch-name">{{ gitLine(p) }}</span>
+            </span>
+            <span v-if="p.git && p.git.ahead > 0" class="proj-chip proj-chip--ahead">↑{{ p.git.ahead }}</span>
+            <span v-if="p.git && p.git.behind > 0" class="proj-chip proj-chip--behind">↓{{ p.git.behind }}</span>
+            <span v-if="p.git && p.git.changed > 0" class="proj-chip proj-chip--dirty">●{{ p.git.changed }}</span>
           </div>
 
           <!-- 同上：这个项目一个任务都没有就不给进度行 -->
@@ -575,9 +554,7 @@ async function confirmRemove(p: ProjectSummary) {
         </div>
 
         <!-- 打开动作：与行主体平级，绝对定位锚在 row1 右端（不占位，否则「当前」徽标
-             永远离右边缘一条）；.stop 阻止冒泡到行的选中逻辑。目录都不存在时**一个打开
-             动作都不给** —— 点了只会弹一个「无法打开目录」的报错 —— 只留一颗「从清单移除」：
-             那一行存在的唯一理由就是提醒这里有个没了的目录，能做的也只有把它清掉。
+             永远离右边缘一条）；.stop 阻止冒泡到行的选中逻辑。
              两个按钮：最常用的「打开文件夹」留一键直达，其余打开方式（终端 / 编辑器 /
              AI 工具 / 新标签页跑 g ui）收进「打开方式」菜单 —— 一行放不下七个图标，
              而项目名被挤成省略号比多点一次更难受。
@@ -586,17 +563,6 @@ async function confirmRemove(p: ProjectSummary) {
              键盘用户反而打不开文件夹。 -->
         <div class="proj-item__actions">
           <button
-            v-if="p.exists === false"
-            type="button"
-            class="proj-item__action proj-item__action--danger"
-            :title="$t('@WORKBENCH:从清单移除')"
-            :aria-label="`${$t('@WORKBENCH:从清单移除')} ${p.name}`"
-            @click.stop="confirmRemove(p)"
-          >
-            <el-icon aria-hidden="true"><Delete /></el-icon>
-          </button>
-          <button
-            v-else
             type="button"
             class="proj-item__action"
             :title="$t('@WORKBENCH:打开文件夹')"
@@ -607,7 +573,6 @@ async function confirmRemove(p: ProjectSummary) {
           </button>
 
           <el-popover
-            v-if="p.exists !== false"
             :visible="openMenuKey === p.key"
             :trigger="('manual' as any)"
             placement="right-start"
@@ -648,17 +613,17 @@ async function confirmRemove(p: ProjectSummary) {
         </div>
       </li>
 
-      <li v-if="!loading && projects.length === 0" class="proj-empty">
+      <li v-if="!loading && listed.length === 0" class="proj-empty">
         <p class="proj-empty__title">{{ $t('@WORKBENCH:尚无项目') }}</p>
         <p class="proj-empty__hint">{{ $t('@WORKBENCH:常用目录与建过任务的目录都会出现在这里') }}</p>
       </li>
 
       <!-- 有项目、只是被筛没了：这必须说出来。
            空着会让人以为项目列表坏了，而"没有匹配"和"一个项目都没有"是两件事。
-           刻意写成两个互斥的 v-if（而不是 v-else-if）：条件里带上了 projects.length，
+           刻意写成两个互斥的 v-if（而不是 v-else-if）：条件里带上了 listed.length，
            读代码时不用回头找上一段才敢确定它们不重叠。 -->
       <li
-        v-if="!loading && projects.length > 0 && visible.length === 0"
+        v-if="!loading && listed.length > 0 && visible.length === 0"
         class="proj-empty"
       >
         <p class="proj-empty__title">{{ $t('@WORKBENCH:没有匹配的项目') }}</p>
@@ -1229,16 +1194,6 @@ async function confirmRemove(p: ProjectSummary) {
   color: var(--color-primary);
   background: var(--tint-primary-12);
 }
-/* 破坏性动作（从清单移除）：平时就用危险色，不必等 hover 才变色 ——
-   这一行已经标着「目录不存在」，按下去的后果需要一眼可辨。
-   hover 反过来加深底色，给出与另外两个"打开"按钮不同的手感。 */
-.proj-item__action--danger { color: var(--color-danger-dark); }
-.proj-item__action--danger:hover {
-  color: var(--color-danger-dark);
-  background: color-mix(in srgb, var(--color-danger) 14%, transparent);
-}
-.proj-item__action--danger:focus-visible { outline: var(--focus-outline); outline-offset: 1px; }
-
 /* 「打开方式」菜单的样式跟着菜单一起搬去了 ProjectOpenMenuList.vue（两个宿主共用）。
    那边同样是 scoped 组件，弹层节点由它自己渲染，data-v 属性照样带着 —— 样式不受影响。 */
 
@@ -1302,7 +1257,6 @@ async function confirmRemove(p: ProjectSummary) {
 .proj-chip--ahead { color: var(--color-primary); background: var(--tint-primary-12); }
 .proj-chip--behind { color: var(--color-warning-dark); background: color-mix(in srgb, var(--color-warning) 14%, transparent); }
 .proj-chip--dirty { color: var(--text-secondary); background: var(--bg-subtle); }
-.proj-chip--missing { color: var(--color-danger-light); background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
 
 .proj-item__row3 {
   display: flex;

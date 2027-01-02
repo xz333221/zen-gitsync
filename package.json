@@ -110,7 +110,7 @@
     "verify:wb-proj-icon": "node scripts/verify-wb-proj-icon.cjs",
     "verify:wb-proj-search": "node scripts/verify-wb-proj-search.cjs",
     "verify:wb-proj-search:reverse": "node scripts/verify-wb-proj-search.cjs --reverse",
-    "verify:wb-proj-remove": "node scripts/verify-wb-project-remove.cjs",
+    "verify:wb-proj-missing": "node scripts/verify-wb-proj-missing.cjs",
     "verify:wb-panel-resize": "node scripts/verify-wb-panel-resize.cjs",
     "verify:wb-toolcalls": "node scripts/verify-workbench-toolcalls.mjs",
     "verify:wb-responsive": "node scripts/verify-wb-responsive.cjs",
